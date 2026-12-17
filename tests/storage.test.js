@@ -75,9 +75,22 @@ test("corrupt or tampered storage is cleaned on load", () => {
   assert.equal(warnings.length, 2);
 });
 
-test("unparseable storage falls back to empty data", () => {
-  const { data } = S.createStore(fakeBackend({ [S.KEY]: "{not json" })).load();
-  assert.deepEqual(data.items, []);
+test("unreadable storage is set aside, not overwritten", () => {
+  const backend = fakeBackend({ [S.KEY]: "{not json" });
+  const store = S.createStore(backend);
+  const r = store.load();
+  assert.deepEqual(r.data.items, []);
+  assert.equal(r.readOnly, true);
+  assert.match(r.warnings[0], /could not be read/);
+  assert.equal(backend.m.get(S.KEY + ".unreadable"), "{not json");
+  assert.equal(backend.m.get(S.KEY), "{not json");
+});
+
+test("save returns the saved text so other-tab changes can be detected", () => {
+  const backend = fakeBackend();
+  const store = S.createStore(backend);
+  const r = store.save(S.emptyData());
+  assert.equal(r.raw, store.peek());
 });
 
 test("data from a newer app version opens read-only", () => {

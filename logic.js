@@ -137,7 +137,7 @@
       String(raw.dateType ?? "").trim().toLowerCase() === "use-by" ? "use-by" : "best-by";
 
     const item = {
-      id: String(raw.id ?? "").trim() || makeId(),
+      id: String(raw.id ?? "").trim().slice(0, 40) || makeId(),
       name,
       category,
       quantity: Number.isFinite(quantity) ? Math.min(Math.max(0, quantity), 1e6) : 0,

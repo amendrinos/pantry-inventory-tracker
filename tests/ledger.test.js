@@ -56,7 +56,8 @@ test("movement validation rejects bad input without changing stock", () => {
     [{ type: "distribute", itemId: "rice", quantity: 1 }, /unknown movement type/],
     [{ type: "bogus", itemId: "rice", quantity: 1 }, /unknown movement type/],
     [{ type: "receive", itemId: "nope", quantity: 1 }, /item not found/],
-    [{ type: "receive", itemId: "rice", quantity: 0 }, /more than 0/],
+    [{ type: "receive", itemId: "rice", quantity: 0 }, /at least 0.01/],
+    [{ type: "receive", itemId: "rice", quantity: 0.004 }, /at least 0.01/],
     [{ type: "receive", itemId: "rice", quantity: "abc" }, /quantity/],
     [{ type: "receive", itemId: "rice", quantity: 1, date: "2027-02-01" }, /not in the future/],
     [{ type: "receive", itemId: "rice", quantity: 1, source: "<script>" }, /unknown source/],
@@ -194,4 +195,34 @@ test("undoTransaction reverses a single entry and refuses if stock was used", ()
   const v = G.recordVisit(items(), { lines: [{ itemId: "rice", quantity: 1 }] }, NOW);
   assert.equal(G.undoTransaction(v.items, v.transactions, v.transactions[0].id).items.find((i) => i.id === "rice").quantity, 10);
   assert.match(G.undoTransaction(items(), [], "x").errors[0], /not found/);
+});
+
+test("undo of a hand-out without a visit id touches only that entry", () => {
+  const rec = G.recordMovement(items(), { type: "receive", itemId: "rice", quantity: 10 }, NOW);
+  const dis = G.recordMovement(rec.items, { type: "discard", itemId: "rice", quantity: 1 }, NOW);
+  const imported = G.normalizeTransaction({ id: "x1", type: "distribute", date: "2027-01-09", delta: -2, itemId: "rice", visitId: "" });
+  const stock = dis.items.map((i) => (i.id === "rice" ? { ...i, quantity: 17 } : i));
+  const txs = [rec.transaction, dis.transaction, imported];
+  const u = G.undoTransaction(stock, txs, "x1");
+  assert.deepEqual(u.errors, []);
+  assert.equal(u.items.find((i) => i.id === "rice").quantity, 19);
+  assert.deepEqual(u.transactions.map((t) => t.id), [rec.transaction.id, dis.transaction.id]);
+  assert.match(G.undoVisit(stock, txs, "").errors[0], /not found/);
+});
+
+test("normalizeTransaction rejects non-string dates and sign mismatches", () => {
+  const base = { type: "receive", date: "2027-01-01", delta: 2 };
+  assert.equal(G.normalizeTransaction({ ...base, date: ["2027-01-01"] }), null);
+  assert.equal(G.normalizeTransaction({ ...base, date: " 2027-01-01 " }).date, "2027-01-01");
+  assert.equal(G.normalizeTransaction({ ...base, delta: -2 }), null);
+  assert.equal(G.normalizeTransaction({ ...base, type: "discard" }), null);
+  assert.equal(G.normalizeTransaction({ ...base, type: "distribute" }), null);
+  assert.equal(G.normalizeTransaction({ ...base, delta: 0 }), null);
+  assert.equal(G.normalizeTransaction({ ...base, delta: [2] }), null);
+  assert.equal(G.normalizeTransaction({ ...base, type: "__proto__" }), null);
+  assert.equal(G.normalizeTransaction({ ...base, recordedAt: { x: 1 } }).recordedAt, "");
+});
+
+test("tiny quantities that round to zero are rejected in visits", () => {
+  assert.match(G.recordVisit(items(), { lines: [{ itemId: "rice", quantity: 0.004 }] }, NOW).errors.join(), /at least 0.01/);
 });

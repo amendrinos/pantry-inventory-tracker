@@ -57,7 +57,10 @@ button.link { background: none; border: 0; padding: 0 .25rem; text-decoration: u
 button[data-armed="1"] { background: var(--red); color: #fff; border-color: var(--red); }
 button.danger { color: var(--red); border-color: var(--red); background: #fff; }
 button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid #7fb69a; outline-offset: 1px; }
-.filebtn input { display: none; }
+.filebtn { position: relative; }
+.filebtn input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+.filebtn:focus-within { outline: 3px solid #7fb69a; outline-offset: 1px; }
+#confirm-import { margin-top: .6rem; }
 
 form#item-form, form.inline { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: .6rem .9rem; }
 label { display: flex; flex-direction: column; font-size: .9rem; gap: .2rem; }
@@ -129,6 +132,7 @@ table.picks td { vertical-align: middle; }
 .barchart .bar:hover .fill, .barchart .bar:focus .fill { fill: #1f4a36; }
 .barchart .bar:hover .hit, .barchart .bar:focus .hit { fill: rgba(47, 107, 79, .08); }
 .barchart .bar:focus { outline: none; }
+.barchart .bar:focus-visible .hit { stroke: var(--ink); stroke-width: 2; }
 details summary { cursor: pointer; color: var(--brand); margin: .3rem 0; }
 
 /* ---------- small screens ---------- */

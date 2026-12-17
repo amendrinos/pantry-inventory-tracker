@@ -103,7 +103,26 @@
   function createStore(backend) {
     /** Load data, migrating v1 keys if needed. Returns { data, warnings, migrated }. */
     function load() {
-      const current = parseJSON(backend.getItem(KEY));
+      const raw = backend.getItem(KEY);
+      const current = parseJSON(raw);
+      if (raw != null && (!current || typeof current !== "object" || Array.isArray(current))) {
+        // Keep the unreadable text so it can be recovered, and don't overwrite it.
+        const quarantine = `${KEY}.unreadable`;
+        try {
+          if (backend.getItem(quarantine) == null) backend.setItem(quarantine, raw);
+        } catch {
+          // storage full: the original key is still untouched
+        }
+        return {
+          data: emptyData(),
+          warnings: [
+            "The saved data in this browser could not be read, so it was set aside and editing is paused. Restore a backup, or use Delete all data to start fresh.",
+          ],
+          migrated: false,
+          readOnly: true,
+          raw,
+        };
+      }
       if (current && typeof current === "object") {
         if (current.schemaVersion > SCHEMA_VERSION) {
           return {
@@ -111,9 +130,10 @@
             warnings: ["This data was saved by a newer version of the app. Update the app before editing, or you may lose data."],
             migrated: false,
             readOnly: true,
+            raw,
           };
         }
-        return { ...normalizeData(current), migrated: false, readOnly: false };
+        return { ...normalizeData(current), migrated: false, readOnly: false, raw };
       }
       const legacyItems = parseJSON(backend.getItem(LEGACY_ITEMS));
       const legacySettings = parseJSON(backend.getItem(LEGACY_SETTINGS));
@@ -124,16 +144,17 @@
           backend.removeItem(LEGACY_ITEMS);
           backend.removeItem(LEGACY_SETTINGS);
         }
-        return { data, warnings, migrated: true, readOnly: false };
+        return { data, warnings, migrated: true, readOnly: false, raw: saved.ok ? saved.raw : null };
       }
-      return { data: emptyData(), warnings: [], migrated: false, readOnly: false };
+      return { data: emptyData(), warnings: [], migrated: false, readOnly: false, raw: null };
     }
 
     /** Save. Returns { ok, error } instead of throwing (e.g. storage full). */
     function save(data) {
       try {
-        backend.setItem(KEY, JSON.stringify({ ...data, schemaVersion: SCHEMA_VERSION }));
-        return { ok: true, error: "" };
+        const raw = JSON.stringify({ ...data, schemaVersion: SCHEMA_VERSION });
+        backend.setItem(KEY, raw);
+        return { ok: true, error: "", raw };
       } catch (e) {
         const full = e && (e.name === "QuotaExceededError" || e.code === 22);
         return {
@@ -145,7 +166,9 @@
       }
     }
 
-    return { load, save, KEY };
+    /** The raw saved text, to detect changes made by another tab. */
+    const peek = () => backend.getItem(KEY);
+    return { load, save, peek, KEY };
   }
 
   function makeBackup(data, now) {
@@ -180,6 +203,7 @@
   }
 
   return {
+    MAX_ITEMS,
     APP_ID,
     SCHEMA_VERSION,
     KEY,

@@ -93,9 +93,9 @@
     const item = items.find((i) => i.id === input.itemId);
     if (!item) errors.push("item not found");
 
-    const qty = L.toNumber(input.quantity, NaN);
+    const qty = round2(L.toNumber(input.quantity, NaN));
     if (!Number.isFinite(qty) || qty < 0 || qty > 1e6) errors.push("quantity must be a number from 0 to 1,000,000");
-    else if (type !== "adjust" && qty === 0) errors.push("quantity must be more than 0");
+    else if (type !== "adjust" && qty === 0) errors.push("quantity must be at least 0.01");
 
     if (input.lbs != null && input.lbs !== "") {
       const lbs = Number(input.lbs);
@@ -137,7 +137,7 @@
 
     const size = input.householdSize === "" || input.householdSize == null ? 0 : Number(input.householdSize);
     if (!Number.isInteger(size) || size < 0 || size > MAX_HOUSEHOLD) {
-      errors.push(`people in household must be a whole number from 1 to ${MAX_HOUSEHOLD}, or left blank`);
+      errors.push(`people in household must be a whole number up to ${MAX_HOUSEHOLD}, or left blank`);
     }
     const date = input.date || todayStr(now);
     if (!validDate(date, now)) errors.push("date must be a real date, not in the future");
@@ -145,12 +145,12 @@
     // Sum per item so two lines for the same item can't overdraw stock.
     const wanted = new Map();
     for (const line of lines) {
-      const qty = L.toNumber(line.quantity, NaN);
+      const qty = round2(L.toNumber(line.quantity, NaN));
       if (!Number.isFinite(qty) || qty <= 0 || qty > 1e6) {
-        errors.push("each quantity must be a number more than 0");
+        errors.push("each quantity must be a number of at least 0.01");
         continue;
       }
-      wanted.set(line.itemId, (wanted.get(line.itemId) || 0) + qty);
+      wanted.set(line.itemId, round2((wanted.get(line.itemId) || 0) + qty));
     }
     for (const [itemId, qty] of wanted) {
       const item = items.find((i) => i.id === itemId);
@@ -309,18 +309,22 @@
   /** Validate a transaction read from a backup. Returns the cleaned object or null. */
   function normalizeTransaction(raw) {
     if (!raw || typeof raw !== "object") return null;
-    if (!TYPES[raw.type]) return null;
-    if (!L.parseDate(raw.date)) return null;
+    if (!Object.prototype.hasOwnProperty.call(TYPES, raw.type)) return null;
+    if (typeof raw.date !== "string" || !L.parseDate(raw.date.trim())) return null;
     const delta = Number(raw.delta);
     const lbs = Number(raw.lbs || 0);
-    if (!Number.isFinite(delta) || Math.abs(delta) > 1e6) return null;
+    if (typeof raw.delta !== "number" && typeof raw.delta !== "string") return null;
+    if (!Number.isFinite(delta) || Math.abs(delta) > 1e6 || round2(delta) === 0) return null;
+    // The sign must match the type, or undo would move stock the wrong way.
+    if (raw.type === "receive" && delta < 0) return null;
+    if ((raw.type === "distribute" || raw.type === "discard") && delta > 0) return null;
     if (!Number.isFinite(lbs) || lbs < 0 || lbs > 1e6) return null;
     const size = Number(raw.householdSize || 0);
     const str = (v, n) => String(v ?? "").slice(0, n);
     return {
       id: str(raw.id, 40) || "t" + L.makeId().slice(1),
-      date: raw.date,
-      recordedAt: str(raw.recordedAt, 40),
+      date: raw.date.trim(),
+      recordedAt: typeof raw.recordedAt === "string" ? raw.recordedAt.slice(0, 40) : "",
       type: raw.type,
       itemId: str(raw.itemId, 40),
       itemName: str(raw.itemName, 120),
@@ -339,13 +343,18 @@
 
   /** Remove a whole visit (undo a mistake): puts its items back on the shelf. */
   function undoVisit(items, transactions, visitId) {
+    if (!visitId) return { items, transactions, errors: ["visit not found"] };
     const txs = transactions.filter((t) => t.visitId === visitId && t.type === "distribute");
     if (!txs.length) return { items, transactions, errors: ["visit not found"] };
     let updated = items;
     for (const t of txs) {
       updated = updated.map((i) => (i.id === t.itemId ? { ...i, quantity: round2(i.quantity - t.delta) } : i));
     }
-    return { items: updated, transactions: transactions.filter((t) => t.visitId !== visitId), errors: [] };
+    return {
+      items: updated,
+      transactions: transactions.filter((t) => !(t.visitId === visitId && t.type === "distribute")),
+      errors: [],
+    };
   }
 
   /**
@@ -355,7 +364,7 @@
   function undoTransaction(items, transactions, txId) {
     const t = transactions.find((x) => x.id === txId);
     if (!t) return { items, transactions, errors: ["entry not found"] };
-    if (t.type === "distribute") return undoVisit(items, transactions, t.visitId);
+    if (t.type === "distribute" && t.visitId) return undoVisit(items, transactions, t.visitId);
     const item = items.find((i) => i.id === t.itemId);
     let updated = items;
     if (item) {

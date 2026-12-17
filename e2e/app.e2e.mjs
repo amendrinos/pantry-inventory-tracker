@@ -201,10 +201,25 @@ test("CSV import reports bad rows", async () => {
   await writeFile(file, "name,quantity,expires\nBeans,4,2030-01-01\n,3,\nCorn,lots,\n");
   await page.click("[data-tab=settings]");
   await page.setInputFiles("#import-csv", file);
-  await page.waitForSelector("#import-report:not([hidden])");
-  const text = await page.textContent("#import-report");
-  assert.match(text, /Imported 1 item\./);
-  assert.match(text, /Skipped 2 rows/);
+  await page.waitForSelector("#confirm-import");
+  assert.match(await page.textContent("#import-report"), /Ready to import 1 item/);
+  assert.match(await page.textContent("#import-report"), /Skipped 2 rows/);
+  await page.click("#confirm-import");
+  assert.match(await page.textContent("#import-report"), /Imported 1 item\./);
+  // The starting quantity is in the history as a count correction.
+  await page.click("[data-tab=stock]");
+  assert.match(await page.textContent("#history-body"), /Spreadsheet import/);
+
+  // A file with no valid rows never empties the inventory, even in Replace mode.
+  const empty = join(dir, "empty.csv");
+  await writeFile(empty, "foo,bar\n1,2\n");
+  await page.click("[data-tab=settings]");
+  await page.selectOption("#import-mode", "replace");
+  await page.setInputFiles("#import-csv", empty);
+  await page.waitForFunction(() => /Nothing was imported/.test(document.querySelector("#import-report").textContent));
+  assert.equal(await page.locator("#confirm-import").count(), 0);
+  await page.click("[data-tab=inventory]");
+  assert.equal(await page.locator("#inventory-body tr").count(), 1);
   assert.deepEqual(problems, []);
   await context.close();
 });
@@ -247,5 +262,47 @@ test("donation draft and phone layout work with sample data", async () => {
     assert.equal(wide, 0, `no clipped boxes on a phone (${tab})`);
   }
   assert.deepEqual(problems, []);
+  await context.close();
+});
+
+test("editing an item doesn't undo stock moved since the form was opened", async () => {
+  const { page, context, problems } = await freshPage();
+  await addItem(page, { name: "Beans", quantity: 10, par: 5 });
+  await page.click("#inventory-body button:has-text('Edit')");
+  // Meanwhile a household takes 3.
+  await page.click("[data-tab=handout]");
+  await page.locator("#visit-body input[data-item]").first().fill("3");
+  await page.click("#visit-form button[type=submit]");
+  // Back to the open edit: rename only.
+  await page.click("[data-tab=inventory]");
+  await page.fill("#item-form [name=name]", "Black beans");
+  await page.click("#save-btn");
+  assert.match(await page.textContent("#inventory-body"), /Black beans/);
+  assert.match(await page.textContent("#inventory-body"), /7 units/);
+  assert.deepEqual(problems, []);
+  await context.close();
+});
+
+test("a change saved in another tab is not overwritten", async () => {
+  const { page, context, problems } = await freshPage();
+  await addItem(page, { name: "Rice", quantity: 5 });
+  const other = await context.newPage();
+  await other.goto(base + "#inventory");
+  await other.click("#inventory-body button:has-text('Remove')");
+  await other.click("#inventory-body button:has-text('Confirm')");
+  // First tab tries to add an item using its stale copy.
+  await page.evaluate(() => window.dispatchEvent(new Event("noop")));
+  await addItem(page, { name: "Pasta", quantity: 2 });
+  const names = await page.locator("#inventory-body tr strong").allTextContents();
+  assert.ok(!names.includes("Rice"), "the other tab's removal survives: " + names.join(","));
+  assert.deepEqual(problems, []);
+  await context.close();
+});
+
+test("keyboard users can reach the file pickers", async () => {
+  const { page, context } = await freshPage();
+  await page.click("[data-tab=settings]");
+  await page.focus("#import-backup");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "import-backup");
   await context.close();
 });

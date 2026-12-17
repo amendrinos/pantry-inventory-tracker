@@ -7,6 +7,12 @@
  */
 (function () {
   "use strict";
+  // Refuse to run inside someone else's frame (clickjacking). A meta CSP
+  // can't set frame-ancestors, so this is the fallback on static hosting.
+  if (window.top !== window.self) {
+    document.documentElement.hidden = true;
+    return;
+  }
   const L = window.PantryLogic;
   const G = window.PantryLedger;
   const S = window.PantryStorage;
@@ -31,7 +37,7 @@
   }
   const store = S.createStore(backend);
 
-  const state = { data: S.emptyData(), readOnly: false };
+  const state = { data: S.emptyData(), readOnly: false, lastRaw: null };
   const now = () => new Date();
   const todayStr = () => L.formatDate(now());
 
@@ -39,6 +45,7 @@
     const r = store.load();
     state.data = r.data;
     state.readOnly = !!r.readOnly;
+    state.lastRaw = r.raw ?? null;
     const msgs = [storageWarning, ...r.warnings].filter(Boolean);
     if (r.migrated) msgs.push("Your data was upgraded to the new format. Export a backup when you get a chance.");
     if (msgs.length) showBanner(msgs.join(" "), r.readOnly ? "error" : "info");
@@ -46,7 +53,8 @@
 
   let askedPersist = false;
   /** Save state. Returns false (and shows why) if saving failed. */
-  function persist() {
+  function persist(force) {
+    if (force) state.readOnly = false;
     if (state.readOnly) {
       showBanner("Changes are disabled because this data came from a newer version of the app.", "error");
       return false;
@@ -56,6 +64,7 @@
       showBanner(r.error, "error");
       return false;
     }
+    state.lastRaw = r.raw;
     if (!askedPersist && navigator.storage && navigator.storage.persist) {
       askedPersist = true;
       navigator.storage.persist().catch(() => {});
@@ -65,6 +74,16 @@
 
   /** Apply a change to a copy of the data and keep it only if it saved. */
   function commit(mutator) {
+    // If another tab saved since we last read, reload instead of overwriting its change.
+    if (!state.readOnly && store.peek() !== state.lastRaw) {
+      loadState();
+      fillSettings();
+      renderAll();
+      showBanner("The data was changed in another tab or window, so this page reloaded it. Please make your change again.", "error");
+      return false;
+    }
+    document.querySelector("#confirm-restore")?.remove();
+    document.querySelector("#confirm-import")?.remove();
     const before = state.data;
     state.data = { ...state.data };
     mutator(state.data);
@@ -126,22 +145,32 @@
     b.dataset.tone = tone || "info";
     b.hidden = false;
   }
+  function announce(text) {
+    const live = $("#sr-status");
+    live.textContent = "";
+    setTimeout(() => (live.textContent = text), 50);
+  }
   /** Two-click confirm without a blocking dialog. Returns true on the second click. */
   function armed(btn, confirmText) {
     if (btn.dataset.armed === "1") {
       btn.dataset.armed = "";
       btn.textContent = btn.dataset.label;
+      if (btn.dataset.aria) btn.setAttribute("aria-label", btn.dataset.aria);
       return true;
     }
     btn.dataset.label = btn.textContent;
+    btn.dataset.aria = btn.getAttribute("aria-label") || "";
     btn.dataset.armed = "1";
     btn.textContent = confirmText;
+    if (btn.dataset.aria) btn.setAttribute("aria-label", `${confirmText}: ${btn.dataset.aria}`);
+    announce(`Press again to confirm: ${btn.dataset.aria || btn.dataset.label}.`);
     setTimeout(() => {
       if (btn.dataset.armed === "1") {
         btn.dataset.armed = "";
         btn.textContent = btn.dataset.label;
+        if (btn.dataset.aria) btn.setAttribute("aria-label", btn.dataset.aria);
       }
-    }, 4000);
+    }, 6000);
     return false;
   }
   function download(filename, text, type) {
@@ -525,6 +554,7 @@
     const item = itemById(id);
     if (!item) return;
     for (const [k, v] of Object.entries(item)) if (form.elements[k]) form.elements[k].value = k === "lbsPerUnit" && !v ? "" : v;
+    form.elements.origQuantity.value = String(item.quantity);
     $("#form-title").textContent = `Edit: ${item.name}`;
     $("#save-btn").textContent = "Save changes";
     $("#cancel-edit").hidden = false;
@@ -535,6 +565,7 @@
   function resetForm() {
     form.reset();
     form.elements.id.value = "";
+    form.elements.origQuantity.value = "";
     $("#form-title").textContent = "Add an item";
     $("#save-btn").textContent = "Add item";
     $("#cancel-edit").hidden = true;
@@ -548,8 +579,12 @@
     const { item, errors } = L.normalizeItem(raw);
     if (errors.length) return flash(status, "Please fix: " + errors.join("; "), "error");
     const existing = raw.id ? itemById(raw.id) : null;
+    if (raw.id && !existing) return flash(status, "That item was removed (maybe in another tab). Nothing was saved.", "error");
     // Quantity changes go through the ledger so they show in the history (D5).
-    const targetQty = item.quantity;
+    // Only treat the quantity as changed if the volunteer edited it, so stock
+    // moved since the form was opened isn't silently reverted.
+    const typedQty = String(raw.quantity).trim() !== String(raw.origQuantity).trim();
+    const targetQty = existing && !typedQty ? existing.quantity : item.quantity;
     const base = { ...item, quantity: existing ? existing.quantity : 0 };
     let items = existing ? state.data.items.map((i) => (i.id === base.id ? base : i)) : [...state.data.items, base];
     let tx = null;
@@ -676,7 +711,7 @@
   }
   function renderReports() {
     const preset = reportForm.elements.preset.value;
-    if (!reportForm.elements.from.value && !reportForm.elements.to.value && preset !== "all" && preset !== "custom") {
+    if (preset !== "custom") {
       const r = presetRange(preset);
       reportForm.elements.from.value = r.from;
       reportForm.elements.to.value = r.to;
@@ -808,6 +843,8 @@
       status,
       `"${file.name}" has ${plural(r.data.items.length, "item")} and ${plural(r.data.transactions.length, "history entry", "history entries")}. Restoring replaces everything in this browser.`
     );
+    document.querySelector("#confirm-restore")?.remove();
+    setTimeout(() => document.querySelector("#confirm-restore")?.remove(), 120000);
     status.append(
       " ",
       el("button", {
@@ -818,7 +855,7 @@
         onclick: () => {
           const before = state.data;
           state.data = r.data;
-          if (!persist()) {
+          if (!persist(true)) {
             state.data = before;
             return;
           }
@@ -843,18 +880,56 @@
       return;
     }
     const { items, errors } = L.itemsFromCSV(await file.text());
+    const skipped = errors.length ? `\nSkipped ${plural(errors.length, "row")}:\n` + errors.slice(0, 20).join("\n") : "";
+    if (!items.length) {
+      report.textContent = "Nothing was imported: no valid rows were found." + skipped;
+      return;
+    }
     const replace = $("#import-mode").value === "replace";
-    const ok = commit((d) => {
-      if (replace) d.items = items;
-      else {
-        const byId = new Map(d.items.map((i) => [i.id, i]));
-        for (const i of items) byId.set(i.id, i);
-        d.items = [...byId.values()];
-      }
-    });
-    report.textContent = ok
-      ? `Imported ${plural(items.length, "item")}.` + (errors.length ? `\nSkipped ${plural(errors.length, "row")}:\n` + errors.slice(0, 20).join("\n") : "")
-      : "Nothing was imported. See the message at the top of the page.";
+    const kept = replace ? 0 : state.data.items.filter((i) => !items.some((x) => x.id === i.id)).length;
+    if (kept + items.length > S.MAX_ITEMS) {
+      report.textContent = `Nothing was imported: the tracker holds at most ${fmtNum(S.MAX_ITEMS)} items.`;
+      return;
+    }
+    const updates = items.filter((i) => itemById(i.id)).length;
+    report.textContent =
+      `Ready to import ${plural(items.length, "item")} from "${file.name}"` +
+      (replace
+        ? `. This REPLACES all ${plural(state.data.items.length, "current item")}.`
+        : `: ${fmtNum(items.length - updates)} new, ${fmtNum(updates)} updating items with the same id.`) +
+      " Quantity changes are recorded as count corrections." +
+      skipped;
+    document.querySelector("#confirm-import")?.remove();
+    setTimeout(() => document.querySelector("#confirm-import")?.remove(), 120000);
+    report.after(
+      el("button", {
+        type: "button",
+        class: "primary",
+        id: "confirm-import",
+        text: replace ? "Replace all items" : "Import",
+        onclick: () => {
+          let next = replace ? [] : [...state.data.items];
+          const txs = [];
+          for (const imp of items) {
+            const existing = state.data.items.find((i) => i.id === imp.id);
+            const base = { ...imp, quantity: existing ? existing.quantity : 0 };
+            next = next.some((i) => i.id === base.id) ? next.map((i) => (i.id === base.id ? base : i)) : [...next, base];
+            if (imp.quantity !== base.quantity) {
+              const r = G.recordMovement(next, { type: "adjust", itemId: base.id, quantity: imp.quantity, note: "Spreadsheet import" }, now());
+              if (!r.errors.length) {
+                next = r.items;
+                txs.push(r.transaction);
+              }
+            }
+          }
+          const ok = commit((d) => {
+            d.items = next;
+            d.transactions = [...d.transactions, ...txs];
+          });
+          report.textContent = ok ? `Imported ${plural(items.length, "item")}.` + skipped : "Nothing was imported. See the message at the top of the page.";
+        },
+      })
+    );
   });
 
   function loadSample() {
@@ -875,10 +950,15 @@
 
   $("#clear-all").addEventListener("click", (ev) => {
     if (!armed(ev.currentTarget, "Click again to delete everything")) return;
-    if (commit((d) => Object.assign(d, S.emptyData()))) {
+    state.data = S.emptyData();
+    if (persist(true)) {
+      renderAll();
       fillSettings();
       resetForm();
       showBanner("All data was deleted from this browser.", "info");
+    } else {
+      loadState();
+      renderAll();
     }
   });
 

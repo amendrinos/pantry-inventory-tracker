@@ -31,6 +31,7 @@
   </header>
 
   <div id="banner" class="banner" role="alert" hidden></div>
+  <div id="sr-status" class="sr-only" aria-live="assertive"></div>
 
   <main id="main" tabindex="-1">
     <!-- DASHBOARD -->
@@ -143,6 +144,7 @@
         <h2 id="form-title">Add an item</h2>
         <form id="item-form" class="inline" autocomplete="off" novalidate>
           <input type="hidden" name="id">
+          <input type="hidden" name="origQuantity">
           <label>Item name <input name="name" required maxlength="120" placeholder="Canned green beans"></label>
           <label>Category <select name="category" id="category-select"></select></label>
           <label>Quantity on hand <input name="quantity" type="number" min="0" step="any" required inputmode="decimal"></label>

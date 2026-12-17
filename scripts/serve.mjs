@@ -15,7 +15,7 @@ const TYPES = {
   ".json": "application/json",
 };
 // Only the files the app needs are served (no package.json, tests, .git).
-const ALLOWED = new Set(["/index.html", "/app.js", "/logic.js", "/ledger.js", "/storage.js", "/sample-data.js", "/styles.css", "/docs/screenshot-dashboard.png", "/sample-data/sample-inventory.csv"]);
+const ALLOWED = new Set(["/index.html", "/app.js", "/logic.js", "/ledger.js", "/storage.js", "/sample-data.js", "/styles.css", "/docs/screenshot-dashboard.png", "/docs/screenshot-handout.png", "/docs/screenshot-reports.png", "/sample-data/sample-inventory.csv"]);
 
 export function startServer(port = 0) {
   const server = createServer(async (req, res) => {
