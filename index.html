@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- No external scripts, no network calls: everything runs and stays in this browser. -->
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>Pantry Inventory Tracker</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1 id="pantry-title">Pantry Inventory Tracker</h1>
+      <p class="subtitle">Know what's expiring, what's running low, and what to ask for.</p>
+    </div>
+    <nav aria-label="Sections">
+      <button class="tab" data-tab="dashboard" aria-current="page">Dashboard</button>
+      <button class="tab" data-tab="inventory">Inventory</button>
+      <button class="tab" data-tab="donations">Donation request</button>
+      <button class="tab" data-tab="settings">Data &amp; settings</button>
+    </nav>
+  </header>
+
+  <main>
+    <!-- DASHBOARD -->
+    <section id="dashboard" class="panel">
+      <div class="cards" id="summary-cards"></div>
+
+      <div class="grid2">
+        <div class="box">
+          <h2>Distribute first</h2>
+          <p class="hint">Use-by dates passed, best-by dates passed, and items expiring soon, oldest first.</p>
+          <ul class="flaglist" id="expiry-list"></ul>
+        </div>
+        <div class="box">
+          <h2>Running low</h2>
+          <p class="hint">Out of stock, or under half of the target (par) level.</p>
+          <ul class="flaglist" id="low-list"></ul>
+        </div>
+      </div>
+      <div class="box">
+        <h2>Coming up in the next <span id="watch-days-label">30</span> days</h2>
+        <ul class="flaglist" id="watch-list"></ul>
+      </div>
+    </section>
+
+    <!-- INVENTORY -->
+    <section id="inventory" class="panel" hidden>
+      <div class="box">
+        <h2 id="form-title">Add an item</h2>
+        <form id="item-form" autocomplete="off">
+          <input type="hidden" name="id">
+          <label>Item name <input name="name" required maxlength="120" placeholder="Canned green beans"></label>
+          <label>Category <select name="category" id="category-select"></select></label>
+          <label>Quantity <input name="quantity" type="number" min="0" step="any" required></label>
+          <label>Unit <input name="unit" maxlength="30" placeholder="cans"></label>
+          <label>Target (par) <input name="par" type="number" min="0" step="any" placeholder="How many you like to keep"></label>
+          <label>Date on package <input name="expires" type="date"></label>
+          <label>Date type
+            <select name="dateType">
+              <option value="best-by">Best by / sell by (quality)</option>
+              <option value="use-by">Use by (safety)</option>
+            </select>
+          </label>
+          <label>Location <input name="location" maxlength="60" placeholder="Shelf B2"></label>
+          <label class="wide">Notes <input name="notes" maxlength="300"></label>
+          <div class="actions wide">
+            <button type="submit" class="primary" id="save-btn">Add item</button>
+            <button type="button" id="cancel-edit" hidden>Cancel edit</button>
+            <span id="form-status" role="status" class="hint"></span>
+          </div>
+        </form>
+      </div>
+
+      <div class="box">
+        <div class="toolbar">
+          <h2>Stock on hand</h2>
+          <input id="search" type="search" placeholder="Search items" aria-label="Search items">
+          <select id="filter" aria-label="Filter">
+            <option value="all">All items</option>
+            <option value="flagged">Flagged only</option>
+            <option value="expiry">Expiring / expired</option>
+            <option value="low">Low / out</option>
+          </select>
+        </div>
+        <div class="tablewrap">
+          <table>
+            <thead>
+              <tr><th>Item</th><th>Category</th><th>Qty</th><th>Par</th><th>Date</th><th>Status</th><th>Location</th><th></th></tr>
+            </thead>
+            <tbody id="inventory-body"></tbody>
+          </table>
+        </div>
+        <p class="hint" id="inventory-empty" hidden>No items yet. Add one above, or load the sample data under Data &amp; settings.</p>
+      </div>
+    </section>
+
+    <!-- DONATIONS -->
+    <section id="donations" class="panel" hidden>
+      <div class="box">
+        <h2>What we need</h2>
+        <p class="hint">Built from items under their target level. Items past a use-by date count as zero.</p>
+        <ul class="needs" id="needs-list"></ul>
+      </div>
+      <div class="box">
+        <h2>Draft a request</h2>
+        <form id="donation-form" class="inline" autocomplete="off">
+          <label>Who is it for?
+            <select name="audience" id="audience-select"></select>
+          </label>
+          <label>Drop-off details <input name="dropOff" maxlength="160" placeholder="Tue/Thu 9am–noon, side door"></label>
+        </form>
+        <label class="block">Draft (edit freely)
+          <textarea id="draft" rows="16"></textarea>
+        </label>
+        <div class="actions">
+          <button id="regen" type="button">Rebuild draft</button>
+          <button id="copy-draft" type="button" class="primary">Copy draft</button>
+          <button id="copy-prompt" type="button">Copy "polish with Claude" prompt</button>
+          <span id="copy-status" role="status" class="hint"></span>
+        </div>
+        <details>
+          <summary>How the AI step works</summary>
+          <p>The draft above is written by a fixed template, so it works offline. To make it warmer or tailor it,
+            copy the prompt and paste it into Claude. The prompt contains only shortfalls and the pantry's public
+            details. It never includes anything about the people the pantry serves. Always read the result before sending.</p>
+        </details>
+      </div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section id="settings" class="panel" hidden>
+      <div class="box">
+        <h2>Pantry details</h2>
+        <form id="settings-form" class="inline" autocomplete="off">
+          <label>Pantry name <input name="pantryName" maxlength="80"></label>
+          <label>Contact name <input name="contactName" maxlength="80"></label>
+          <label>Contact email or phone <input name="contactInfo" maxlength="120"></label>
+          <label>"Distribute first" window (days) <input name="soonDays" type="number" min="1" max="60"></label>
+          <label>"Watch" window (days) <input name="watchDays" type="number" min="1" max="365"></label>
+          <label>Low stock below (% of par) <input name="lowStockPct" type="number" min="5" max="100"></label>
+          <div class="actions wide"><button type="submit" class="primary">Save settings</button><span id="settings-status" role="status" class="hint"></span></div>
+        </form>
+      </div>
+      <div class="box">
+        <h2>Back up and move data</h2>
+        <p class="hint">Inventory is saved only in this browser. Export a CSV regularly as a backup, or to open it in Excel or Google Sheets.</p>
+        <div class="actions">
+          <button id="export-csv" type="button" class="primary">Export CSV</button>
+          <label class="filebtn">Import CSV<input id="import-csv" type="file" accept=".csv,text/csv"></label>
+          <select id="import-mode" aria-label="Import mode">
+            <option value="merge">Merge (update matching ids)</option>
+            <option value="replace">Replace everything</option>
+          </select>
+          <button id="load-sample" type="button">Load sample data</button>
+          <button id="clear-all" type="button" class="danger">Delete all items</button>
+        </div>
+        <pre id="import-report" class="report" hidden></pre>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    Data stays on this device. No accounts, no tracking. <a href="https://github.com/amendrinos/pantry-inventory-tracker">Source</a>
+  </footer>
+
+  <script src="logic.js"></script>
+  <script src="sample-data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
