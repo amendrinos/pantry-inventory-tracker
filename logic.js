@@ -46,6 +46,7 @@
     "dateType",
     "location",
     "notes",
+    "lbsPerUnit",
   ];
 
   const DEFAULT_SETTINGS = {
@@ -111,12 +112,17 @@
     if (!name) errors.push("name is required");
 
     const quantity = toNumber(raw.quantity, NaN);
-    if (!Number.isFinite(quantity) || quantity < 0) {
-      errors.push("quantity must be a number 0 or more");
+    if (!Number.isFinite(quantity) || quantity < 0 || quantity > 1e6) {
+      errors.push("quantity must be a number from 0 to 1,000,000");
     }
 
     const par = toNumber(raw.par, 0);
-    if (par < 0) errors.push("par must be 0 or more");
+    if (!Number.isFinite(par) || par < 0 || par > 1e6) errors.push("par must be a number from 0 to 1,000,000");
+
+    const lbsPerUnit = toNumber(raw.lbsPerUnit, 0);
+    if (!Number.isFinite(lbsPerUnit) || lbsPerUnit < 0 || lbsPerUnit > 2000) {
+      errors.push("pounds per unit must be between 0 and 2000");
+    }
 
     const expires = String(raw.expires ?? "").trim();
     if (expires && !parseDate(expires)) {
@@ -134,13 +140,14 @@
       id: String(raw.id ?? "").trim() || makeId(),
       name,
       category,
-      quantity: Number.isFinite(quantity) ? quantity : 0,
+      quantity: Number.isFinite(quantity) ? Math.min(Math.max(0, quantity), 1e6) : 0,
       unit: String(raw.unit ?? "").trim().slice(0, 30) || "units",
-      par: Math.max(0, par),
+      par: Number.isFinite(par) ? Math.min(Math.max(0, par), 1e6) : 0,
       expires: parseDate(expires) ? expires : "",
       dateType,
       location: String(raw.location ?? "").trim().slice(0, 60),
       notes: String(raw.notes ?? "").trim().slice(0, 300),
+      lbsPerUnit: Number.isFinite(lbsPerUnit) && lbsPerUnit > 0 ? Math.min(lbsPerUnit, 2000) : 0,
     };
     return { item, errors };
   }
@@ -439,6 +446,9 @@
   }
 
   return {
+    toNumber,
+    makeId,
+    csvEscape,
     CATEGORIES,
     CSV_COLUMNS,
     DEFAULT_SETTINGS,
