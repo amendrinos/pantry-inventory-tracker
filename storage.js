@@ -28,6 +28,7 @@
     pantryName: "",
     contactName: "",
     contactInfo: "",
+    lastBackupAt: "",
     ...L.DEFAULT_SETTINGS,
   };
 
@@ -48,6 +49,7 @@
       soonDays,
       watchDays: Math.max(soonDays, clampInt(r.watchDays, 1, 365, DEFAULT_SETTINGS.watchDays)),
       lowStockRatio: Number.isFinite(ratio) && ratio >= 0.05 && ratio <= 1 ? ratio : DEFAULT_SETTINGS.lowStockRatio,
+      lastBackupAt: /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(String(r.lastBackupAt || "")) ? r.lastBackupAt : "",
     };
   }
 

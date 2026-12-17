@@ -177,3 +177,21 @@ test("normalizeTransaction rejects malformed history entries", () => {
   assert.equal(t.category, "Other");
   assert.equal(t.householdSize, 0);
 });
+
+test("undoTransaction reverses a single entry and refuses if stock was used", () => {
+  const r = G.recordMovement(items(), { type: "receive", itemId: "tuna", quantity: 4 }, NOW);
+  const u = G.undoTransaction(r.items, [r.transaction], r.transaction.id);
+  assert.deepEqual(u.errors, []);
+  assert.equal(u.items.find((i) => i.id === "tuna").quantity, 5);
+  assert.deepEqual(u.transactions, []);
+
+  const used = r.items.map((i) => (i.id === "tuna" ? { ...i, quantity: 2 } : i));
+  assert.match(G.undoTransaction(used, [r.transaction], r.transaction.id).errors[0], /can't undo/);
+
+  const d = G.recordMovement(items(), { type: "discard", itemId: "tuna", quantity: 2 }, NOW);
+  assert.equal(G.undoTransaction(d.items, [d.transaction], d.transaction.id).items.find((i) => i.id === "tuna").quantity, 5);
+
+  const v = G.recordVisit(items(), { lines: [{ itemId: "rice", quantity: 1 }] }, NOW);
+  assert.equal(G.undoTransaction(v.items, v.transactions, v.transactions[0].id).items.find((i) => i.id === "rice").quantity, 10);
+  assert.match(G.undoTransaction(items(), [], "x").errors[0], /not found/);
+});

@@ -1,16 +1,16 @@
-id,name,category,quantity,unit,par,expires,dateType,location,notes
-s1,Canned green beans,Canned vegetables,64,cans,80,2027-08-14,best-by,Shelf A1,
-s2,Canned corn,Canned vegetables,12,cans,80,2027-01-11,best-by,Shelf A1,
-s3,Peanut butter (16 oz),Canned protein,6,jars,40,2027-04-16,best-by,Shelf B2,Top request
-s4,Canned tuna,Canned protein,0,cans,60,,best-by,Shelf B2,
-s5,Canned chicken,Canned protein,22,cans,40,2026-12-20,best-by,Shelf B3,
-s6,White rice (2 lb),Grains & pasta,30,bags,40,2027-10-13,best-by,Shelf C1,
-s7,Spaghetti (1 lb),Grains & pasta,48,boxes,40,2026-12-05,best-by,Shelf C2,Still fine per food bank guidance; check boxes
-s8,Oatmeal,Cereal & breakfast,9,canisters,30,2027-02-15,best-by,Shelf C3,
-s9,"Black beans (dry, 1 lb)",Beans & legumes,25,bags,30,2028-01-21,best-by,Shelf D1,
-s10,Chicken noodle soup,Soups & meals,35,cans,50,2026-12-31,best-by,Shelf D2,
-s11,Infant formula,Baby & infant,4,cans,20,2026-12-15,use-by,Office cabinet,Do not distribute after use-by
-s12,Diapers size 4,Baby & infant,3,packs,15,,best-by,Office cabinet,
-s13,Milk (shelf-stable),Dairy & eggs,18,cartons,24,2026-12-23,use-by,Shelf E1,
-s14,Apples,Fresh produce,40,lbs,0,2026-12-21,use-by,Cooler,Grocery rescue pickup
-s15,Toothpaste,Hygiene & household,11,tubes,30,,best-by,Shelf F1,
+id,name,category,quantity,unit,par,expires,dateType,location,notes,lbsPerUnit
+s1,Canned green beans,Canned vegetables,96,cans,80,2027-09-01,best-by,Shelf A1,,0.9
+s2,Canned corn,Canned vegetables,22,cans,80,2027-01-29,best-by,Shelf A1,,0.9
+s3,Peanut butter (16 oz),Canned protein,26,jars,40,2027-05-04,best-by,Shelf B2,Top request,1
+s4,Canned tuna,Canned protein,0,cans,60,,best-by,Shelf B2,,0.3
+s5,Canned chicken,Canned protein,30,cans,40,2027-01-07,best-by,Shelf B3,,0.8
+s6,White rice (2 lb),Grains & pasta,54,bags,40,2027-10-31,best-by,Shelf C1,,2
+s7,Spaghetti (1 lb),Grains & pasta,33,boxes,40,2026-12-23,best-by,Shelf C2,Check boxes before handing out,1
+s8,Oatmeal,Cereal & breakfast,7,canisters,30,2027-03-05,best-by,Shelf C3,,2.6
+s9,"Black beans (dry, 1 lb)",Beans & legumes,42,bags,30,2028-02-08,best-by,Shelf D1,,1
+s10,Chicken noodle soup,Soups & meals,74,cans,50,2027-01-18,best-by,Shelf D2,,0.7
+s11,Infant formula,Baby & infant,4,cans,20,2027-01-02,use-by,Office cabinet,Never hand out after use-by,0.8
+s12,Diapers size 4,Baby & infant,4,packs,15,,best-by,Office cabinet,,0
+s13,Milk (shelf-stable),Dairy & eggs,11,cartons,24,2027-01-10,use-by,Shelf E1,,2.2
+s14,Apples,Fresh produce,49,lbs,0,2027-01-08,use-by,Cooler,Grocery rescue pickup,1
+s15,Toothpaste,Hygiene & household,23,tubes,30,,best-by,Shelf F1,,0.3

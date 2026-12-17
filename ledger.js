@@ -156,7 +156,7 @@
       const item = items.find((i) => i.id === itemId);
       if (!item) errors.push("an item in this visit no longer exists");
       else if (qty > item.quantity) errors.push(`${item.name}: only ${item.quantity} ${item.unit} on hand`);
-      else if (L.expiryStatus(item, now || new Date()) === "expired") {
+      else if (L.expiryStatus(item, L.parseDate(date) || now || new Date()) === "expired") {
         errors.push(`${item.name} is past its use-by date and can't be handed out`);
       }
     }
@@ -348,7 +348,28 @@
     return { items: updated, transactions: transactions.filter((t) => t.visitId !== visitId), errors: [] };
   }
 
+  /**
+   * Undo one receive / discard / count-correction entry. Visits are undone
+   * whole with undoVisit. Fails if the stock it added has already been used.
+   */
+  function undoTransaction(items, transactions, txId) {
+    const t = transactions.find((x) => x.id === txId);
+    if (!t) return { items, transactions, errors: ["entry not found"] };
+    if (t.type === "distribute") return undoVisit(items, transactions, t.visitId);
+    const item = items.find((i) => i.id === t.itemId);
+    let updated = items;
+    if (item) {
+      const next = round2(item.quantity - t.delta);
+      if (next < 0) {
+        return { items, transactions, errors: [`can't undo: only ${item.quantity} ${item.unit} of ${item.name} left`] };
+      }
+      updated = items.map((i) => (i.id === item.id ? { ...i, quantity: next } : i));
+    }
+    return { items: updated, transactions: transactions.filter((x) => x.id !== txId), errors: [] };
+  }
+
   return {
+    undoTransaction,
     TYPES,
     SOURCES,
     DISCARD_REASONS,
