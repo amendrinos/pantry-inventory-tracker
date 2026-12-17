@@ -1,0 +1,49 @@
+// Tiny static file server for local use and end-to-end tests. No dependencies.
+// Usage: node scripts/serve.mjs [port]
+import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import { extname, join, normalize, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
+const TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".png": "image/png",
+  ".csv": "text/csv; charset=utf-8",
+  ".json": "application/json",
+};
+// Only the files the app needs are served (no package.json, tests, .git).
+const ALLOWED = new Set(["/index.html", "/app.js", "/logic.js", "/ledger.js", "/storage.js", "/sample-data.js", "/styles.css", "/docs/screenshot-dashboard.png", "/docs/screenshot-handout.png", "/docs/screenshot-reports.png", "/sample-data/sample-inventory.csv"]);
+
+export function startServer(port = 0) {
+  const server = createServer(async (req, res) => {
+    try {
+      let path = decodeURIComponent(new URL(req.url, "http://x").pathname);
+      if (path === "/") path = "/index.html";
+      const file = normalize(join(ROOT, path));
+      if (!ALLOWED.has(path) || !file.startsWith(ROOT + sep) || req.method !== "GET") {
+        res.writeHead(404, { "content-type": "text/plain" }).end("Not found");
+        return;
+      }
+      const body = await readFile(file);
+      res.writeHead(200, {
+        "content-type": TYPES[extname(file)] || "application/octet-stream",
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "no-referrer",
+        "x-frame-options": "DENY",
+        "cache-control": "no-store",
+      });
+      res.end(body);
+    } catch {
+      res.writeHead(404, { "content-type": "text/plain" }).end("Not found");
+    }
+  });
+  return new Promise((ok) => server.listen(port, "127.0.0.1", () => ok(server)));
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const port = Number(process.argv[2]) || Number(process.env.PORT) || 8000;
+  startServer(port).then(() => console.log(`Pantry Inventory Tracker: http://localhost:${port}`));
+}

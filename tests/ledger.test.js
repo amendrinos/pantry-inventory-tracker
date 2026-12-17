@@ -1,0 +1,228 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const L = require("../logic.js");
+const G = require("../ledger.js");
+
+const NOW = new Date(2027, 0, 10, 12, 0, 0);
+
+function items() {
+  return [
+    { name: "Rice", category: "Grains & pasta", quantity: 10, unit: "bags", par: 20, lbsPerUnit: 2, id: "rice" },
+    { name: "Tuna", category: "Canned protein", quantity: 5, unit: "cans", par: 10, lbsPerUnit: 0.3125, id: "tuna" },
+    { name: "Formula", category: "Baby & infant", quantity: 3, unit: "cans", expires: "2027-01-05", dateType: "use-by", id: "formula" },
+    { name: "Soup", category: "Soups & meals", quantity: 8, unit: "cans", expires: "2027-01-12", id: "soup" },
+  ].map((r) => L.normalizeItem(r).item);
+}
+
+test("receive adds stock and computes pounds from lbsPerUnit", () => {
+  const start = items();
+  const r = G.recordMovement(start, { type: "receive", itemId: "rice", quantity: 5, source: "Food bank" }, NOW);
+  assert.deepEqual(r.errors, []);
+  assert.equal(r.items.find((i) => i.id === "rice").quantity, 15);
+  assert.equal(start.find((i) => i.id === "rice").quantity, 10, "input not mutated");
+  assert.equal(r.transaction.delta, 5);
+  assert.equal(r.transaction.lbs, 10);
+  assert.equal(r.transaction.source, "Food bank");
+  assert.equal(r.transaction.date, "2027-01-10");
+  assert.equal(r.transaction.itemName, "Rice");
+});
+
+test("receive accepts a weighed total that overrides lbsPerUnit", () => {
+  const r = G.recordMovement(items(), { type: "receive", itemId: "rice", quantity: 5, lbs: "9.5" }, NOW);
+  assert.equal(r.transaction.lbs, 9.5);
+  assert.equal(r.transaction.source, "Other");
+});
+
+test("discard can't remove more than on hand, and records a reason", () => {
+  const bad = G.recordMovement(items(), { type: "discard", itemId: "tuna", quantity: 6 }, NOW);
+  assert.match(bad.errors[0], /only 5 cans on hand/);
+  const ok = G.recordMovement(items(), { type: "discard", itemId: "formula", quantity: 3, reason: "Past use-by date" }, NOW);
+  assert.deepEqual(ok.errors, []);
+  assert.equal(ok.items.find((i) => i.id === "formula").quantity, 0);
+  assert.equal(ok.transaction.delta, -3);
+  assert.equal(ok.transaction.reason, "Past use-by date");
+});
+
+test("adjust sets the counted total and records the difference", () => {
+  const r = G.recordMovement(items(), { type: "adjust", itemId: "tuna", quantity: 2 }, NOW);
+  assert.equal(r.transaction.delta, -3);
+  assert.equal(r.items.find((i) => i.id === "tuna").quantity, 2);
+  assert.match(G.recordMovement(items(), { type: "adjust", itemId: "tuna", quantity: 5 }, NOW).errors[0], /nothing to change/);
+});
+
+test("movement validation rejects bad input without changing stock", () => {
+  const start = items();
+  const cases = [
+    [{ type: "distribute", itemId: "rice", quantity: 1 }, /unknown movement type/],
+    [{ type: "bogus", itemId: "rice", quantity: 1 }, /unknown movement type/],
+    [{ type: "receive", itemId: "nope", quantity: 1 }, /item not found/],
+    [{ type: "receive", itemId: "rice", quantity: 0 }, /at least 0.01/],
+    [{ type: "receive", itemId: "rice", quantity: 0.004 }, /at least 0.01/],
+    [{ type: "receive", itemId: "rice", quantity: "abc" }, /quantity/],
+    [{ type: "receive", itemId: "rice", quantity: 1, date: "2027-02-01" }, /not in the future/],
+    [{ type: "receive", itemId: "rice", quantity: 1, source: "<script>" }, /unknown source/],
+    [{ type: "receive", itemId: "rice", quantity: 1, lbs: -4 }, /pounds/],
+  ];
+  for (const [input, re] of cases) {
+    const r = G.recordMovement(start, input, NOW);
+    assert.match(r.errors.join(" "), re, JSON.stringify(input));
+    assert.equal(r.items, start);
+    assert.equal(r.transaction, null);
+  }
+});
+
+test("recordVisit hands out several items as one visit", () => {
+  const r = G.recordVisit(
+    items(),
+    { lines: [{ itemId: "rice", quantity: 2 }, { itemId: "tuna", quantity: 3 }, { itemId: "soup", quantity: 0 }], householdSize: 4 },
+    NOW
+  );
+  assert.deepEqual(r.errors, []);
+  assert.equal(r.transactions.length, 2);
+  assert.equal(new Set(r.transactions.map((t) => t.visitId)).size, 1);
+  assert.ok(r.transactions.every((t) => t.type === "distribute" && t.householdSize === 4 && t.delta < 0));
+  assert.equal(r.items.find((i) => i.id === "rice").quantity, 8);
+  assert.equal(r.items.find((i) => i.id === "tuna").quantity, 2);
+});
+
+test("recordVisit is all-or-nothing and blocks past-use-by items", () => {
+  const start = items();
+  const over = G.recordVisit(start, { lines: [{ itemId: "rice", quantity: 2 }, { itemId: "tuna", quantity: 9 }] }, NOW);
+  assert.match(over.errors.join(), /Tuna: only 5 cans/);
+  assert.equal(over.items, start);
+
+  const dup = G.recordVisit(start, { lines: [{ itemId: "tuna", quantity: 3 }, { itemId: "tuna", quantity: 3 }] }, NOW);
+  assert.match(dup.errors.join(), /Tuna: only 5/, "lines for the same item are summed");
+
+  const expired = G.recordVisit(start, { lines: [{ itemId: "formula", quantity: 1 }] }, NOW);
+  assert.match(expired.errors.join(), /past its use-by/);
+
+  assert.match(G.recordVisit(start, { lines: [] }, NOW).errors.join(), /at least one item/);
+  assert.match(G.recordVisit(start, { lines: [{ itemId: "rice", quantity: 1 }], householdSize: 2.5 }, NOW).errors.join(), /whole number/);
+  assert.match(G.recordVisit(start, { lines: [{ itemId: "rice", quantity: 1 }], householdSize: 99 }, NOW).errors.join(), /whole number/);
+});
+
+test("pickList is first-expiring-first-out and skips unusable stock", () => {
+  const list = G.pickList(items(), NOW).map((i) => i.id);
+  assert.deepEqual(list, ["soup", "rice", "tuna"]);
+});
+
+test("undoVisit restores stock and removes the visit's history", () => {
+  const v = G.recordVisit(items(), { lines: [{ itemId: "rice", quantity: 2 }] }, NOW);
+  const other = G.recordMovement(v.items, { type: "receive", itemId: "tuna", quantity: 1 }, NOW);
+  const txs = [...v.transactions, other.transaction];
+  const u = G.undoVisit(other.items, txs, v.transactions[0].visitId);
+  assert.deepEqual(u.errors, []);
+  assert.equal(u.items.find((i) => i.id === "rice").quantity, 10);
+  assert.deepEqual(u.transactions, [other.transaction]);
+  assert.match(G.undoVisit(other.items, txs, "missing").errors[0], /not found/);
+});
+
+test("weekStart returns the Monday of the week", () => {
+  assert.equal(G.weekStart("2027-01-10"), "2027-01-04"); // Sunday
+  assert.equal(G.weekStart("2027-01-04"), "2027-01-04"); // Monday
+  assert.equal(G.weekStart("2027-01-06"), "2027-01-04");
+});
+
+test("buildActivityReport totals a date range", () => {
+  let state = items();
+  const txs = [];
+  const add = (r) => {
+    assert.deepEqual(r.errors, []);
+    state = r.items;
+    txs.push(...(r.transactions || [r.transaction]));
+  };
+  add(G.recordMovement(state, { type: "receive", itemId: "rice", quantity: 10, source: "Food bank", date: "2027-01-03" }, NOW));
+  add(G.recordMovement(state, { type: "receive", itemId: "tuna", quantity: 8, source: "Food drive", date: "2027-01-08" }, NOW));
+  add(G.recordVisit(state, { lines: [{ itemId: "rice", quantity: 2 }, { itemId: "tuna", quantity: 2 }], householdSize: 3, date: "2027-01-08" }, NOW));
+  add(G.recordVisit(state, { lines: [{ itemId: "rice", quantity: 1 }], date: "2027-01-09" }, NOW));
+  add(G.recordMovement(state, { type: "discard", itemId: "formula", quantity: 3, reason: "Past use-by date", date: "2027-01-09" }, NOW));
+  add(G.recordMovement(state, { type: "adjust", itemId: "soup", quantity: 7, date: "2027-01-09" }, NOW));
+
+  const all = G.buildActivityReport(txs);
+  assert.equal(all.received.quantity, 18);
+  assert.equal(all.received.lbs, 22.5);
+  assert.deepEqual(all.received.bySource.map((s) => s.key), ["Food bank", "Food drive"]);
+  assert.equal(all.distributed.quantity, 5);
+  assert.equal(all.distributed.visits, 2);
+  assert.equal(all.distributed.people, 3);
+  assert.equal(all.distributed.visitsWithSize, 1);
+  assert.equal(all.distributed.lbs, 6.63);
+  assert.equal(all.discarded.quantity, 3);
+  assert.equal(all.discarded.byReason[0].key, "Past use-by date");
+  assert.deepEqual(all.adjustments, { count: 1, net: -1 });
+  assert.deepEqual(all.weekly.map((w) => [w.week, w.visits]), [["2027-01-04", 2]]);
+
+  const range = G.buildActivityReport(txs, { from: "2027-01-04", to: "2027-01-08" });
+  assert.equal(range.received.quantity, 8);
+  assert.equal(range.distributed.visits, 1);
+  assert.equal(range.discarded.quantity, 0);
+});
+
+test("transactionsToCSV filters by range, labels types and escapes formulas", () => {
+  const r = G.recordMovement(items(), { type: "receive", itemId: "rice", quantity: 1, note: "=cmd()", date: "2027-01-09" }, NOW);
+  const csv = G.transactionsToCSV([r.transaction], { from: "2027-01-01" });
+  assert.match(csv, /^date,type,itemName/);
+  assert.match(csv, /2027-01-09,Received,Rice/);
+  assert.match(csv, /'=cmd\(\)/);
+  assert.equal(G.transactionsToCSV([r.transaction], { from: "2027-01-10" }).trim().split("\n").length, 1);
+});
+
+test("normalizeTransaction rejects malformed history entries", () => {
+  assert.equal(G.normalizeTransaction(null), null);
+  assert.equal(G.normalizeTransaction({ type: "steal", date: "2027-01-01", delta: 1 }), null);
+  assert.equal(G.normalizeTransaction({ type: "receive", date: "yesterday", delta: 1 }), null);
+  assert.equal(G.normalizeTransaction({ type: "receive", date: "2027-01-01", delta: "NaN" }), null);
+  const t = G.normalizeTransaction({ type: "receive", date: "2027-01-01", delta: 2, source: "Hacker", category: "Nope", householdSize: 500 });
+  assert.equal(t.source, "Other");
+  assert.equal(t.category, "Other");
+  assert.equal(t.householdSize, 0);
+});
+
+test("undoTransaction reverses a single entry and refuses if stock was used", () => {
+  const r = G.recordMovement(items(), { type: "receive", itemId: "tuna", quantity: 4 }, NOW);
+  const u = G.undoTransaction(r.items, [r.transaction], r.transaction.id);
+  assert.deepEqual(u.errors, []);
+  assert.equal(u.items.find((i) => i.id === "tuna").quantity, 5);
+  assert.deepEqual(u.transactions, []);
+
+  const used = r.items.map((i) => (i.id === "tuna" ? { ...i, quantity: 2 } : i));
+  assert.match(G.undoTransaction(used, [r.transaction], r.transaction.id).errors[0], /can't undo/);
+
+  const d = G.recordMovement(items(), { type: "discard", itemId: "tuna", quantity: 2 }, NOW);
+  assert.equal(G.undoTransaction(d.items, [d.transaction], d.transaction.id).items.find((i) => i.id === "tuna").quantity, 5);
+
+  const v = G.recordVisit(items(), { lines: [{ itemId: "rice", quantity: 1 }] }, NOW);
+  assert.equal(G.undoTransaction(v.items, v.transactions, v.transactions[0].id).items.find((i) => i.id === "rice").quantity, 10);
+  assert.match(G.undoTransaction(items(), [], "x").errors[0], /not found/);
+});
+
+test("undo of a hand-out without a visit id touches only that entry", () => {
+  const rec = G.recordMovement(items(), { type: "receive", itemId: "rice", quantity: 10 }, NOW);
+  const dis = G.recordMovement(rec.items, { type: "discard", itemId: "rice", quantity: 1 }, NOW);
+  const imported = G.normalizeTransaction({ id: "x1", type: "distribute", date: "2027-01-09", delta: -2, itemId: "rice", visitId: "" });
+  const stock = dis.items.map((i) => (i.id === "rice" ? { ...i, quantity: 17 } : i));
+  const txs = [rec.transaction, dis.transaction, imported];
+  const u = G.undoTransaction(stock, txs, "x1");
+  assert.deepEqual(u.errors, []);
+  assert.equal(u.items.find((i) => i.id === "rice").quantity, 19);
+  assert.deepEqual(u.transactions.map((t) => t.id), [rec.transaction.id, dis.transaction.id]);
+  assert.match(G.undoVisit(stock, txs, "").errors[0], /not found/);
+});
+
+test("normalizeTransaction rejects non-string dates and sign mismatches", () => {
+  const base = { type: "receive", date: "2027-01-01", delta: 2 };
+  assert.equal(G.normalizeTransaction({ ...base, date: ["2027-01-01"] }), null);
+  assert.equal(G.normalizeTransaction({ ...base, date: " 2027-01-01 " }).date, "2027-01-01");
+  assert.equal(G.normalizeTransaction({ ...base, delta: -2 }), null);
+  assert.equal(G.normalizeTransaction({ ...base, type: "discard" }), null);
+  assert.equal(G.normalizeTransaction({ ...base, type: "distribute" }), null);
+  assert.equal(G.normalizeTransaction({ ...base, delta: 0 }), null);
+  assert.equal(G.normalizeTransaction({ ...base, delta: [2] }), null);
+  assert.equal(G.normalizeTransaction({ ...base, type: "__proto__" }), null);
+  assert.equal(G.normalizeTransaction({ ...base, recordedAt: { x: 1 } }).recordedAt, "");
+});
+
+test("tiny quantities that round to zero are rejected in visits", () => {
+  assert.match(G.recordVisit(items(), { lines: [{ itemId: "rice", quantity: 0.004 }] }, NOW).errors.join(), /at least 0.01/);
+});
