@@ -6,7 +6,7 @@ _17 December 2026. Branch `claude/project-thread-7rxts9`, pull request #1._
 
 The Pantry Inventory Tracker is a free, static web app that lets a small food pantry track stock, catch expiring food, record donations and household visits, report pounds and households served, and draft donation requests. It runs entirely in the browser with no server, no accounts and no data about the people served. All core workflows work end to end and are covered by 40 unit tests and 11 browser tests, which pass locally and run in CI.
 
-The main open choice is whether to add a server with logins (see "Actions for a human"). The build follows the recommended option, staying serverless until a pilot pantry needs multi-user access.
+Alexandros decided to keep it serverless for the pilot; a server with logins waits until a pilot pantry needs multi-user access.
 
 ## Status of functionality
 
@@ -111,7 +111,7 @@ No build step, environment variables or secrets are needed.
 
 ## Actions requiring a human
 
-- **Decide:** keep it serverless for the pilot (recommended, built), or add a server with logins.
+- ~~Decide server vs. serverless~~: decided 2026-12-17, serverless for the pilot.
 - **Merge PR #1** and **enable GitHub Pages**. Claude's environment can't change repository settings.
 - Set the repo description and topics (About ⚙️).
 - Send the pantry outreach emails (drafts in the project files).

@@ -44,6 +44,6 @@ Living tracker so any session can pick up the work. Update it as tasks move. Dec
 
 ## Blockers / needs a human
 - Repo settings (description, topics, GitHub Pages) can't be changed from Claude's environment; Alexandros sets them on github.com.
-- Decision pending: serverless vs. server with logins. Built the recommended option (serverless) meanwhile.
+- Decided 2026-12-17 by Alexandros: stay serverless for the pilot (D1, D6).
 - PR #1 needs merging by Alexandros.
 - Pilot pantry not yet recruited (outreach emails drafted, not sent).

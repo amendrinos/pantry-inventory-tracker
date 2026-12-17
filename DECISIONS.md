@@ -26,7 +26,7 @@ Consequential architecture decisions and assumptions, newest last. Each one is r
 **Why:** Reports (pounds received, pounds distributed, waste) need history, and an audit trail makes mistakes traceable. Transactions copy the item's name, category and unit so history stays readable after an item is deleted.
 
 ## D6. If a server is ever added — 2026-12-17 (not implemented)
-Proposed shape: Node.js + SQLite (or a managed Postgres), session-cookie auth with Argon2id password hashes, roles `admin` / `coordinator` / `volunteer`, server-side validation reusing `logic.js` and `ledger.js`, and the same no-client-PII rule. Held until a real pantry asks for multi-user access, because it adds hosting cost and an attack surface (see the open decision in the project thread).
+Proposed shape: Node.js + SQLite (or a managed Postgres), session-cookie auth with Argon2id password hashes, roles `admin` / `coordinator` / `volunteer`, server-side validation reusing `logic.js` and `ledger.js`, and the same no-client-PII rule. Held until a real pantry asks for multi-user access, because it adds hosting cost and an attack surface. Alexandros confirmed on 2026-12-17: stay serverless for the pilot.
 
 ## D7. Versioned storage schema with migration — 2026-12-17
 **Decision:** All app data is stored under one key, `pantry.data.v2`, with a `schemaVersion` field. On load, data from the v1 keys (`pantry.items.v1`, `pantry.settings.v1`) is migrated automatically and the old keys are removed only after the new data is saved.
