@@ -62,7 +62,7 @@ D1 static/local-first, D2 no client PII, D3 AI via copy-paste prompt (no API key
 
 ## Security assessment
 
-Method: threat review against OWASP Top 10 categories that apply to a client-only app, an independent AI code/security review, and tests for each finding.
+Method: threat review against OWASP Top 10 categories that apply to a client-only app, and a code/security review by a separate Claude agent. The main data-loss findings have regression tests. These fixes do not have their own test: the frame guard, report preset refresh, stale confirm-button removal, item id and import count limits, confirm-button announcements and the chart focus ring. The other-tab test covers the reload path, not two tabs saving at the same instant.
 
 | Risk | Status |
 |---|---|
