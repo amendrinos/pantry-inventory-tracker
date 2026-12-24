@@ -23,7 +23,7 @@ test("empty storage loads empty data", () => {
   const { data, warnings, migrated } = S.createStore(fakeBackend()).load();
   assert.deepEqual(data.items, []);
   assert.deepEqual(data.transactions, []);
-  assert.equal(data.schemaVersion, 2);
+  assert.equal(data.schemaVersion, 3);
   assert.deepEqual(warnings, []);
   assert.equal(migrated, false);
 });
@@ -112,11 +112,11 @@ test("backups round-trip and reject foreign or oversized files", () => {
 
   assert.match(S.readBackup("{}").error, /isn't a backup/);
   assert.match(S.readBackup("not json").error, /isn't a backup/);
-  assert.match(S.readBackup(JSON.stringify({ app: S.APP_ID, schemaVersion: 3 })).error, /newer version/);
+  assert.match(S.readBackup(JSON.stringify({ app: S.APP_ID, schemaVersion: S.SCHEMA_VERSION + 1 })).error, /newer version/);
   assert.match(S.readBackup("x".repeat(S.MAX_BACKUP_BYTES + 1)).error, /too large/);
 });
 
 test("backup contains no unexpected fields", () => {
   const parsed = JSON.parse(S.makeBackup(S.emptyData()));
-  assert.deepEqual(Object.keys(parsed).sort(), ["app", "exportedAt", "items", "schemaVersion", "settings", "transactions"]);
+  assert.deepEqual(Object.keys(parsed).sort(), ["app", "bags", "exportedAt", "items", "schemaVersion", "settings", "transactions"]);
 });

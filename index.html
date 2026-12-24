@@ -2,31 +2,52 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <!-- No external scripts, no network calls: everything runs and stays in this browser. -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <!-- No outside scripts and no network calls from the page: everything runs and stays in this browser. -->
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="description" content="Free, private inventory tracker for small food pantries.">
-  <meta name="theme-color" content="#2f6b4f">
+  <meta name="theme-color" content="#123f2c">
+  <meta name="apple-mobile-web-app-title" content="Pantry">
   <title>Pantry Inventory Tracker</title>
-  <link rel="stylesheet" href="styles.css">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="stylesheet" href="styles.css?v=2.0.0">
 </head>
 <body>
+  <svg hidden aria-hidden="true">
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11.5 12 4l9 7.5M5.5 9.8V20h13V9.8M10 20v-6h4v6"/></symbol>
+    <symbol id="i-shelf" viewBox="0 0 24 24"><path d="M4 3v18M20 3v18M4 10h16M4 18h16M7 10V6h4v4M14 10V5h3v5M7 18v-5h3v5M13 18v-4h4v4"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20h16M7 20v-6M12 20V7M17 20v-9"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h14"/></symbol>
+    <symbol id="i-in" viewBox="0 0 24 24"><path d="M12 3v11M7.5 9.5 12 14l4.5-4.5M4 14v6h16v-6"/></symbol>
+    <symbol id="i-out" viewBox="0 0 24 24"><path d="M6 8h12l1 12H5L6 8ZM9 8V6.5a3 3 0 0 1 6 0V8"/></symbol>
+    <symbol id="i-toss" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13M10 11v5M14 11v5"/></symbol>
+    <symbol id="i-count" viewBox="0 0 24 24"><path d="M8 5h11v16H5V5h3M9 3h6v4H9zM8.5 14l2.5 2.5 4.5-5"/></symbol>
+    <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M8 8v8M11 8v8M13.5 8v8M16 8v8"/></symbol>
+    <symbol id="i-type" viewBox="0 0 24 24"><path d="M4 6h16M4 11h16M4 16h9"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
+    <symbol id="i-mail" viewBox="0 0 24 24"><path d="M4 6h16v12H4zM4 7l8 6 8-6"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+  </svg>
+
   <a class="skip" href="#main">Skip to content</a>
   <header class="topbar">
-    <div>
-      <h1 id="pantry-title">Pantry Inventory Tracker</h1>
-      <p class="subtitle">Know what's expiring, what's running low, and what to ask for.</p>
-    </div>
+    <h1 id="pantry-title">Pantry Inventory Tracker</h1>
     <nav aria-label="Sections">
-      <button type="button" class="tab" data-tab="dashboard">Dashboard</button>
-      <button type="button" class="tab" data-tab="handout">Hand out</button>
-      <button type="button" class="tab" data-tab="stock">Stock in / out</button>
-      <button type="button" class="tab" data-tab="inventory">Inventory</button>
-      <button type="button" class="tab" data-tab="reports">Reports</button>
-      <button type="button" class="tab" data-tab="donations">Donation request</button>
-      <button type="button" class="tab" data-tab="settings">Data &amp; settings</button>
+      <a class="tab" data-tab="home" href="#home"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg>Home</a>
+      <a class="tab" data-tab="inventory" href="#inventory"><svg class="icon" aria-hidden="true"><use href="#i-shelf"/></svg>Inventory</a>
+      <a class="tab tab-log" data-tab="log" href="#log"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Log</a>
+      <a class="tab" data-tab="reports" href="#reports"><svg class="icon" aria-hidden="true"><use href="#i-chart"/></svg>Reports</a>
+      <a class="tab wide-only" data-tab="donations" href="#donations"><svg class="icon" aria-hidden="true"><use href="#i-mail"/></svg>Ask for donations</a>
+      <a class="tab wide-only" data-tab="settings" href="#settings"><svg class="icon" aria-hidden="true"><use href="#i-gear"/></svg>Settings</a>
+      <a class="tab phone-only" data-tab="more" href="#more"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg>More</a>
     </nav>
   </header>
 
@@ -34,163 +55,124 @@
   <div id="sr-status" class="sr-only" aria-live="assertive"></div>
 
   <main id="main" tabindex="-1">
-    <!-- DASHBOARD -->
-    <section id="dashboard" class="panel" aria-labelledby="dashboard-h">
-      <h2 id="dashboard-h" class="sr-only">Dashboard</h2>
-      <div class="cards" id="summary-cards"></div>
-      <div class="grid2">
+    <!-- HOME -->
+    <section id="home" class="panel" aria-labelledby="home-h">
+      <h2 id="home-h" class="sr-only">Home</h2>
+      <div class="box" id="getting-started" hidden>
+        <h2>Set up your pantry in a few minutes</h2>
+        <ol class="steps">
+          <li><div><strong>Pick what you stock.</strong> Tick the foods you carry from a list of common ones.
+            <div class="actions"><button type="button" class="primary" id="gs-starter">Choose from common foods</button></div></div></li>
+          <li><div><strong>Count your shelves once.</strong> Tap in how many you have, shelf by shelf.</div></li>
+          <li><div><strong>Log as you go.</strong> Food in, food out. The tracker tells you what to use first and what to ask for.</div></li>
+        </ol>
+        <p class="hint">Already keep a spreadsheet? <a href="#settings">Import it under Settings</a>. Just looking? <button type="button" class="link" id="gs-sample">Load sample data</button></p>
+      </div>
+
+      <div class="bigbuttons">
+        <a class="big m-receive" href="#receive"><svg class="icon" aria-hidden="true"><use href="#i-in"/></svg><span><strong>Food came in</strong><small>Log a delivery or donation</small></span></a>
+        <a class="big m-handout" href="#handout"><svg class="icon" aria-hidden="true"><use href="#i-out"/></svg><span><strong>Hand out</strong><small>Record a household visit</small></span></a>
+        <a class="big m-count" href="#count"><svg class="icon" aria-hidden="true"><use href="#i-count"/></svg><span><strong>Count shelves</strong><small>Check what's really there</small></span></a>
+        <a class="big m-discard" href="#discard"><svg class="icon" aria-hidden="true"><use href="#i-toss"/></svg><span><strong>Throw out</strong><small>Expired or damaged food</small></span></a>
+      </div>
+      <div id="nudges"></div>
+
+      <div class="grid2" id="home-lists">
         <div class="box">
-          <h2>Distribute first</h2>
-          <p class="hint">Use-by dates passed, best-by dates passed, and items expiring soon, oldest first.</p>
-          <ul class="flaglist" id="expiry-list"></ul>
+          <h2>Use first</h2>
+          <ul class="alerts" id="expiry-list"></ul>
+          <button type="button" class="link more-btn" id="expiry-more" hidden></button>
+          <details id="watch-box">
+            <summary id="watch-summary"></summary>
+            <ul class="alerts" id="watch-list"></ul>
+          </details>
         </div>
         <div class="box">
           <h2>Running low</h2>
-          <p class="hint">Out of stock, or under the low-stock share of the target (par) level.</p>
-          <ul class="flaglist" id="low-list"></ul>
+          <ul class="alerts" id="low-list"></ul>
+          <button type="button" class="link more-btn" id="low-more" hidden></button>
+          <div class="actions" id="low-actions"><a class="button" href="#donations">Write a donation request</a></div>
         </div>
       </div>
-      <div class="box">
-        <h2>Coming up in the next <span id="watch-days-label">30</span> days</h2>
-        <ul class="flaglist" id="watch-list"></ul>
-      </div>
-      <div class="box" id="getting-started" hidden>
-        <h2>Getting started</h2>
-        <ol>
-          <li>Add your pantry's name under <strong>Data &amp; settings</strong>.</li>
-          <li>Add items under <strong>Inventory</strong>, or import a CSV. Set a target (par) for the items you never want to run out of.</li>
-          <li>Record donations under <strong>Stock in / out</strong> and household visits under <strong>Hand out</strong>.</li>
-          <li>Export a backup each week under <strong>Data &amp; settings</strong>.</li>
-        </ol>
-        <p class="hint">Want to look around first? <button type="button" id="gs-sample">Load sample data</button></p>
+      <div class="cards" id="summary-cards"></div>
+      <div class="box" id="recent-box">
+        <div class="toolbar"><h2>Latest activity</h2><a href="#reports" id="see-history">See all</a></div>
+        <ul class="history" id="recent-list"></ul>
       </div>
     </section>
 
-    <!-- HAND OUT -->
-    <section id="handout" class="panel" aria-labelledby="handout-h" hidden>
-      <div class="box">
-        <h2 id="handout-h">Record a household visit</h2>
-        <p class="hint">Enter how many of each item this household is taking. Items are listed first-expiring-first, so hand out the top of the list first. Nothing about the household is recorded except an optional count of people.</p>
-        <form id="visit-form" autocomplete="off" novalidate>
-          <div class="inline">
-            <label>Date <input name="date" type="date" required></label>
-            <label>People in household (optional) <input name="householdSize" type="number" min="1" max="30" step="1" inputmode="numeric"></label>
-            <label>Find an item <input id="visit-search" type="search" placeholder="Filter the list"></label>
-          </div>
-          <div class="tablewrap">
-            <table class="picks">
-              <caption class="sr-only">Items available to hand out</caption>
-              <thead><tr><th scope="col">Item</th><th scope="col">On hand</th><th scope="col">Date</th><th scope="col">Give</th></tr></thead>
-              <tbody id="visit-body"></tbody>
-            </table>
-          </div>
-          <p class="hint" id="visit-empty" hidden>Nothing is in stock to hand out.</p>
-          <div class="actions">
-            <button type="submit" class="primary">Record visit</button>
-            <button type="reset">Clear</button>
-            <span id="visit-total" class="hint"></span>
-          </div>
-          <p id="visit-status" class="status" role="status" aria-live="polite"></p>
-        </form>
+    <!-- LOG -->
+    <section id="log" class="panel" aria-labelledby="log-h" hidden>
+      <h2 id="log-h" class="sr-only">Log</h2>
+      <div class="modes" role="group" aria-label="What are you logging?">
+        <a class="mode m-receive" data-mode="receive" href="#receive"><svg class="icon" aria-hidden="true"><use href="#i-in"/></svg><span>Food in</span></a>
+        <a class="mode m-handout" data-mode="handout" href="#handout"><svg class="icon" aria-hidden="true"><use href="#i-out"/></svg><span>Hand out</span></a>
+        <a class="mode m-count" data-mode="count" href="#count"><svg class="icon" aria-hidden="true"><use href="#i-count"/></svg><span>Count</span></a>
+        <a class="mode m-discard" data-mode="discard" href="#discard"><svg class="icon" aria-hidden="true"><use href="#i-toss"/></svg><span>Throw out</span></a>
       </div>
-    </section>
-
-    <!-- STOCK IN / OUT -->
-    <section id="stock" class="panel" aria-labelledby="stock-h" hidden>
-      <div class="box">
-        <h2 id="stock-h">Record stock coming in or going out</h2>
-        <form id="move-form" autocomplete="off" novalidate>
-          <fieldset class="segmented">
-            <legend>What happened?</legend>
-            <label><input type="radio" name="type" value="receive" checked> Received a donation</label>
-            <label><input type="radio" name="type" value="discard"> Threw something out</label>
-            <label><input type="radio" name="type" value="adjust"> Recounted the shelf</label>
-          </fieldset>
-          <div class="inline">
-            <label>Item <select name="itemId" id="move-item" required></select></label>
-            <label><span id="move-qty-label">Quantity received</span> <input name="quantity" type="number" min="0" step="any" required inputmode="decimal"></label>
-            <label class="for-receive">From <select name="source" id="move-source"></select></label>
-            <label class="for-receive">Weighed total, lbs (optional) <input name="lbs" type="number" min="0" step="any" inputmode="decimal"></label>
-            <label class="for-discard" hidden>Reason <select name="reason" id="move-reason"></select></label>
-            <label>Date <input name="date" type="date" required></label>
-            <label class="wide">Note (optional, no personal information) <input name="note" maxlength="200"></label>
-          </div>
-          <div class="actions">
-            <button type="submit" class="primary">Save</button>
-            <span id="move-hint" class="hint"></span>
-          </div>
-          <p id="move-status" class="status" role="status" aria-live="polite"></p>
-        </form>
-      </div>
-      <div class="box">
-        <div class="toolbar">
-          <h2>Recent activity</h2>
-          <span class="hint">Latest 50 entries. Full history is in Reports.</span>
+      <form id="log-form" class="logbox" autocomplete="off" novalidate>
+        <p class="hint" id="log-hint"></p>
+        <div class="context">
+          <label class="for-receive">From <select id="log-source"></select></label>
+          <label class="for-discard">Reason <select id="log-reason"></select></label>
+          <label class="for-count">Shelf <select id="log-location"></select></label>
+          <div class="field for-handout"><label for="log-people">People <span class="optional">(optional)</span></label>
+            <div class="stepper"><button type="button" id="people-less" aria-label="One fewer person"><svg class="icon" aria-hidden="true"><use href="#i-minus"/></svg></button><input id="log-people" type="number" min="1" max="30" step="1" inputmode="numeric"><button type="button" id="people-more" aria-label="One more person"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button></div></div>
+          <label>Date <input id="log-date" type="date"></label>
         </div>
-        <div class="tablewrap">
-          <table class="stack">
-            <caption class="sr-only">Recent stock activity</caption>
-            <thead><tr><th scope="col">Date</th><th scope="col">What</th><th scope="col">Item</th><th scope="col">Change</th><th scope="col">Lbs</th><th scope="col">Details</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
-            <tbody id="history-body"></tbody>
-          </table>
+        <div class="quickbags for-handout" id="log-bags"></div>
+        <div class="finder">
+          <input id="log-search" type="search" placeholder="Find an item" aria-label="Find an item" enterkeyhint="search">
+          <button type="button" id="log-scan"><svg class="icon" aria-hidden="true"><use href="#i-scan"/></svg>Scan</button>
+          <button type="button" id="log-type" aria-expanded="false" aria-controls="log-typebox"><svg class="icon" aria-hidden="true"><use href="#i-type"/></svg>Type a list</button>
         </div>
-        <p class="hint" id="history-empty" hidden>No activity recorded yet.</p>
-      </div>
+        <div id="log-typebox" class="typebox" hidden>
+          <label for="log-text">Type, paste or say what you have</label>
+          <textarea id="log-text" rows="3" placeholder="40 cans green beans, 12 peanut butter, 2 cases of 24 corn exp Jan 2028"></textarea>
+          <p class="hint">To say it out loud, tap the microphone on your phone's keyboard. You can check the list before anything is saved.</p>
+          <div class="actions"><button type="button" class="primary" id="log-read">Put these on the list</button></div>
+        </div>
+        <div id="log-notes" class="notes" role="status" hidden></div>
+        <div class="viewswitch" role="group" aria-label="Which items to show">
+          <button type="button" id="view-all" aria-pressed="true">All items</button>
+          <button type="button" id="view-picked" aria-pressed="false">On this list</button>
+          <span class="hint" id="log-tally"></span>
+        </div>
+        <ul id="log-rows" class="rows"></ul>
+        <div id="log-more" class="center"></div>
+        <label class="block note-field">Note <span class="optional">(optional, no personal information)</span> <input id="log-note" maxlength="200"></label>
+        <div class="savebar" id="savebar">
+          <p id="log-status" class="status" role="alert"></p>
+          <div class="savebar-main">
+            <span id="log-total" aria-live="polite"></span>
+            <button type="button" id="log-clear">Clear</button>
+            <button type="submit" class="primary" id="log-save">Save</button>
+          </div>
+        </div>
+      </form>
     </section>
 
     <!-- INVENTORY -->
-    <section id="inventory" class="panel" aria-labelledby="form-title" hidden>
-      <div class="box">
-        <h2 id="form-title">Add an item</h2>
-        <form id="item-form" class="inline" autocomplete="off" novalidate>
-          <input type="hidden" name="id">
-          <input type="hidden" name="origQuantity">
-          <label>Item name <input name="name" required maxlength="120" placeholder="Canned green beans"></label>
-          <label>Category <select name="category" id="category-select"></select></label>
-          <label>Quantity on hand <input name="quantity" type="number" min="0" step="any" required inputmode="decimal"></label>
-          <label>Unit <input name="unit" maxlength="30" placeholder="cans"></label>
-          <label>Target (par) <input name="par" type="number" min="0" step="any" placeholder="How many you like to keep" inputmode="decimal"></label>
-          <label>Pounds per unit (optional) <input name="lbsPerUnit" type="number" min="0" step="any" placeholder="0.9 for a 15 oz can" inputmode="decimal"></label>
-          <label>Date on package <input name="expires" type="date"></label>
-          <label>Date type
-            <select name="dateType">
-              <option value="best-by">Best by / sell by (quality)</option>
-              <option value="use-by">Use by (safety)</option>
-            </select>
-          </label>
-          <label>Location <input name="location" maxlength="60" placeholder="Shelf B2"></label>
-          <label class="wide">Notes <input name="notes" maxlength="300"></label>
-          <div class="actions wide">
-            <button type="submit" class="primary" id="save-btn">Add item</button>
-            <button type="button" id="cancel-edit" hidden>Cancel edit</button>
-          </div>
-          <p id="form-status" class="status wide" role="status" aria-live="polite"></p>
-        </form>
-        <p class="hint">Changing the quantity while editing is saved as a count correction in the history. To record donations or hand-outs, use <strong>Stock in / out</strong> and <strong>Hand out</strong>.</p>
+    <section id="inventory" class="panel" aria-labelledby="inventory-h" hidden>
+      <div class="toolbar">
+        <h2 id="inventory-h">Inventory</h2>
+        <button type="button" id="print-sheet">Print sheet</button>
+        <button type="button" class="primary" id="add-item"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Add item</button>
       </div>
-
-      <div class="box">
-        <div class="toolbar">
-          <h2>Stock on hand</h2>
-          <input id="search" type="search" placeholder="Search items" aria-label="Search items">
-          <select id="filter" aria-label="Filter">
-            <option value="all">All items</option>
-            <option value="flagged">Flagged only</option>
-            <option value="expiry">Expiring / expired</option>
-            <option value="low">Low / out</option>
-          </select>
-          <button type="button" id="print-inventory">Print</button>
-        </div>
-        <div class="tablewrap">
-          <table class="stack">
-            <caption class="sr-only">Inventory</caption>
-            <thead>
-              <tr><th scope="col">Item</th><th scope="col">Category</th><th scope="col">Qty</th><th scope="col">Par</th><th scope="col">Date</th><th scope="col">Status</th><th scope="col">Location</th><th scope="col"><span class="sr-only">Actions</span></th></tr>
-            </thead>
-            <tbody id="inventory-body"></tbody>
-          </table>
-        </div>
-        <p class="hint" id="inventory-empty" hidden>No items yet. Add one above, or load the sample data under Data &amp; settings.</p>
+      <div class="finder">
+        <input id="search" type="search" placeholder="Search items, shelves or barcodes" aria-label="Search items">
+        <select id="group" aria-label="Group by">
+          <option value="category">By category</option>
+          <option value="location">By shelf</option>
+          <option value="date">By date</option>
+          <option value="name">A to Z</option>
+        </select>
+      </div>
+      <div class="chips" id="filters" role="group" aria-label="Show"></div>
+      <div id="inventory-body"></div>
+      <div class="box" id="inventory-empty" hidden>
+        <p>No items yet.</p>
+        <div class="actions"><button type="button" class="primary" id="empty-starter">Choose from common foods</button></div>
       </div>
     </section>
 
@@ -200,7 +182,7 @@
         <div class="toolbar">
           <h2 id="reports-h">Activity report</h2>
           <button type="button" id="print-report">Print</button>
-          <button type="button" id="export-history">Export history CSV</button>
+          <button type="button" id="export-history">Export CSV</button>
         </div>
         <form id="report-form" class="inline" autocomplete="off">
           <label>Period
@@ -235,7 +217,7 @@
       </div>
       <div class="grid2">
         <div class="box">
-          <h2>Received, by source</h2>
+          <h2>Food in, by source</h2>
           <table><caption class="sr-only">Received by source</caption><thead><tr><th scope="col">Source</th><th scope="col">Entries</th><th scope="col">Items</th><th scope="col">Lbs</th></tr></thead><tbody id="by-source"></tbody></table>
         </div>
         <div class="box">
@@ -243,7 +225,7 @@
           <table><caption class="sr-only">Handed out by category</caption><thead><tr><th scope="col">Category</th><th scope="col">Items</th><th scope="col">Lbs</th></tr></thead><tbody id="by-category"></tbody></table>
         </div>
         <div class="box">
-          <h2>Received, by category</h2>
+          <h2>Food in, by category</h2>
           <table><caption class="sr-only">Received by category</caption><thead><tr><th scope="col">Category</th><th scope="col">Items</th><th scope="col">Lbs</th></tr></thead><tbody id="in-by-category"></tbody></table>
         </div>
         <div class="box">
@@ -252,12 +234,26 @@
         </div>
       </div>
       <p class="hint">Pounds are counted only for items with a weight. Visits count each recorded hand-out, not unique households.</p>
+      <div class="box" id="history-box">
+        <div class="toolbar">
+          <h2>History</h2>
+          <select id="history-type" aria-label="Show">
+            <option value="">Everything</option>
+            <option value="receive">Food in</option>
+            <option value="distribute">Handed out</option>
+            <option value="discard">Thrown out</option>
+            <option value="adjust">Count corrections</option>
+          </select>
+        </div>
+        <ul class="history" id="history-list"></ul>
+        <div class="center" id="history-more"></div>
+      </div>
     </section>
 
     <!-- DONATIONS -->
     <section id="donations" class="panel" aria-labelledby="needs-h" hidden>
       <div class="box">
-        <h2 id="needs-h">What we need</h2>
+        <h2 id="needs-h">What to ask for</h2>
         <p class="hint">Built from items under their target level. Items past a use-by date count as zero.</p>
         <ul class="needs" id="needs-list"></ul>
       </div>
@@ -290,47 +286,75 @@
     <!-- SETTINGS -->
     <section id="settings" class="panel" aria-labelledby="settings-h" hidden>
       <div class="box">
-        <h2 id="settings-h">Pantry details</h2>
+        <h2 id="settings-h">Your pantry</h2>
         <form id="settings-form" class="inline" autocomplete="off" novalidate>
           <label>Pantry name <input name="pantryName" maxlength="80"></label>
           <label>Contact name <input name="contactName" maxlength="80"></label>
           <label>Contact email or phone <input name="contactInfo" maxlength="120"></label>
-          <label>"Distribute first" window (days) <input name="soonDays" type="number" min="1" max="60"></label>
-          <label>"Watch" window (days) <input name="watchDays" type="number" min="1" max="365"></label>
-          <label>Low stock below (% of par) <input name="lowStockPct" type="number" min="5" max="100"></label>
+          <label>"Use first" means within (days) <input name="soonDays" type="number" min="1" max="60"></label>
+          <label>"Coming up" means within (days) <input name="watchDays" type="number" min="1" max="365"></label>
+          <label>"Low" means below (% of target) <input name="lowStockPct" type="number" min="5" max="100"></label>
           <div class="actions wide"><button type="submit" class="primary">Save settings</button><span id="settings-status" role="status" aria-live="polite" class="hint"></span></div>
         </form>
       </div>
-      <div class="box">
+      <div class="box" id="backup-box">
         <h2>Backups</h2>
-        <p class="hint">Everything is saved only in this browser on this device. Export a full backup each week and keep it somewhere safe. A backup also moves the tracker to another device.</p>
+        <p>Everything is saved only in this browser on this device. A backup keeps it safe, and moves it to another device.</p>
         <p class="hint" id="last-backup"></p>
         <div class="actions">
-          <button id="export-backup" type="button" class="primary">Export full backup (.json)</button>
-          <label class="filebtn">Restore from backup<input id="import-backup" type="file" accept=".json,application/json"></label>
+          <button id="export-backup" type="button" class="primary">Save a backup</button>
+          <button id="share-backup" type="button" hidden>Send a backup</button>
+          <label class="filebtn">Restore a backup<input id="import-backup" type="file" accept=".json,application/json"></label>
         </div>
         <p id="backup-status" class="status" role="status" aria-live="polite"></p>
       </div>
+      <div class="box" id="install-box">
+        <h2>Put it on your phone's home screen</h2>
+        <p>It then opens like an app and works without a connection.</p>
+        <ul>
+          <li><strong>iPhone or iPad:</strong> open this page in Safari, tap Share, then Add to Home Screen.</li>
+          <li><strong>Android:</strong> open the browser menu, then Add to Home screen or Install app.</li>
+        </ul>
+        <p class="hint">Do this before you enter your inventory. On an iPhone the home screen version starts empty. Safari can also delete what a site has saved if you don't open it for a week, and that rule doesn't apply to the home screen version. To move what you already have, save a backup here and restore it there.</p>
+      </div>
+      <div class="box" id="bags-box" hidden>
+        <h2>Standard bags</h2>
+        <p class="hint">Saved on the Hand out screen.</p>
+        <ul class="plainlist" id="bags-list"></ul>
+      </div>
       <div class="box">
         <h2>Spreadsheets</h2>
-        <p class="hint">Export the item list to open in Excel or Google Sheets, or import a list you already keep. Columns: name, quantity (required), category, unit, par, expires (YYYY-MM-DD), dateType, location, notes, lbsPerUnit.</p>
+        <p>Import a list you already keep, or export one for Excel or Google Sheets. Only <code>name</code> and <code>quantity</code> are required.</p>
+        <details>
+          <summary>All the columns</summary>
+          <p>name, quantity, category, unit, par (target), expires (YYYY-MM-DD), dateType (best-by or use-by), location, notes, lbsPerUnit, barcodes. Use one row for each package date of the same item. Rows without an id update the item with the same name and unit.</p>
+        </details>
         <div class="actions">
           <button id="export-csv" type="button">Export items (.csv)</button>
           <label class="filebtn">Import items (.csv)<input id="import-csv" type="file" accept=".csv,text/csv"></label>
           <select id="import-mode" aria-label="Import mode">
-            <option value="merge">Merge (update matching ids)</option>
-            <option value="replace">Replace all items</option>
+            <option value="merge">Add to and update my items</option>
+            <option value="replace">Replace all my items</option>
           </select>
         </div>
-        <pre id="import-report" class="report" hidden></pre>
+        <pre id="import-report" class="report" role="status" hidden></pre>
       </div>
       <div class="box">
-        <h2>Demo and reset</h2>
+        <h2>Try it out, or start over</h2>
         <div class="actions">
           <button id="load-sample" type="button">Load sample data</button>
           <button id="clear-all" type="button" class="danger">Delete all data</button>
         </div>
-        <p class="hint">Sample data is fictional. Deleting removes items, history and settings from this browser. Export a backup first.</p>
+        <p class="hint">Sample data is made up. Deleting removes every item, the history and the settings from this browser. Save a backup first.</p>
+      </div>
+    </section>
+
+    <!-- MORE (phones) -->
+    <section id="more" class="panel" aria-labelledby="more-h" hidden>
+      <h2 id="more-h">More</h2>
+      <div class="box menu">
+        <a href="#donations"><svg class="icon" aria-hidden="true"><use href="#i-mail"/></svg><span><strong>Ask for donations</strong><small>A request written from what you're short on</small></span></a>
+        <a href="#settings"><svg class="icon" aria-hidden="true"><use href="#i-gear"/></svg><span><strong>Settings and backups</strong><small>Pantry name, backups, spreadsheets, home screen</small></span></a>
       </div>
     </section>
   </main>
@@ -339,10 +363,84 @@
     Data stays on this device. No accounts, no tracking. <a href="https://github.com/amendrinos/pantry-inventory-tracker" rel="noopener noreferrer">Source</a>
   </footer>
 
-  <script src="logic.js"></script>
-  <script src="ledger.js"></script>
-  <script src="storage.js"></script>
-  <script src="sample-data.js"></script>
-  <script src="app.js"></script>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <div id="print-area" aria-hidden="true"></div>
+
+  <!-- ITEM -->
+  <dialog id="item-dialog" class="sheet" aria-labelledby="item-title">
+    <div class="sheet-head"><h2 id="item-title"></h2><button type="button" class="iconbtn" data-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+    <div id="item-view"></div>
+    <form id="item-form" autocomplete="off" novalidate hidden>
+      <label>Item name <input name="name" required maxlength="120" placeholder="Start typing, like green beans"></label>
+      <ul class="suggest" id="item-suggest" aria-label="Common foods" hidden></ul>
+      <fieldset class="lots">
+        <legend>On hand</legend>
+        <div id="lot-rows"></div>
+        <button type="button" class="link" id="add-lot">Add another package date</button>
+      </fieldset>
+      <div class="inline">
+        <label>Counted in <input name="unit" maxlength="30" placeholder="cans" list="unit-list"></label>
+        <label>Category <select name="category" id="category-select"></select></label>
+        <label>Shelf or place <input name="location" maxlength="60" placeholder="Shelf B2" list="location-list"></label>
+        <label>Target to keep on hand <input name="par" type="number" min="0" step="any" inputmode="decimal" placeholder="Flags the item when it runs low"></label>
+      </div>
+      <details id="item-extra">
+        <summary>Weight, date type, barcode, notes</summary>
+        <div class="inline">
+          <label>Pounds each <input name="lbsPerUnit" type="number" min="0" step="any" inputmode="decimal" placeholder="0.94 for a 15 oz can"></label>
+          <label>The date on it is
+            <select name="dateType">
+              <option value="best-by">Best by or sell by (quality)</option>
+              <option value="use-by">Use by (safety: never hand out after)</option>
+            </select>
+          </label>
+          <label>Barcodes <span class="withbtn"><input name="barcodes" maxlength="400" inputmode="numeric"><button type="button" id="item-scan">Scan</button></span></label>
+          <label>Notes <input name="notes" maxlength="300"></label>
+        </div>
+      </details>
+      <datalist id="unit-list"></datalist>
+      <datalist id="location-list"></datalist>
+      <p id="form-status" class="status" role="alert"></p>
+      <div class="actions sheet-actions">
+        <button type="submit" class="primary" id="save-btn">Add item</button>
+        <button type="submit" id="save-another">Save and add another</button>
+        <button type="button" class="danger" id="remove-item">Remove</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- COMMON FOODS -->
+  <dialog id="starter-dialog" class="sheet" aria-labelledby="starter-title">
+    <div class="sheet-head"><h2 id="starter-title">What do you stock?</h2><button type="button" class="iconbtn" data-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+    <p class="hint">Common ones are ticked. Tick what you carry and untick what you don't. You can add your own items and change anything later.</p>
+    <form id="starter-form">
+      <div id="starter-list"></div>
+      <div class="actions sheet-actions"><button type="submit" class="primary" id="starter-add"></button><button type="button" id="starter-none">Untick all</button></div>
+    </form>
+  </dialog>
+
+  <!-- SCANNER -->
+  <dialog id="scan-dialog" class="sheet" aria-labelledby="scan-title">
+    <div class="sheet-head"><h2 id="scan-title">Scan a barcode</h2><button type="button" class="iconbtn" data-close aria-label="Close scanner"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+    <div class="viewfinder"><video id="scan-video" playsinline muted></video></div>
+    <p id="scan-status" class="scan-status" role="status"></p>
+    <div id="scan-slot"></div>
+    <form id="scan-manual-form" class="finder" autocomplete="off">
+      <input id="scan-manual" inputmode="numeric" maxlength="20" placeholder="Or type the number" aria-label="Barcode number">
+      <button type="submit">Enter</button>
+    </form>
+    <div class="actions sheet-actions"><button type="button" class="primary" data-close>Done scanning</button></div>
+  </dialog>
+
+  <script src="logic.js?v=2.0.0"></script>
+  <script src="ledger.js?v=2.0.0"></script>
+  <script src="storage.js?v=2.0.0"></script>
+  <script src="catalog.js?v=2.0.0"></script>
+  <script src="quicklog.js?v=2.0.0"></script>
+  <script src="sample-data.js?v=2.0.0"></script>
+  <script src="ui.js?v=2.0.0"></script>
+  <script src="scan.js?v=2.0.0"></script>
+  <script src="log-screen.js?v=2.0.0"></script>
+  <script src="app.js?v=2.0.0"></script>
 </body>
 </html>

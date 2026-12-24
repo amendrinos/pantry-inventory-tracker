@@ -39,3 +39,26 @@ Proposed shape: Node.js + SQLite (or a managed Postgres), session-cookie auth wi
 ## D9. Weight tracking via pounds per unit — 2026-12-17
 **Decision:** Items have an optional `lbsPerUnit`. Transactions compute pounds from it. Receipts can override with a weighed total.
 **Why:** Food banks and grant reports usually ask for pounds, but volunteers count units.
+
+## D10. An item holds lots, one per package date — 2026-12-23
+**Decision:** An item's stock is a list of `{ expires, quantity }` lots. The item's quantity is their sum. Hand-outs take from the oldest lot that isn't past a use-by date. Counts and throw-outs can name a date. Each history entry records which lots it touched, so undo puts food back under the right date. Storage schema 3; schema 1 and 2 data becomes one lot per item on load.
+**Why:** v1.0 kept one date per item, so a new delivery of corn either hid the old cans' date or got the wrong one. Real shelves hold several dates.
+**Trade-off:** Going back to v1.0 after upgrading is not supported. Backups made in v1.0 still load.
+
+## D11. One Log screen with a list that saves once — 2026-12-23
+**Decision:** Receiving, handing out, counting and throwing out share one screen. Entries collect in a list that is saved as a single event and can be undone as one. Unfinished lists are kept in `localStorage` under `pantry.draft.v1`.
+**Why:** A delivery is 10 to 40 items. v1.0 needed a full form for each. It also stops half-saved deliveries.
+
+## D12. Typed and spoken lists are read by rules, not AI — 2026-12-23
+**Decision:** `quicklog.js` parses quantities, cases, units and dates, then matches names against the inventory and a built-in list of common foods. Anything it isn't sure about is marked, and nothing saves until the volunteer has looked at the list. Dictation uses the phone keyboard's own microphone.
+**Why:** Same reasons as D3 (no API key, nothing sent), plus it works offline and gives the same answer every time.
+
+## D13. Barcode scanning with a bundled library, no online lookup — 2026-12-23 (changes D8)
+**Decision:** Use the browser's barcode reader where it exists, otherwise ZXing 0.21.3, copied into `vendor/` and loaded only when the scanner opens. A new barcode is named once by the volunteer.
+**Why:** Many browsers, including Safari on iPhones, have no usable built-in reader. Copying the file keeps the "no outside requests" policy (CSP `script-src 'self'`). An online product lookup would send what the pantry stocks to another company.
+**Trade-off:** One runtime library to keep an eye on. `npm audit` does not cover vendored files, so check for a new ZXing release by hand.
+
+## D14. Offline copy with a service worker — 2026-12-23
+**Decision:** `sw.js` keeps a copy of the app's own files, named by version. It never stores pantry data. The page asks the network first, so an update arrives on the next online visit.
+**Why:** Pantries are often in basements and church halls with poor signal. On iPhones, a site added to the home screen is also exempt from Safari's rule that can clear a site's data after 7 days of use without a visit.
+**Trade-off:** The version number must be raised with each release (a unit test checks that the files agree).

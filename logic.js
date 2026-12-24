@@ -47,6 +47,7 @@
     "location",
     "notes",
     "lbsPerUnit",
+    "barcodes",
   ];
 
   const DEFAULT_SETTINGS = {
@@ -91,7 +92,104 @@
     return Math.round((d - startOfDay(today)) / DAY_MS);
   }
 
+  /** Last day of a month, for packages stamped with only a month and year. */
+  function endOfMonth(year, month) {
+    return formatDate(new Date(year, month, 0));
+  }
+
+  // ---------- package dates (lots) ----------
+  //
+  // One item can sit on the shelf with several package dates: 20 cans of corn
+  // that expire in January and 40 that expire next year. Each date is a "lot":
+  // { expires: "YYYY-MM-DD" or "", quantity }. item.quantity is always the sum
+  // of the lots and item.expires is always the earliest date still in stock.
+
+  const MAX_LOTS = 60;
+
+  function round2(n) {
+    return Math.round(n * 100) / 100;
+  }
+
+  /** Merge lots with the same date, drop empty ones, earliest date first, undated last. */
+  function cleanLots(raw) {
+    const byDate = new Map();
+    for (const l of Array.isArray(raw) ? raw : []) {
+      if (!l || typeof l !== "object") continue;
+      const q = round2(Number(l.quantity));
+      if (!Number.isFinite(q) || q <= 0 || q > 1e6) continue;
+      const date = String(l.expires ?? "").trim();
+      const key = parseDate(date) ? date : "";
+      byDate.set(key, round2((byDate.get(key) || 0) + q));
+    }
+    const lots = [...byDate.entries()]
+      .map(([expires, quantity]) => ({ expires, quantity }))
+      .sort((a, b) => (a.expires && b.expires ? a.expires.localeCompare(b.expires) : a.expires ? -1 : b.expires ? 1 : 0));
+    // Past the limit, the latest dates join the last one kept, so no stock is ever dropped.
+    for (const l of lots.splice(MAX_LOTS)) lots[MAX_LOTS - 1].quantity = round2(lots[MAX_LOTS - 1].quantity + l.quantity);
+    return lots;
+  }
+
+  /** The item's lots. Works for plain objects that only have quantity + expires. */
+  function lotsOf(item) {
+    if (Array.isArray(item.lots) && item.lots.length) return item.lots;
+    return item.quantity > 0 ? [{ expires: item.expires || "", quantity: item.quantity }] : [];
+  }
+
+  /** Return a copy of the item holding these lots, with quantity and expires kept in step. */
+  function withLots(item, lots) {
+    const clean = cleanLots(lots);
+    return {
+      ...item,
+      lots: clean,
+      quantity: round2(clean.reduce((n, l) => n + l.quantity, 0)),
+      expires: clean.length ? clean[0].expires : "",
+      uncounted: false,
+    };
+  }
+
+  /** Take `qty` from lots in order, only from lots `allow` accepts. */
+  function takeFromLots(lots, qty, allow) {
+    const taken = [];
+    const rest = [];
+    let left = round2(qty);
+    for (const l of lots) {
+      if (left > 0 && (!allow || allow(l))) {
+        const n = Math.min(l.quantity, left);
+        left = round2(left - n);
+        taken.push({ expires: l.expires, quantity: n });
+        if (l.quantity - n > 0) rest.push({ expires: l.expires, quantity: round2(l.quantity - n) });
+      } else rest.push(l);
+    }
+    return { taken, rest, left };
+  }
+
+  /** Past a use-by date: must not be handed out. */
+  function lotExpired(item, lot, today) {
+    const days = daysUntil(lot.expires, today);
+    return item.dateType === "use-by" && days !== null && days < 0;
+  }
+
+  /** How many can still be handed out (everything except lots past a use-by date). */
+  function usableQuantity(item, today) {
+    return round2(lotsOf(item).reduce((n, l) => n + (lotExpired(item, l, today) ? 0 : l.quantity), 0));
+  }
+
   // ---------- items ----------
+
+  /**
+   * One spelling per barcode. The same package can scan as a 12-digit UPC-A or
+   * as a 13-digit EAN with a leading zero, so leading zeros are dropped.
+   */
+  function cleanBarcode(value) {
+    const digits = String(value ?? "").replace(/[\s-]/g, "");
+    if (!/^\d{6,14}$/.test(digits)) return "";
+    return digits.replace(/^0+/, "");
+  }
+
+  function cleanBarcodes(value) {
+    const list = Array.isArray(value) ? value : String(value ?? "").split(/[\s,;|]+/);
+    return [...new Set(list.map(cleanBarcode).filter(Boolean))].slice(0, 30);
+  }
 
   function toNumber(value, fallback) {
     const n = Number(String(value ?? "").trim());
@@ -111,7 +209,11 @@
     const name = String(raw.name ?? "").trim().slice(0, 120);
     if (!name) errors.push("name is required");
 
-    const quantity = toNumber(raw.quantity, NaN);
+    // Lots win over a separate quantity, so the two can never disagree.
+    const givenLots = cleanLots(raw.lots);
+    const quantity = givenLots.length
+      ? round2(givenLots.reduce((n, l) => n + l.quantity, 0))
+      : round2(toNumber(raw.quantity, NaN));
     if (!Number.isFinite(quantity) || quantity < 0 || quantity > 1e6) {
       errors.push("quantity must be a number from 0 to 1,000,000");
     }
@@ -136,18 +238,25 @@
     const dateType =
       String(raw.dateType ?? "").trim().toLowerCase() === "use-by" ? "use-by" : "best-by";
 
+    const safeQty = Number.isFinite(quantity) ? Math.min(Math.max(0, quantity), 1e6) : 0;
+    const lots = givenLots.length ? givenLots : cleanLots([{ expires, quantity: safeQty }]);
     const item = {
       id: String(raw.id ?? "").trim().slice(0, 40) || makeId(),
       name,
       category,
-      quantity: Number.isFinite(quantity) ? Math.min(Math.max(0, quantity), 1e6) : 0,
+      quantity: safeQty,
       unit: String(raw.unit ?? "").trim().slice(0, 30) || "units",
       par: Number.isFinite(par) ? Math.min(Math.max(0, par), 1e6) : 0,
-      expires: parseDate(expires) ? expires : "",
+      expires: lots.length ? lots[0].expires : "",
+      lots,
       dateType,
       location: String(raw.location ?? "").trim().slice(0, 60),
       notes: String(raw.notes ?? "").trim().slice(0, 300),
       lbsPerUnit: Number.isFinite(lbsPerUnit) && lbsPerUnit > 0 ? Math.min(lbsPerUnit, 2000) : 0,
+      barcodes: cleanBarcodes(raw.barcodes),
+      countedAt: parseDate(raw.countedAt) ? String(raw.countedAt).trim() : "",
+      // Added from the setup list and not counted yet, so "out of stock" would be a guess.
+      uncounted: raw.uncounted === true && lots.length === 0,
     };
     return { item, errors };
   }
@@ -174,9 +283,36 @@
     return "ok";
   }
 
-  /** Stock status against the par (target) level: "out" | "low" | "ok" | "no-par". */
+  /** Expiry status of one lot, using the item's date type. */
+  function lotStatus(item, lot, today, settings) {
+    return expiryStatus({ quantity: lot.quantity, expires: lot.expires, dateType: item.dateType }, today, settings);
+  }
+
+  /** The first lot that can be handed out, or null. */
+  function nextLot(item, today) {
+    return lotsOf(item).find((l) => !lotExpired(item, l, today)) || null;
+  }
+
+  /**
+   * One entry per lot that needs attention, most urgent first:
+   * [{ item, lot, status, days }] with status expired / past-best-by / soon / watch.
+   */
+  function dateAlerts(items, today, settings) {
+    const rank = { expired: 0, "past-best-by": 1, soon: 2, watch: 3 };
+    const out = [];
+    for (const item of items) {
+      for (const lot of lotsOf(item)) {
+        const status = lotStatus(item, lot, today, settings);
+        if (status in rank) out.push({ item, lot, status, days: daysUntil(lot.expires, today) });
+      }
+    }
+    return out.sort((a, b) => rank[a.status] - rank[b.status] || a.days - b.days || a.item.name.localeCompare(b.item.name));
+  }
+
+  /** Stock status against the par (target) level: "uncounted" | "out" | "low" | "ok" | "no-par". */
   function stockStatus(item, settings) {
     const s = { ...DEFAULT_SETTINGS, ...settings };
+    if (item.uncounted) return "uncounted";
     if (item.quantity <= 0) return "out";
     if (!item.par) return "no-par";
     if (item.quantity < item.par * s.lowStockRatio) return "low";
@@ -207,11 +343,12 @@
       low: [],
     };
     for (const item of sortByExpiry(items)) {
-      const e = expiryStatus(item, today, settings);
-      if (e === "expired") report.expired.push(item);
-      else if (e === "past-best-by") report.pastBestBy.push(item);
-      else if (e === "soon") report.soon.push(item);
-      else if (e === "watch") report.watch.push(item);
+      // An item with several package dates can need attention for more than one reason.
+      const seen = new Set(lotsOf(item).map((l) => lotStatus(item, l, today, settings)));
+      if (seen.has("expired")) report.expired.push(item);
+      if (seen.has("past-best-by")) report.pastBestBy.push(item);
+      if (seen.has("soon")) report.soon.push(item);
+      if (seen.has("watch")) report.watch.push(item);
 
       const st = stockStatus(item, settings);
       if (st === "out") report.out.push(item);
@@ -232,10 +369,10 @@
     const s = { ...DEFAULT_SETTINGS, ...settings };
     const byCategory = new Map();
     for (const item of items) {
-      if (!item.par) continue;
-      const usable = expiryStatus(item, today, s) === "expired" ? 0 : item.quantity;
+      if (!item.par || item.uncounted) continue;
+      const usable = usableQuantity(item, today);
       if (usable >= item.par) continue;
-      const short = item.par - usable;
+      const short = round2(item.par - usable);
       const entry = byCategory.get(item.category) || {
         category: item.category,
         items: [],
@@ -407,9 +544,14 @@
     return rows.filter((r) => r.some((f) => f.trim() !== ""));
   }
 
+  const itemKey = (i) => `${i.name.trim().toLowerCase()}|${i.unit.trim().toLowerCase()}`;
+
   /**
    * Turn CSV text into items. Header names are matched case-insensitively.
-   * Returns { items, errors: ["row 3: ..."] }.
+   * Rows with the same id (or, without ids, the same name and unit) are the
+   * same item with several package dates, so their quantities are combined.
+   * Returns { items, errors: ["row 3: ..."] }. Items that had no id in the file
+   * have `noId: true` so the caller can match them to existing items by name.
    */
   function itemsFromCSV(text) {
     const rows = parseCSV(text);
@@ -420,16 +562,23 @@
     if (idx.name === -1 || idx.quantity === -1) {
       return { items: [], errors: ['header must include at least "name" and "quantity"'] };
     }
-    const items = [];
+    const found = new Map();
     const errors = [];
     rows.slice(1).forEach((r, n) => {
       const raw = {};
       for (const col of CSV_COLUMNS) if (idx[col] !== -1) raw[col] = r[idx[col]];
       const { item, errors: errs } = normalizeItem(raw);
-      if (errs.length) errors.push(`row ${n + 2}: ${errs.join("; ")}`);
-      else items.push(item);
+      if (errs.length) return errors.push(`row ${n + 2}: ${errs.join("; ")}`);
+      const hasId = String(raw.id ?? "").trim() !== "";
+      const key = hasId ? "id:" + item.id : "name:" + itemKey(item);
+      const first = found.get(key);
+      if (first) {
+        const merged = withLots(first.item, [...first.item.lots, ...item.lots]);
+        merged.barcodes = cleanBarcodes([...first.item.barcodes, ...item.barcodes]);
+        found.set(key, { ...first, item: merged });
+      } else found.set(key, { item, noId: !hasId });
     });
-    return { items, errors };
+    return { items: [...found.values()].map((f) => (f.noId ? { ...f.item, noId: true } : f.item)), errors };
   }
 
   function csvEscape(value) {
@@ -441,11 +590,32 @@
 
   function toCSV(items) {
     const lines = [CSV_COLUMNS.join(",")];
-    for (const item of items) lines.push(CSV_COLUMNS.map((c) => csvEscape(item[c])).join(","));
+    for (const item of items) {
+      // One row per package date, all with the same id.
+      const lots = lotsOf(item);
+      for (const lot of lots.length ? lots : [{ expires: "", quantity: 0 }]) {
+        const row = { ...item, ...lot, barcodes: (item.barcodes || []).join(" ") };
+        lines.push(CSV_COLUMNS.map((c) => csvEscape(row[c])).join(","));
+      }
+    }
     return lines.join("\r\n") + "\r\n";
   }
 
   return {
+    round2,
+    endOfMonth,
+    cleanLots,
+    lotsOf,
+    withLots,
+    takeFromLots,
+    lotExpired,
+    lotStatus,
+    usableQuantity,
+    nextLot,
+    dateAlerts,
+    cleanBarcode,
+    cleanBarcodes,
+    itemKey,
     toNumber,
     makeId,
     csvEscape,

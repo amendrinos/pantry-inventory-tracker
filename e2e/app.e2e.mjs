@@ -1,12 +1,16 @@
 // End-to-end tests: drive the real page in headless Chromium.
 // Run with: npm run test:e2e   (needs `npx playwright install chromium` once)
-import { test, before, after } from "node:test";
+import { describe, test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright";
 import { startServer } from "../scripts/serve.mjs";
+import { barcodeVideo } from "./barcode-video.mjs";
+
+const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
+const LAPTOP = { viewport: { width: 1200, height: 900 } };
 
 let server;
 let browser;
@@ -22,8 +26,9 @@ after(async () => {
   server?.close();
 });
 
-async function freshPage(opts = {}) {
-  const context = await browser.newContext({ acceptDownloads: true, viewport: { width: 1200, height: 900 }, ...opts });
+async function freshPage(opts = {}, from = browser) {
+  const context = await from.newContext({ acceptDownloads: true, ...LAPTOP, ...opts });
+  context.setDefaultTimeout(10000);
   const page = await context.newPage();
   const problems = [];
   page.on("pageerror", (e) => problems.push("pageerror: " + e.message));
@@ -38,9 +43,22 @@ async function freshPage(opts = {}) {
   return { page, context, problems };
 }
 
+/** Go to a screen by its address, the way the menu links do. */
+async function open(page, name) {
+  await page.evaluate((h) => (location.hash = h), name);
+  const panel = { receive: "log", handout: "log", count: "log", discard: "log" }[name] || name;
+  await page.waitForSelector(`#${panel}:not([hidden])`);
+  if (panel === "log") await page.waitForSelector(`#log[data-mode=${name}]`);
+}
+
 async function addItem(page, fields) {
-  await page.click("[data-tab=inventory]");
-  for (const [name, value] of Object.entries(fields)) {
+  await open(page, "inventory");
+  await page.click("#add-item");
+  const { quantity, expires, ...rest } = fields;
+  if (quantity != null) await page.fill("#lot-rows .lot-qty", String(quantity));
+  if (expires) await page.fill("#lot-rows .lot-date", expires);
+  if (["lbsPerUnit", "dateType", "barcodes", "notes"].some((k) => k in rest)) await page.click("#item-extra summary");
+  for (const [name, value] of Object.entries(rest)) {
     const loc = page.locator(`#item-form [name=${name}]`);
     if ((await loc.evaluate((n) => n.tagName)) === "SELECT") await loc.selectOption(value);
     else await loc.fill(String(value));
@@ -48,261 +66,607 @@ async function addItem(page, fields) {
   await page.click("#save-btn");
 }
 
-test("empty app shows getting started and no errors", async () => {
-  const { page, context, problems } = await freshPage();
-  assert.equal(await page.isVisible("#getting-started"), true);
-  assert.equal(await page.textContent("#summary-cards .card .num"), "0");
-  assert.deepEqual(problems, []);
-  await context.close();
-});
+const row = (page, name) => page.locator("#log-rows .row", { has: page.locator(".row-text", { hasText: name }) });
+const qty = (page, name) => row(page, name).locator(".row-controls input");
+const toastText = (page) => page.textContent("#toast");
+const saved = (page) => page.evaluate(() => JSON.parse(localStorage.getItem("pantry.data.v2")));
+const lotsOf = async (page, name) => (await saved(page)).items.find((i) => i.name === name).lots.map((l) => `${l.quantity}@${l.expires || "none"}`);
+/** A date some days from today, as the page sees it. */
+const day = (page, n) =>
+  page.evaluate((d) => {
+    const t = new Date();
+    return window.PantryLogic.formatDate(new Date(t.getFullYear(), t.getMonth(), t.getDate() + d));
+  }, n);
 
-test("full workflow: add, receive, hand out, discard, report, undo", async () => {
-  const { page, context, problems } = await freshPage();
-
-  await addItem(page, { name: "Rice", quantity: 10, par: 20, unit: "bags", lbsPerUnit: 2, category: "Grains & pasta" });
-  assert.match(await page.textContent("#form-status"), /Added Rice/);
-  await addItem(page, { name: "Tuna", quantity: 0, par: 10, unit: "cans", category: "Canned protein" });
-
-  // Receive a donation
-  await page.click("[data-tab=stock]");
-  await page.selectOption("#move-item", { label: "Tuna (0 cans)" });
-  await page.fill("#move-form [name=quantity]", "12");
-  await page.selectOption("#move-source", "Food drive");
-  await page.click("#move-form button[type=submit]");
-  assert.match(await page.textContent("#move-status"), /received 12 cans of Tuna/);
-
-  // Hand out to a household
-  await page.click("[data-tab=handout]");
-  const rows = await page.locator("#visit-body tr strong").allTextContents();
-  assert.deepEqual(rows.sort(), ["Rice", "Tuna"]);
-  await page.locator("#visit-body input[data-item]").nth(0).fill("2");
-  await page.locator("#visit-body input[data-item]").nth(1).fill("3");
-  await page.fill("#visit-form [name=householdSize]", "4");
-  await page.click("#visit-form button[type=submit]");
-  assert.match(await page.textContent("#visit-status"), /Visit recorded: 2 items/);
-
-  // Over-drawing is refused and nothing changes
-  await page.locator("#visit-body input[data-item]").nth(0).fill("999");
-  await page.click("#visit-form button[type=submit]");
-  assert.match(await page.textContent("#visit-status"), /Not saved: .*only/);
-
-  // Discard
-  await page.click("[data-tab=stock]");
-  await page.check("#move-form input[value=discard]");
-  await page.selectOption("#move-item", { label: "Rice (8 bags)" });
-  await page.fill("#move-form [name=quantity]", "1");
-  await page.selectOption("#move-reason", "Spoiled or damaged");
-  await page.click("#move-form button[type=submit]");
-  assert.match(await page.textContent("#move-status"), /discarded 1 bags of Rice/);
-
-  // Report
-  await page.click("[data-tab=reports]");
-  const cards = await page.locator("#report-cards .card").allTextContents();
-  assert.ok(cards.some((c) => /^1Household visits/.test(c)), cards.join("|"));
-  assert.ok(cards.some((c) => /^4People/.test(c)), cards.join("|"));
-  assert.ok(cards.some((c) => /^5Items handed out · 4 lbs/.test(c)), cards.join("|"));
-  assert.ok(cards.some((c) => /^1Items thrown out · 2 lbs/.test(c)), cards.join("|"));
-  assert.equal(await page.locator("#weekly-chart svg .bar").count() >= 1, true);
-  assert.match(await page.textContent("#by-source"), /Food drive/);
-
-  // Export history CSV
-  const [dl] = await Promise.all([page.waitForEvent("download"), page.click("#export-history")]);
-  const path = await dl.path();
-  const { readFile } = await import("node:fs/promises");
-  const csv = await readFile(path, "utf8");
-  assert.match(csv, /Handed out,Rice/);
-  assert.match(csv, /Received,Tuna/);
-
-  // Undo the visit (two clicks) puts stock back
-  await page.click("[data-tab=stock]");
-  const undo = page.locator("#history-body button", { hasText: "Undo visit" }).first();
-  await undo.click();
-  await page.locator("#history-body button", { hasText: "Confirm undo" }).first().click();
-  await page.click("[data-tab=inventory]");
-  assert.match(await page.textContent("#inventory-body"), /12 cans/);
-  assert.match(await page.textContent("#inventory-body"), /9 bags/);
-
-  // Data survives a reload
-  await page.reload();
-  await page.click("[data-tab=inventory]");
-  assert.equal(await page.locator("#inventory-body tr").count(), 2);
-  assert.deepEqual(problems, []);
-  await context.close();
-});
-
-test("untrusted text renders as text, not HTML", async () => {
-  const { page, context, problems } = await freshPage();
-  let alerted = false;
-  page.on("dialog", () => (alerted = true));
-  await addItem(page, { name: '<img src=x onerror="alert(1)">', quantity: 1 });
-  assert.match(await page.textContent("#inventory-body"), /<img src=x/);
-  assert.equal(await page.locator("#inventory-body img").count(), 0);
-  assert.equal(alerted, false);
-  assert.deepEqual(problems, []);
-  await context.close();
-});
-
-test("CSP blocks network requests from the page", async () => {
-  const { page, context } = await freshPage();
-  const result = await page.evaluate(async () => {
-    let violation = "";
-    document.addEventListener("securitypolicyviolation", (e) => (violation = e.violatedDirective));
-    let failed = false;
-    try {
-      await fetch("https://example.com/");
-    } catch {
-      failed = true;
-    }
-    await new Promise((r) => setTimeout(r, 50));
-    return { failed, violation };
+describe("app", { concurrency: 3 }, () => {
+  test("a new pantry is set up from common foods, then counted", async () => {
+    const { page, context, problems } = await freshPage(PHONE);
+    assert.equal(await page.isVisible("#getting-started"), true);
+    await page.click("#gs-starter");
+    await page.click("#starter-none");
+    assert.equal(await page.isDisabled("#starter-add"), true);
+    await page.check('#starter-form input[value="Canned corn (15 oz)"]');
+    await page.check('#starter-form input[value="Peanut butter (16 oz)"]');
+    await page.click("#starter-add");
+    await page.waitForSelector("#log[data-mode=count]");
+    assert.match(await row(page, "Canned corn").textContent(), /Not counted yet/);
+    await qty(page, "Canned corn").fill("24");
+    await qty(page, "Peanut butter").fill("0");
+    await page.click("#log-save");
+    assert.match(await toastText(page), /Count saved/);
+    const { items } = await saved(page);
+    assert.deepEqual(items.map((i) => [i.quantity, i.uncounted, i.lbsPerUnit]), [[24, false, 0.94], [0, false, 1]]);
+    await open(page, "home");
+    assert.match(await page.textContent("#low-list"), /Peanut butter.*Out/);
+    assert.deepEqual(problems, []);
+    await context.close();
   });
-  assert.equal(result.failed, true);
-  assert.equal(result.violation, "connect-src", "blocked by the Content Security Policy, not by the network");
-  await context.close();
-});
 
-test("backup export and restore round-trips, and restore needs confirmation", async () => {
-  const { page, context, problems } = await freshPage();
-  await page.click("[data-tab=settings]");
-  await page.click("#load-sample");
-  await page.click("[data-tab=settings]");
-  const [dl] = await Promise.all([page.waitForEvent("download"), page.click("#export-backup")]);
-  const backupPath = await dl.path();
-  assert.match(await page.textContent("#last-backup"), /Last backup exported/);
+  test("full workflow: typed delivery, hand out, throw out, report, undo", async () => {
+    const { page, context, problems } = await freshPage();
+    await addItem(page, { name: "Rice", quantity: 10, par: 20, unit: "bags", lbsPerUnit: 2, category: "Grains & pasta" });
+    assert.match(await toastText(page), /Added Rice/);
 
-  await page.click("#clear-all");
-  await page.click("#clear-all");
-  await page.click("[data-tab=dashboard]");
-  assert.equal(await page.textContent("#summary-cards .card .num"), "0");
+    // A delivery typed in one go: one known item, one new one.
+    await open(page, "receive");
+    await page.selectOption("#log-source", "Food drive");
+    await page.click("#log-type");
+    await page.fill("#log-text", "5 rice and twelve cans of tuna exp 3/2031");
+    await page.click("#log-read");
+    assert.equal(await page.textContent("#log-total"), "2 items, 17 in all");
+    assert.match(await page.textContent("#log-notes"), /“tuna” is new/);
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("pantry.data.v2")).items.length), 1, "nothing saved before pressing Save");
+    await page.click("#log-save");
+    assert.match(await toastText(page), /Delivery saved: 2 items/);
+    assert.deepEqual(await lotsOf(page, "Tuna"), ["12@2031-03-31"]);
+    assert.deepEqual(await lotsOf(page, "Rice"), ["15@none"]);
 
-  await page.click("[data-tab=settings]");
-  await page.setInputFiles("#import-backup", backupPath);
-  await page.waitForSelector("#confirm-restore");
-  await page.click("[data-tab=dashboard]");
-  assert.equal(await page.textContent("#summary-cards .card .num"), "0", "nothing restored before confirming");
-  await page.click("[data-tab=settings]");
-  await page.click("#confirm-restore");
-  assert.match(await page.textContent("#backup-status"), /Restored 15 items/);
+    // A household visit.
+    await open(page, "handout");
+    await row(page, "Rice").getByRole("button", { name: "One more Rice" }).click();
+    await row(page, "Rice").getByRole("button", { name: "One more Rice" }).click();
+    await qty(page, "Tuna").fill("3");
+    await page.fill("#log-people", "4");
+    await page.click("#log-save");
+    assert.match(await toastText(page), /Visit saved: 2 items/);
+    assert.match(await page.textContent("#log-tally"), /Today: 1 household, 5 items/);
+    assert.equal(await qty(page, "Tuna").inputValue(), "", "ready for the next household");
+    assert.equal(await page.inputValue("#log-people"), "");
 
-  // A foreign file is rejected
-  const dir = await mkdtemp(join(tmpdir(), "pantry-"));
-  const bad = join(dir, "bad.json");
-  await writeFile(bad, JSON.stringify({ hello: "world" }));
-  await page.setInputFiles("#import-backup", bad);
-  await page.waitForFunction(() => /isn't a backup/.test(document.querySelector("#backup-status").textContent));
-  assert.deepEqual(problems, []);
-  await context.close();
-});
+    // Taking too many is refused and nothing changes.
+    await qty(page, "Tuna").fill("999");
+    assert.match(await row(page, "Tuna").textContent(), /Only 9 cans here/);
+    await page.click("#log-save");
+    assert.match(await page.textContent("#log-status"), /Not saved\. Tuna: only 9 cans/);
+    assert.deepEqual(await lotsOf(page, "Tuna"), ["9@2031-03-31"]);
+    await page.click("#log-clear");
 
-test("CSV import reports bad rows", async () => {
-  const { page, context, problems } = await freshPage();
-  const dir = await mkdtemp(join(tmpdir(), "pantry-"));
-  const file = join(dir, "items.csv");
-  await writeFile(file, "name,quantity,expires\nBeans,4,2030-01-01\n,3,\nCorn,lots,\n");
-  await page.click("[data-tab=settings]");
-  await page.setInputFiles("#import-csv", file);
-  await page.waitForSelector("#confirm-import");
-  assert.match(await page.textContent("#import-report"), /Ready to import 1 item/);
-  assert.match(await page.textContent("#import-report"), /Skipped 2 rows/);
-  await page.click("#confirm-import");
-  assert.match(await page.textContent("#import-report"), /Imported 1 item\./);
-  // The starting quantity is in the history as a count correction.
-  await page.click("[data-tab=stock]");
-  assert.match(await page.textContent("#history-body"), /Spreadsheet import/);
+    // Throw something out.
+    await open(page, "discard");
+    await page.selectOption("#log-reason", "Spoiled or damaged");
+    await qty(page, "Rice").fill("1");
+    await page.click("#log-save");
+    assert.match(await toastText(page), /1 item thrown out/);
 
-  // A file with no valid rows never empties the inventory, even in Replace mode.
-  const empty = join(dir, "empty.csv");
-  await writeFile(empty, "foo,bar\n1,2\n");
-  await page.click("[data-tab=settings]");
-  await page.selectOption("#import-mode", "replace");
-  await page.setInputFiles("#import-csv", empty);
-  await page.waitForFunction(() => /Nothing was imported/.test(document.querySelector("#import-report").textContent));
-  assert.equal(await page.locator("#confirm-import").count(), 0);
-  await page.click("[data-tab=inventory]");
-  assert.equal(await page.locator("#inventory-body tr").count(), 1);
-  assert.deepEqual(problems, []);
-  await context.close();
-});
+    // Report.
+    await open(page, "reports");
+    const cards = await page.locator("#report-cards .card").allTextContents();
+    for (const want of [/^1Household visits/, /^4People/, /^5Items handed out · 4\.\d+ lbs/, /^17Items received/, /^1Items thrown out · 2 lbs/]) {
+      assert.ok(cards.some((c) => want.test(c)), `${want} in ${cards.join("|")}`);
+    }
+    assert.match(await page.textContent("#by-source"), /Food drive/);
+    const [dl] = await Promise.all([page.waitForEvent("download"), page.click("#export-history")]);
+    const csv = await readFile(await dl.path(), "utf8");
+    assert.match(csv, /Handed out,Rice/);
+    assert.match(csv, /Received,Tuna/);
 
-test("v1 data from the first release is migrated", async () => {
-  const context = await browser.newContext();
-  await context.addInitScript(() => {
-    if (!sessionStorage.getItem("seeded")) {
-      sessionStorage.setItem("seeded", "1");
+    // History shows events; undoing the visit puts both items back.
+    const visit = page.locator("#history-list > li", { hasText: "Handed out" });
+    assert.equal(await visit.count(), 1);
+    await visit.getByRole("button", { name: /^Undo/ }).click();
+    assert.deepEqual([await lotsOf(page, "Rice"), await lotsOf(page, "Tuna")], [["14@none"], ["12@2031-03-31"]]);
+    // And that undo can be undone.
+    await page.click("#toast-undo");
+    assert.deepEqual([await lotsOf(page, "Rice"), await lotsOf(page, "Tuna")], [["12@none"], ["9@2031-03-31"]]);
+
+    await page.reload();
+    await open(page, "inventory");
+    assert.equal(await page.locator(".itemrow").count(), 2);
+    assert.deepEqual(problems, []);
+    await context.close();
+  });
+
+  test("one item with several package dates, start to finish", async () => {
+    const { page, context, problems } = await freshPage(PHONE);
+    const [old, soon, later] = [await day(page, -3), await day(page, 4), await day(page, 200)];
+    await addItem(page, { name: "Milk", quantity: 2, expires: old, unit: "cartons", dateType: "use-by" });
+    await open(page, "receive");
+    await qty(page, "Milk").fill("6");
+    await row(page, "Milk").locator("input[type=date]").fill(soon);
+    await row(page, "Milk").getByRole("button", { name: "Another package date" }).click();
+    await row(page, "Milk").locator(".extra-line input[type=number]").fill("10");
+    await row(page, "Milk").locator("input[type=date]").nth(1).fill(later);
+    await page.click("#log-save");
+    assert.deepEqual(await lotsOf(page, "Milk"), [`2@${old}`, `6@${soon}`, `10@${later}`]);
+
+    // Hand-outs skip the expired two and use the oldest good ones.
+    await open(page, "handout");
+    assert.match(await row(page, "Milk").textContent(), /16 cartons on hand/);
+    await qty(page, "Milk").fill("7");
+    await page.click("#log-save");
+    assert.deepEqual(await lotsOf(page, "Milk"), [`2@${old}`, `9@${later}`]);
+
+    // The home screen offers to throw out just the expired ones, and it can be undone.
+    await open(page, "home");
+    const alert = page.locator("#expiry-list li", { hasText: "Milk" });
+    assert.match(await alert.textContent(), /Past use-by.*2 cartons/);
+    await alert.getByRole("button", { name: /Throw out 2 cartons/ }).click();
+    assert.deepEqual(await lotsOf(page, "Milk"), [`9@${later}`]);
+    await page.click("#toast-undo");
+    assert.deepEqual(await lotsOf(page, "Milk"), [`2@${old}`, `9@${later}`]);
+    assert.deepEqual(problems, []);
+    await context.close();
+  });
+
+  test("standard bags and 'same as last visit' fill the list", async () => {
+    const { page, context, problems } = await freshPage(PHONE);
+    await addItem(page, { name: "Rice", quantity: 5, unit: "bags" });
+    await addItem(page, { name: "Tuna", quantity: 3, unit: "cans" });
+    await open(page, "handout");
+    await qty(page, "Rice").fill("1");
+    await qty(page, "Tuna").fill("2");
+    await page.click("#save-bag");
+    await page.fill("#bag-name", "Family bag");
+    await page.press("#bag-name", "Enter");
+    assert.match(await toastText(page), /Saved the bag/);
+    await page.click("#log-save");
+
+    await page.getByRole("button", { name: "Family bag" }).click();
+    assert.equal(await qty(page, "Rice").inputValue(), "1");
+    assert.equal(await qty(page, "Tuna").inputValue(), "1");
+    assert.match(await page.textContent("#log-notes"), /Not enough in stock for Family bag: Tuna \(only 1\)/);
+    await page.click("#log-save");
+    await page.getByRole("button", { name: "Same as last visit" }).click();
+    assert.equal(await page.textContent("#log-total"), "1 item, 1 in all", "tuna is gone, so only rice");
+    assert.equal((await saved(page)).bags.length, 1);
+    assert.deepEqual(problems, []);
+    await context.close();
+  });
+
+  test("an unfinished list survives a reload, and undo brings a saved list back", async () => {
+    const { page, context, problems } = await freshPage(PHONE);
+    await addItem(page, { name: "Rice", quantity: 5 });
+    await open(page, "receive");
+    await qty(page, "Rice").fill("40");
+    await page.reload();
+    assert.equal(await qty(page, "Rice").inputValue(), "40");
+    await open(page, "home");
+    assert.match(await page.textContent("#nudges"), /unfinished delivery with 1 item/);
+    await page.click("#nudges a");
+    await page.click("#log-save");
+    assert.deepEqual(await lotsOf(page, "Rice"), ["45@none"]);
+    await page.click("#toast-undo");
+    assert.deepEqual(await lotsOf(page, "Rice"), ["5@none"]);
+    assert.equal(await qty(page, "Rice").inputValue(), "40", "the list is back to fix and save again");
+    await page.click("#log-clear");
+    assert.deepEqual(await page.evaluate(() => Object.keys(localStorage)), ["pantry.data.v2"]);
+    assert.deepEqual(problems, []);
+    await context.close();
+  });
+
+  test("the camera reads barcodes; new ones are named once and then remembered", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "pantry-"));
+    const video = join(dir, "codes.y4m");
+    await barcodeVideo(video, ["036000291452", "4006381333931"]);
+    const cam = await chromium.launch({ args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", `--use-file-for-fake-video-capture=${video}`] });
+    try {
+      const { page, problems } = await freshPage({ ...PHONE, permissions: ["camera"] }, cam);
+      await addItem(page, { name: "Rice", quantity: 5, barcodes: "4006381333931" });
+      await open(page, "receive");
+      await page.click("#log-scan");
+      // The first code is unknown: name it as a new item.
+      await page.waitForSelector("#scan-name", { timeout: 20000 });
+      assert.match(await page.textContent("#scan-status"), /New barcode/);
+      await page.fill("#scan-name", "peanut butter");
+      await page.getByRole("button", { name: "New: Peanut butter (16 oz)" }).click();
+      assert.match(await page.textContent("#scan-status"), /Peanut butter \(16 oz\): 1/);
+      // The second is known, so it just counts.
+      await page.waitForFunction(() => /Rice: 1/.test(document.querySelector("#scan-status").textContent), null, { timeout: 20000 });
+      await page.click("#scan-dialog .primary[data-close]");
+      // The camera is released as soon as the dialog has closed.
+      await page.waitForFunction(() => document.querySelector("#scan-video").srcObject === null, null, { timeout: 2000 });
+      await page.click("#log-save");
+      const { items } = await saved(page);
+      const pb = items.find((i) => i.name === "Peanut butter (16 oz)");
+      assert.deepEqual(pb.barcodes, ["36000291452"]);
+      assert.ok(pb.quantity >= 1);
+      assert.deepEqual(problems, [], "the reader loads and runs under the page's security policy");
+    } finally {
+      await cam.close();
+    }
+  });
+
+  test("a package still in front of the camera after it's named isn't counted twice", async () => {
+    const video = join(await mkdtemp(join(tmpdir(), "pantry-")), "held.y4m");
+    await barcodeVideo(video, ["036000291452"], { hold: true });
+    const cam = await chromium.launch({ args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", `--use-file-for-fake-video-capture=${video}`] });
+    try {
+      const { page } = await freshPage({ ...PHONE, permissions: ["camera"] }, cam);
+      await open(page, "receive");
+      await page.click("#log-scan");
+      await page.waitForSelector("#scan-name", { timeout: 20000 });
+      assert.match(await page.textContent("#scan-slot label"), /036000291452/, "the number matches the package");
+      // Naming it takes longer than the scanner's own pause between two of the same thing.
+      await page.waitForTimeout(2200);
+      await page.fill("#scan-name", "peanut butter");
+      await page.getByRole("button", { name: "New: Peanut butter (16 oz)" }).click();
+      await page.waitForTimeout(1000);
+      assert.match(await page.textContent("#scan-status"), /Peanut butter \(16 oz\): 1$/);
+    } finally {
+      await cam.close();
+    }
+  });
+
+  test("a USB scanner works from the search box, and typing the number works without a camera", async () => {
+    const { page, context, problems } = await freshPage();
+    await addItem(page, { name: "Rice", quantity: 5, barcodes: "4006381333931" });
+    await open(page, "count");
+    for (let i = 0; i < 3; i++) {
+      await page.fill("#log-search", "4006381333931");
+      await page.press("#log-search", "Enter");
+    }
+    assert.equal(await qty(page, "Rice").inputValue(), "3");
+    // An unknown code asks what it is; here it's another package of the same thing.
+    await page.fill("#log-search", "036000291452");
+    await page.press("#log-search", "Enter");
+    await page.fill("#scan-name", "rice");
+    await page.locator("#scan-slot").getByRole("button", { name: "Rice", exact: true }).click();
+    assert.equal(await page.textContent("#scan-status"), "Rice: 4");
+    assert.deepEqual((await saved(page)).items[0].barcodes, ["4006381333931", "36000291452"]);
+    await page.fill("#scan-manual", "036000291452");
+    await page.press("#scan-manual", "Enter");
+    assert.equal(await page.textContent("#scan-status"), "Rice: 5");
+    assert.deepEqual(problems, []);
+    await context.close();
+  });
+
+  test("untrusted text renders as text, not HTML, everywhere it shows", async () => {
+    const { page, context, problems } = await freshPage();
+    const evil = '<img src=x onerror="alert(1)">';
+    await addItem(page, { name: evil, quantity: 3, notes: evil, location: evil, par: 50, expires: await day(page, 2) });
+    await open(page, "receive");
+    await page.click("#log-type");
+    await page.fill("#log-text", `4 <b onclick=alert(2)>thing</b>\n3 ${evil}`);
+    await page.click("#log-read");
+    await page.fill("#log-note", evil);
+    await page.click("#log-save");
+    await open(page, "handout");
+    await page.locator("#log-rows .stepper button:last-child").first().click();
+    await page.click("#log-save");
+    for (const s of ["home", "receive", "handout", "count", "discard", "inventory", "reports", "donations", "settings"]) {
+      await open(page, s);
+      assert.equal(await page.locator("main img, main b[onclick]").count(), 0, s);
+    }
+    await open(page, "inventory");
+    assert.match(await page.textContent("#inventory-body"), /<img src=x/);
+    await page.locator(".itemrow", { hasText: "<img" }).click();
+    assert.equal(await page.locator("#item-dialog img").count(), 0);
+    assert.deepEqual(problems, []);
+    await context.close();
+  });
+
+  test("CSP blocks network requests from the page", async () => {
+    const { page, context } = await freshPage();
+    const result = await page.evaluate(async () => {
+      let violation = "";
+      document.addEventListener("securitypolicyviolation", (e) => (violation = e.violatedDirective));
+      let failed = false;
+      try {
+        await fetch("https://example.com/");
+      } catch {
+        failed = true;
+      }
+      await new Promise((r) => setTimeout(r, 50));
+      return { failed, violation };
+    });
+    assert.equal(result.failed, true);
+    assert.equal(result.violation, "connect-src", "blocked by the Content Security Policy, not by the network");
+    await context.close();
+  });
+
+  test("works offline after the first visit", async () => {
+    const { page, context, problems } = await freshPage(PHONE);
+    await addItem(page, { name: "Rice", quantity: 5 });
+    await page.evaluate(() => navigator.serviceWorker.ready);
+    await page.waitForFunction(() => navigator.serviceWorker.controller);
+    await context.setOffline(true);
+    await page.reload();
+    await open(page, "receive");
+    await qty(page, "Rice").fill("2");
+    await page.click("#log-save");
+    assert.deepEqual(await lotsOf(page, "Rice"), ["7@none"]);
+    assert.equal(await page.evaluate(() => new Promise((ok) => {
+      const s = document.createElement("script");
+      s.src = "vendor/zxing.min.js?v=2.0.0";
+      s.onload = () => ok(true);
+      s.onerror = () => ok(false);
+      document.head.append(s);
+    })), true, "the barcode reader is saved for offline use too");
+    assert.deepEqual(problems, []);
+    await context.close();
+  });
+
+  test("backup export and restore round-trips, and restore needs confirmation", async () => {
+    const { page, context, problems } = await freshPage();
+    await page.click("#gs-sample");
+    await open(page, "settings");
+    const before = await saved(page);
+    const [dl] = await Promise.all([page.waitForEvent("download"), page.click("#export-backup")]);
+    const backupPath = await dl.path();
+    assert.match(await page.textContent("#last-backup"), /Last backup saved/);
+
+    await page.click("#clear-all");
+    await page.click("#clear-all");
+    assert.equal((await saved(page)).items.length, 0);
+    await page.setInputFiles("#import-backup", backupPath);
+    await page.waitForSelector("#confirm-restore");
+    assert.equal((await saved(page)).items.length, 0, "nothing restored before confirming");
+    await page.click("#confirm-restore");
+    assert.match(await page.textContent("#backup-status"), /Restored 15 items/);
+    const now = await saved(page);
+    for (const k of ["items", "transactions", "bags"]) assert.deepEqual(now[k], before[k], k);
+
+    // A foreign file is rejected
+    const dir = await mkdtemp(join(tmpdir(), "pantry-"));
+    const bad = join(dir, "bad.json");
+    await writeFile(bad, JSON.stringify({ hello: "world" }));
+    await page.setInputFiles("#import-backup", bad);
+    await page.waitForFunction(() => /isn't a backup/.test(document.querySelector("#backup-status").textContent));
+    assert.deepEqual(problems, []);
+    await context.close();
+  });
+
+  test("CSV import reports bad rows, combines dates and updates by name", async () => {
+    const { page, context, problems } = await freshPage();
+    const dir = await mkdtemp(join(tmpdir(), "pantry-"));
+    const load = async (name, text) => {
+      const file = join(dir, name);
+      await writeFile(file, text);
+      await page.setInputFiles("#import-csv", file);
+    };
+    await open(page, "settings");
+    await load("items.csv", "name,quantity,expires\nBeans,4,2030-01-01\nBeans,6,2031-01-01\n,3,\nCorn,lots,\n");
+    await page.waitForSelector("#confirm-import");
+    assert.match(await page.textContent("#import-report"), /Ready to import 1 item/);
+    assert.match(await page.textContent("#import-report"), /Skipped 2 rows/);
+    await page.click("#confirm-import");
+    assert.match(await page.textContent("#import-report"), /Imported 1 item\./);
+    assert.deepEqual(await lotsOf(page, "Beans"), ["4@2030-01-01", "6@2031-01-01"]);
+
+    // The same list again updates the item instead of adding a second one.
+    await load("again.csv", "name,quantity,expires\nbeans,3,2030-01-01\n");
+    await page.waitForSelector("#confirm-import");
+    assert.match(await page.textContent("#import-report"), /0 new, 1 updating/);
+    await page.click("#confirm-import");
+    assert.equal((await saved(page)).items.length, 1);
+    await open(page, "reports");
+    assert.match(await page.textContent("#history-list"), /Spreadsheet import/);
+
+    // A file with no valid rows never empties the inventory, even in Replace mode.
+    await open(page, "settings");
+    await page.selectOption("#import-mode", "replace");
+    await load("empty.csv", "foo,bar\n1,2\n");
+    await page.waitForFunction(() => /Nothing was imported/.test(document.querySelector("#import-report").textContent));
+    assert.equal(await page.locator("#confirm-import").count(), 0);
+    assert.equal((await saved(page)).items.length, 1);
+    assert.deepEqual(problems, []);
+    await context.close();
+  });
+
+  test("data from the first two versions is upgraded and kept", async () => {
+    const context = await browser.newContext(PHONE);
+    const page = await context.newPage();
+    await page.goto(base);
+    await page.evaluate(() => {
       localStorage.setItem("pantry.items.v1", JSON.stringify([{ id: "old1", name: "Old soup", quantity: 7, category: "Soups & meals" }]));
       localStorage.setItem("pantry.settings.v1", JSON.stringify({ pantryName: "Legacy Pantry" }));
-    }
-  });
-  const page = await context.newPage();
-  await page.goto(base);
-  assert.match(await page.textContent("#pantry-title"), /Legacy Pantry/);
-  assert.match(await page.textContent("#banner"), /upgraded/);
-  await page.click("[data-tab=inventory]");
-  assert.match(await page.textContent("#inventory-body"), /Old soup/);
-  const keys = await page.evaluate(() => Object.keys(localStorage).sort());
-  assert.deepEqual(keys, ["pantry.data.v2"]);
-  await context.close();
-});
+    });
+    await page.reload();
+    assert.match(await page.textContent("#pantry-title"), /Legacy Pantry/);
+    assert.match(await page.textContent("#banner"), /upgraded/);
+    assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).sort()), ["pantry.data.v2"]);
 
-test("donation draft and phone layout work with sample data", async () => {
-  const { page, context, problems } = await freshPage({ viewport: { width: 390, height: 844 } });
-  await page.click("[data-tab=settings]");
-  await page.click("#load-sample");
-  await page.click("[data-tab=donations]");
-  const draft = await page.inputValue("#draft");
-  assert.match(draft, /Subject: Donation request from Sample Community Pantry/);
-  assert.match(draft, /\(urgent\)/);
-  for (const tab of ["dashboard", "handout", "stock", "inventory", "reports", "donations", "settings"]) {
-    await page.click(`[data-tab=${tab}]`);
-    const wide = await page.evaluate(() =>
-      [...document.querySelectorAll(".panel:not([hidden]) .box, .panel:not([hidden]) .tablewrap, .panel:not([hidden]) table")].filter((b) => b.scrollWidth > b.clientWidth + 1).length
+    await page.evaluate(() =>
+      localStorage.setItem("pantry.data.v2", JSON.stringify({
+        schemaVersion: 2,
+        items: [{ id: "a", name: "Corn", quantity: 20, unit: "cans", expires: "2031-02-01", dateType: "best-by", category: "Canned vegetables" }],
+        transactions: [{ id: "t1", type: "receive", date: "2026-12-01", recordedAt: "2026-12-01T10:00:00.000Z", itemId: "a", itemName: "Corn", unit: "cans", delta: 20, source: "Food bank" }],
+        settings: { pantryName: "Second Pantry" },
+      }))
     );
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
-    assert.equal(overflow, false, `no page-level horizontal scrolling on a phone (${tab})`);
-    assert.equal(wide, 0, `no clipped boxes on a phone (${tab})`);
+    await page.reload();
+    await open(page, "handout");
+    await qty(page, "Corn").fill("5");
+    await page.click("#log-save");
+    assert.deepEqual(await lotsOf(page, "Corn"), ["15@2031-02-01"]);
+    await open(page, "reports");
+    await page.selectOption("#history-type", "receive");
+    await page.locator("#history-list").getByRole("button", { name: /^Undo/ }).click();
+    assert.match(await toastText(page), /can't undo: only 15 cans of Corn left/);
+    await context.close();
+  });
+
+  for (const colorScheme of ["light", "dark"]) {
+    test(`phone layout: no sideways scrolling, clipped boxes or tiny buttons (${colorScheme})`, async () => {
+      const { page, context, problems } = await freshPage({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true, colorScheme });
+      await page.click("#gs-sample");
+      const audit = () =>
+        page.evaluate(() => {
+          const root = document.querySelector("dialog[open]") || document;
+          const seen = (n) => n.getClientRects().length && getComputedStyle(n).visibility !== "hidden";
+          return {
+            overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+            clipped: [...root.querySelectorAll(".box, .row, .items, .savebar, table")].filter((b) => seen(b) && b.scrollWidth > b.clientWidth + 1).map((b) => b.className || b.id),
+            small: [...root.querySelectorAll("button:not(.namelink), a.button, a.big, a.mode, a.tab, select, input:not([type=checkbox]):not([type=file])")]
+              .filter((b) => seen(b) && Math.min(b.getBoundingClientRect().height, b.getBoundingClientRect().width) < 37)
+              .map((b) => b.outerHTML.slice(0, 90)),
+          };
+        });
+      const clean = { overflow: false, clipped: [], small: [] };
+      for (const s of ["home", "receive", "handout", "count", "discard", "inventory", "reports", "donations", "settings", "more"]) {
+        await open(page, s);
+        assert.equal(await page.evaluate(() => window.scrollY), 0, `${s} opens at the top`);
+        assert.deepEqual(await audit(), clean, s);
+        if (["receive", "handout", "count", "discard"].includes(s)) {
+          await page.locator("#log-rows .stepper button:last-child").first().click();
+          assert.equal(await page.isVisible("#log-save"), true, `${s}: Save is on screen`);
+          assert.deepEqual(await audit(), clean, `${s} with an item`);
+        }
+      }
+      await open(page, "inventory");
+      await page.locator(".itemrow").first().click();
+      assert.deepEqual(await audit(), clean, "item");
+      await page.click("#edit-item");
+      assert.deepEqual(await audit(), clean, "edit");
+      assert.deepEqual(problems, []);
+      await context.close();
+    });
   }
-  assert.deepEqual(problems, []);
-  await context.close();
-});
 
-test("editing an item doesn't undo stock moved since the form was opened", async () => {
-  const { page, context, problems } = await freshPage();
-  await addItem(page, { name: "Beans", quantity: 10, par: 5 });
-  await page.click("#inventory-body button:has-text('Edit')");
-  // Meanwhile a household takes 3.
-  await page.click("[data-tab=handout]");
-  await page.locator("#visit-body input[data-item]").first().fill("3");
-  await page.click("#visit-form button[type=submit]");
-  // Back to the open edit: rename only.
-  await page.click("[data-tab=inventory]");
-  await page.fill("#item-form [name=name]", "Black beans");
-  await page.click("#save-btn");
-  assert.match(await page.textContent("#inventory-body"), /Black beans/);
-  assert.match(await page.textContent("#inventory-body"), /7 units/);
-  assert.deepEqual(problems, []);
-  await context.close();
-});
+  test("text contrast meets WCAG AA in light and dark", async () => {
+    const { page, context } = await freshPage(PHONE);
+    await page.click("#gs-sample");
+    for (const colorScheme of ["light", "dark"]) {
+      await page.emulateMedia({ colorScheme });
+      const bad = [];
+      for (const s of ["home", "receive", "handout", "count", "discard", "inventory", "reports", "donations", "settings"]) {
+        await open(page, s);
+        if (["receive", "count"].includes(s)) await page.locator("#log-rows .stepper button:last-child").nth(1).click();
+        bad.push(
+          ...(await page.evaluate((where) => {
+            const cx = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true });
+            // Paint each layer in turn, so see-through and mixed colours come out as they look.
+            const paint = (colors) => {
+              cx.clearRect(0, 0, 1, 1);
+              for (const c of colors) {
+                cx.fillStyle = c;
+                cx.fillRect(0, 0, 1, 1);
+              }
+              return [...cx.getImageData(0, 0, 1, 1).data].slice(0, 3);
+            };
+            const lum = (rgb) => rgb.map((v) => v / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((t, v, i) => t + v * [0.2126, 0.7152, 0.0722][i], 0);
+            const out = new Set();
+            const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+            while (walk.nextNode()) {
+              const p = walk.currentNode.parentElement;
+              if (!walk.currentNode.textContent.trim() || !p.getClientRects().length || p.closest(":disabled, .sr-only, .skip, option, svg, script")) continue;
+              const layers = [];
+              for (let n = p; n; n = n.parentElement) layers.unshift(getComputedStyle(n).backgroundColor);
+              const style = getComputedStyle(p);
+              const [a, b] = [lum(paint([...layers, style.color])), lum(paint(layers))];
+              const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+              const big = parseFloat(style.fontSize) >= 24 || (parseFloat(style.fontSize) >= 18.66 && Number(style.fontWeight) >= 700);
+              if (ratio < (big ? 3 : 4.5)) out.add(`${where}: "${walk.currentNode.textContent.trim().slice(0, 30)}" ${ratio.toFixed(2)}`);
+            }
+            return [...out];
+          }, `${colorScheme} ${s}`))
+        );
+      }
+      assert.deepEqual(bad, []);
+    }
+    await context.close();
+  });
 
-test("a change saved in another tab is not overwritten", async () => {
-  const { page, context, problems } = await freshPage();
-  await addItem(page, { name: "Rice", quantity: 5 });
-  const other = await context.newPage();
-  await other.goto(base + "#inventory");
-  await other.click("#inventory-body button:has-text('Remove')");
-  await other.click("#inventory-body button:has-text('Confirm')");
-  // First tab tries to add an item using its stale copy.
-  await page.evaluate(() => window.dispatchEvent(new Event("noop")));
-  await addItem(page, { name: "Pasta", quantity: 2 });
-  const names = await page.locator("#inventory-body tr strong").allTextContents();
-  assert.ok(!names.includes("Rice"), "the other tab's removal survives: " + names.join(","));
-  assert.deepEqual(problems, []);
-  await context.close();
-});
+  test("the donation request is built from what's short", async () => {
+    const { page, context, problems } = await freshPage();
+    await page.click("#gs-sample");
+    await page.click("#low-actions a");
+    await page.waitForSelector("#donations:not([hidden])");
+    const draft = await page.inputValue("#draft");
+    assert.match(draft, /Subject: Donation request from Sample Community Pantry/);
+    assert.match(draft, /\(urgent\)/);
+    assert.deepEqual(problems, []);
+    await context.close();
+  });
 
-test("keyboard users can reach the file pickers", async () => {
-  const { page, context } = await freshPage();
-  await page.click("[data-tab=settings]");
-  await page.focus("#import-backup");
-  assert.equal(await page.evaluate(() => document.activeElement.id), "import-backup");
-  await context.close();
+  test("editing an item doesn't undo stock moved in another window", async () => {
+    const { page, context, problems } = await freshPage();
+    await addItem(page, { name: "Beans", quantity: 10, par: 5 });
+    await page.click(".itemrow");
+    await page.click("#edit-item");
+    // Meanwhile a household takes 3 in another window.
+    const other = await context.newPage();
+    await other.goto(base + "#handout");
+    await qty(other, "Beans").fill("3");
+    await other.click("#log-save");
+    await page.waitForFunction(() => !document.querySelector("#banner").hidden);
+    // Back to the open edit: rename only.
+    await page.fill("#item-form [name=name]", "Black beans");
+    await page.click("#save-btn");
+    assert.deepEqual(await lotsOf(page, "Black beans"), ["7@none"]);
+
+    // Changing the number after someone else did is refused, not guessed at.
+    await page.click(".itemrow");
+    await page.click("#edit-item");
+    await qty(other, "beans").fill("1");
+    await other.click("#log-save");
+    await page.waitForFunction(() => JSON.parse(localStorage.getItem("pantry.data.v2")).items[0].quantity === 6);
+    await page.fill("#lot-rows .lot-qty", "50");
+    await page.click("#save-btn");
+    assert.match(await page.textContent("#form-status"), /changed while the form was open|Not saved/);
+    assert.deepEqual(await lotsOf(page, "Black beans"), ["6@none"]);
+    assert.deepEqual(problems, []);
+    await context.close();
+  });
+
+  test("keyboard: Enter moves between boxes without saving, dialogs close with Escape, pickers are reachable", async () => {
+    const { page, context, problems } = await freshPage();
+    await addItem(page, { name: "Beans", quantity: 10 });
+    await addItem(page, { name: "Corn", quantity: 10 });
+    await open(page, "receive");
+    await qty(page, "Beans").fill("5");
+    await qty(page, "Beans").press("Enter");
+    await page.keyboard.type("7");
+    assert.equal(await qty(page, "Corn").inputValue(), "7");
+    await page.fill("#log-note", "from the church");
+    await page.press("#log-note", "Enter");
+    assert.deepEqual(await lotsOf(page, "Beans"), ["10@none"], "not saved yet");
+    await page.focus(".skip");
+    await page.keyboard.press("Enter");
+    assert.equal(await page.evaluate(() => `${document.activeElement.id} ${location.hash}`), "main #receive", "the skip link stays on this screen");
+    await open(page, "inventory");
+    await page.locator(".itemrow").first().press("Enter");
+    assert.equal(await page.isVisible("#item-dialog"), true);
+    await page.keyboard.press("Escape");
+    assert.equal(await page.isVisible("#item-dialog"), false);
+    assert.equal(await page.evaluate(() => document.activeElement.className), "itemrow", "focus returns to the row");
+    await open(page, "settings");
+    await page.focus("#import-backup");
+    assert.equal(await page.evaluate(() => document.activeElement.id), "import-backup");
+    assert.deepEqual(problems, []);
+    await context.close();
+  });
+
+  test("a large inventory stays quick", async () => {
+    const { page, context, problems } = await freshPage(PHONE);
+    await page.evaluate(() => {
+      const items = Array.from({ length: 2000 }, (_, i) => ({ id: "n" + i, name: `Item ${i}`, quantity: 10, unit: "cans", location: "Shelf " + (i % 40), expires: "2031-01-01" }));
+      const transactions = Array.from({ length: 10000 }, (_, i) => ({ id: "t" + i, type: "distribute", date: "2026-11-01", recordedAt: "2026-11-01T10:00:00.000Z", itemId: "n" + (i % 2000), itemName: "Item", unit: "cans", delta: -1, visitId: "v" + (i >> 3) }));
+      localStorage.setItem("pantry.data.v2", JSON.stringify({ schemaVersion: 3, items, transactions, settings: {}, bags: [] }));
+    });
+    await page.reload();
+    for (const s of ["home", "receive", "handout", "count", "inventory", "reports"]) {
+      const t = Date.now();
+      await open(page, s);
+      const ms = Date.now() - t;
+      assert.ok(ms < 1500, `${s} took ${ms} ms`);
+    }
+    await open(page, "receive");
+    await page.fill("#log-search", "item 1999");
+    await qty(page, "Item 1999").fill("3");
+    await page.click("#log-save");
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("pantry.data.v2")).items[1999].quantity), 13);
+    assert.deepEqual(problems, []);
+    await context.close();
+  });
 });

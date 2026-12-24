@@ -186,7 +186,7 @@ test("undoTransaction reverses a single entry and refuses if stock was used", ()
   assert.equal(u.items.find((i) => i.id === "tuna").quantity, 5);
   assert.deepEqual(u.transactions, []);
 
-  const used = r.items.map((i) => (i.id === "tuna" ? { ...i, quantity: 2 } : i));
+  const used = r.items.map((i) => (i.id === "tuna" ? L.withLots(i, [{ expires: "", quantity: 2 }]) : i));
   assert.match(G.undoTransaction(used, [r.transaction], r.transaction.id).errors[0], /can't undo/);
 
   const d = G.recordMovement(items(), { type: "discard", itemId: "tuna", quantity: 2 }, NOW);
@@ -201,7 +201,7 @@ test("undo of a hand-out without a visit id touches only that entry", () => {
   const rec = G.recordMovement(items(), { type: "receive", itemId: "rice", quantity: 10 }, NOW);
   const dis = G.recordMovement(rec.items, { type: "discard", itemId: "rice", quantity: 1 }, NOW);
   const imported = G.normalizeTransaction({ id: "x1", type: "distribute", date: "2027-01-09", delta: -2, itemId: "rice", visitId: "" });
-  const stock = dis.items.map((i) => (i.id === "rice" ? { ...i, quantity: 17 } : i));
+  const stock = dis.items.map((i) => (i.id === "rice" ? L.withLots(i, [{ expires: "", quantity: 17 }]) : i));
   const txs = [rec.transaction, dis.transaction, imported];
   const u = G.undoTransaction(stock, txs, "x1");
   assert.deepEqual(u.errors, []);

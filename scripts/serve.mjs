@@ -13,9 +13,17 @@ const TYPES = {
   ".png": "image/png",
   ".csv": "text/csv; charset=utf-8",
   ".json": "application/json",
+  ".webmanifest": "application/manifest+json",
 };
 // Only the files the app needs are served (no package.json, tests, .git).
-const ALLOWED = new Set(["/index.html", "/app.js", "/logic.js", "/ledger.js", "/storage.js", "/sample-data.js", "/styles.css", "/docs/screenshot-dashboard.png", "/docs/screenshot-handout.png", "/docs/screenshot-reports.png", "/sample-data/sample-inventory.csv"]);
+const ALLOWED = new Set([
+  "/index.html", "/styles.css", "/manifest.webmanifest", "/sw.js",
+  "/logic.js", "/ledger.js", "/storage.js", "/catalog.js", "/quicklog.js", "/sample-data.js",
+  "/ui.js", "/scan.js", "/log-screen.js", "/app.js", "/vendor/zxing.min.js",
+  "/icons/icon-180.png", "/icons/icon-192.png", "/icons/icon-512.png",
+  "/docs/screenshot-dashboard.png", "/docs/screenshot-handout.png", "/docs/screenshot-reports.png",
+  "/sample-data/sample-inventory.csv",
+]);
 
 export function startServer(port = 0) {
   const server = createServer(async (req, res) => {
