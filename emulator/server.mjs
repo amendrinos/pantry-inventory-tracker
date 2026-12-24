@@ -7,7 +7,7 @@ export async function teamServer(port = 0) {
   return startServer(port, (path, text) => {
     if (path === "/team-config.js") return `self.PantryTeamConfig = ${JSON.stringify(CONFIG)};`;
     if (path !== "/index.html") return text;
-    const out = text.replace(/connect-src [^;]*;/, `connect-src ${origins};`);
+    const out = text.replace(/(content="default-src [^"]*connect-src )[^;]*;/, `$1${origins};`);
     if (out === text) throw new Error("index.html has no connect-src to change");
     return out;
   });
