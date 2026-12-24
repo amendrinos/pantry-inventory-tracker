@@ -1,0 +1,141 @@
+/*
+ * Pantry Inventory Tracker: small helpers for building the page.
+ *
+ * Everything is made with createElement and textContent, never innerHTML, so
+ * text from a form, a CSV or a backup can't turn into markup.
+ */
+(function (root) {
+  "use strict";
+  const $ = (sel, from) => (from || document).querySelector(sel);
+
+  function el(tag, props, ...children) {
+    const node = document.createElement(tag);
+    if (props) {
+      for (const [k, v] of Object.entries(props)) {
+        if (v == null || v === false) continue;
+        if (k === "class") node.className = v;
+        else if (k === "text") node.textContent = v;
+        else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+        else if (k === "value") node.value = v;
+        else node.setAttribute(k, v === true ? "" : v);
+      }
+    }
+    for (const c of children.flat()) if (c != null && c !== false) node.append(c);
+    return node;
+  }
+
+  /** Replace a node's contents, skipping null and false. */
+  function fill(node, ...children) {
+    node.replaceChildren(...children.flat().filter((c) => c != null && c !== false));
+  }
+
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  function svg(tag, attrs, ...children) {
+    const node = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs || {})) node.setAttribute(k, v);
+    for (const c of children) if (c != null) node.append(c);
+    return node;
+  }
+  /** An icon from the sprite in index.html. Always decorative; the text beside it carries the meaning. */
+  const icon = (name) => svg("svg", { class: "icon", "aria-hidden": "true", focusable: "false" }, svg("use", { href: `#i-${name}` }));
+
+  const fmtNum = (n) => Number(n).toLocaleString(undefined, { maximumFractionDigits: 2 });
+  const plural = (n, one, many) => `${fmtNum(n)} ${n === 1 ? one : many || one + "s"}`;
+  /** "Jan 7, 2027" from "2027-01-07". */
+  function fmtDate(dateStr) {
+    const d = root.PantryLogic.parseDate(dateStr);
+    return d ? d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "";
+  }
+
+  function flash(node, text, tone) {
+    node.textContent = text;
+    node.dataset.tone = tone || "ok";
+  }
+
+  /** Say something to screen readers without showing it. */
+  function announce(text) {
+    const live = $("#sr-status");
+    live.textContent = "";
+    setTimeout(() => (live.textContent = text), 50);
+  }
+
+  function showBanner(text, tone) {
+    const b = $("#banner");
+    b.replaceChildren(el("span", { text }), el("button", { type: "button", class: "link", text: "Dismiss", onclick: () => (b.hidden = true) }));
+    b.dataset.tone = tone || "info";
+    b.hidden = false;
+  }
+
+  let toastTimer = 0;
+  let toastAt = 0;
+  /** Clear a message once someone has moved on, so it doesn't cover what they're doing next. */
+  function clearToast() {
+    if (Date.now() - toastAt < 600) return; // the page itself moving on, right after a save
+    clearTimeout(toastTimer);
+    $("#toast").hidden = true;
+  }
+  /**
+   * A short message at the bottom of the screen, with an optional Undo button.
+   * It waits while it is being pointed at or focused, so it can't vanish mid-reach.
+   */
+  function toast(text, options) {
+    const { undo, tone } = options || {};
+    const box = $("#toast");
+    clearTimeout(toastTimer);
+    const hide = () => {
+      clearTimeout(toastTimer);
+      box.hidden = true;
+    };
+    const wait = () => {
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(hide, undo ? 9000 : 5000);
+    };
+    fill(
+      box,
+      el("span", { text }),
+      undo && el("button", { type: "button", id: "toast-undo", text: "Undo", onclick: () => (hide(), undo()) }),
+      el("button", { type: "button", class: "toast-close", "aria-label": "Dismiss message", onclick: hide }, icon("close"))
+    );
+    box.dataset.tone = tone || "ok";
+    box.hidden = false;
+    toastAt = Date.now();
+    box.onpointerenter = box.onfocusin = () => clearTimeout(toastTimer);
+    box.onpointerleave = box.onfocusout = wait;
+    wait();
+  }
+
+  /** Two-press confirm without a blocking dialog, for things Undo can't cover. True on the second press. */
+  function armed(btn, confirmText) {
+    const reset = () => {
+      btn.dataset.armed = "";
+      btn.textContent = btn.dataset.label;
+    };
+    if (btn.dataset.armed === "1") {
+      reset();
+      return true;
+    }
+    btn.dataset.label = btn.textContent;
+    btn.dataset.armed = "1";
+    btn.textContent = confirmText;
+    announce(`Press again to confirm: ${btn.dataset.label}.`);
+    setTimeout(() => btn.dataset.armed === "1" && reset(), 6000);
+    return false;
+  }
+
+  function download(filename, text, type) {
+    const a = el("a", { href: URL.createObjectURL(new Blob([text], { type })), download: filename });
+    document.body.append(a);
+    a.click();
+    setTimeout(() => {
+      URL.revokeObjectURL(a.href);
+      a.remove();
+    }, 1000);
+  }
+
+  /** Open a <dialog>. The browser keeps focus inside it and gives focus back on close. */
+  function openDialog(dlg) {
+    if (!dlg.open) dlg.showModal();
+  }
+
+  root.PantryUI = { $, el, fill, svg, icon, fmtNum, plural, fmtDate, flash, announce, showBanner, toast, clearToast, armed, download, openDialog };
+})(window);

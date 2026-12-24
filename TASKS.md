@@ -11,6 +11,7 @@ Living tracker so any session can pick up the work. Update it as tasks move. Dec
 - R6 Record stock coming in (donations by source) and going out (household visits, discards) — **done**
 - R7 Reports a pantry can give its food bank or donors (pounds/items in and out, households served, waste) — **done**
 - R8 Reliable data: backups, migrations, validation — **done**
+- R10 Fast to log on a phone: lists saved once, typed or spoken lists, barcodes, standard bags, several package dates, undo — **done (v2.0)**
 - R9 README with "How I used AI" — **done** (update after pilot)
 
 ## Milestones
@@ -25,25 +26,28 @@ Living tracker so any session can pick up the work. Update it as tasks move. Dec
 | M6 | ESLint, Playwright end-to-end tests, CI update | done |
 | M7 | Independent code/security review and fixes | done |
 | M8 | PROJECT_REPORT.md, README update, push | done |
+| M9 | v2.0: Log screen, lots (schema 3), typed lists, barcodes, bags, phone layout, dark mode, offline | done |
 
 ## Outstanding tasks (priority order)
-- P1 Pilot with a real pantry (human: send outreach)
+- P1 Pilot with a real pantry (ODU Monarch Pantry emailed 2026-12-23, no reply yet)
+- P1 Try the camera scanner and home-screen install on a real iPhone and a real Android phone (human)
 - P2 Decide server/logins (D6) after pilot feedback
-- P3 Offline/installable mode, Spanish translation, barcode scanning (roadmap)
+- P3 Spanish translation (roadmap)
 
 ## Defects found
 - 2026-12-17 independent review: 4 high, 3 medium, 7 low, 2 accessibility. All fixed; the main ones have regression tests, and PROJECT_REPORT.md lists the fixes that do not.
 
+- 2026-12-23, while building v2.0: package named by scanning could count twice; report box clipped at 360 px; "save as a bag" link appeared late; more than 60 dates on one item dropped stock; a date pattern that iPhones before iOS 16.4 can't load. All fixed, each with a test.
+
 ## Test results
 - v0.1: 13/13 unit; CI green on PR #1.
 - v1.0 (2026-12-17): lint clean; 40/40 unit; 11/11 e2e (Chromium); npm audit 0 vulnerabilities.
+- v2.0 (2026-12-23): lint clean; 74/74 unit; 21/21 e2e (Chromium); npm audit 0 vulnerabilities; data saved by the real v1.0 page loads with the same totals.
 
 ## Known limitations
 - Single device per inventory (see D1).
 - No logins/roles (see D1, D6). Anyone with the device can edit.
 
 ## Blockers / needs a human
-- Repo settings (description, topics, GitHub Pages) can't be changed from Claude's environment; Alexandros sets them on github.com.
+- Repo settings (description, topics) can't be changed from Claude's environment; Alexandros sets them on github.com. GitHub Pages is on and serves `main`.
 - Decided 2026-12-17 by Alexandros: stay serverless for the pilot (D1, D6).
-- PR #1 needs merging by Alexandros.
-- Pilot pantry not yet recruited (outreach emails drafted, not sent).

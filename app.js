@@ -1,9 +1,10 @@
 /*
  * Pantry Inventory Tracker: browser UI.
  *
- * Rules live in logic.js / ledger.js / storage.js; this file only wires them
- * to the page. All rendering uses textContent / createElement (never
- * innerHTML with data), so text from a CSV or backup can't inject markup.
+ * Rules live in logic.js / ledger.js / storage.js and the Log screen is in
+ * log-screen.js; this file wires the other screens to the page. All rendering
+ * uses textContent / createElement (never innerHTML with data), so text from a
+ * CSV or backup can't inject markup.
  */
 (function () {
   "use strict";
@@ -16,6 +17,9 @@
   const L = window.PantryLogic;
   const G = window.PantryLedger;
   const S = window.PantryStorage;
+  const Q = window.PantryQuickLog;
+  const CATALOG = window.PantryCatalog;
+  const { $, el, fill, svg, icon, fmtNum, plural, fmtDate, flash, showBanner, toast, clearToast, armed, download, openDialog } = window.PantryUI;
 
   // ---------- storage ----------
   function memoryBackend() {
@@ -47,7 +51,7 @@
     state.readOnly = !!r.readOnly;
     state.lastRaw = r.raw ?? null;
     const msgs = [storageWarning, ...r.warnings].filter(Boolean);
-    if (r.migrated) msgs.push("Your data was upgraded to the new format. Export a backup when you get a chance.");
+    if (r.migrated) msgs.push("Your data was upgraded to the new format. Save a backup when you get a chance.");
     if (msgs.length) showBanner(msgs.join(" "), r.readOnly ? "error" : "info");
   }
 
@@ -56,7 +60,7 @@
   function persist(force) {
     if (force) state.readOnly = false;
     if (state.readOnly) {
-      showBanner("Changes are disabled because this data came from a newer version of the app.", "error");
+      showBanner("Changes are paused because the saved data couldn't be opened safely. Reload the page, or restore a backup under Settings.", "error");
       return false;
     }
     const r = store.save(state.data);
@@ -78,21 +82,33 @@
     if (!state.readOnly && store.peek() !== state.lastRaw) {
       loadState();
       fillSettings();
-      renderAll();
+      render();
       showBanner("The data was changed in another tab or window, so this page reloaded it. Please make your change again.", "error");
       return false;
     }
-    document.querySelector("#confirm-restore")?.remove();
-    document.querySelector("#confirm-import")?.remove();
+    $("#confirm-restore")?.remove();
+    $("#confirm-import")?.remove();
     const before = state.data;
     state.data = { ...state.data };
     mutator(state.data);
-    if (!persist()) {
-      state.data = before;
-      renderAll();
-      return false;
-    }
-    renderAll();
+    const ok = persist();
+    if (!ok) state.data = before;
+    render();
+    return ok;
+  }
+
+  /** Make a change, say what happened, and offer to put everything back. */
+  function act(mutator, message, onUndo) {
+    const before = state.data;
+    if (!commit(mutator)) return false;
+    const after = state.data;
+    toast(message, {
+      undo: () => {
+        if (state.data !== after) return toast("Something else was saved since then. Use History under Reports to undo it.", { tone: "error" });
+        if (onUndo) onUndo();
+        if (commit((d) => Object.assign(d, before))) toast("Undone.");
+      },
+    });
     return true;
   }
 
@@ -101,510 +117,668 @@
     if (e.key !== S.KEY && e.key !== null) return;
     loadState();
     fillSettings();
-    renderAll();
+    render();
     showBanner("Data was updated in another tab or window. This page now shows the latest.", "info");
   });
 
-  // ---------- helpers ----------
-  const $ = (sel) => document.querySelector(sel);
-  function el(tag, props, ...children) {
-    const node = document.createElement(tag);
-    if (props) {
-      for (const [k, v] of Object.entries(props)) {
-        if (v == null || v === false) continue;
-        if (k === "class") node.className = v;
-        else if (k === "text") node.textContent = v;
-        else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
-        else if (k === "value") node.value = v;
-        else node.setAttribute(k, v === true ? "" : v);
-      }
-    }
-    for (const c of children) if (c != null && c !== false) node.append(c);
-    return node;
-  }
-  const SVG_NS = "http://www.w3.org/2000/svg";
-  function svg(tag, attrs, ...children) {
-    const node = document.createElementNS(SVG_NS, tag);
-    for (const [k, v] of Object.entries(attrs || {})) node.setAttribute(k, v);
-    for (const c of children) if (c != null) node.append(c);
-    return node;
-  }
-  function fmtNum(n) {
-    return Number(n).toLocaleString(undefined, { maximumFractionDigits: 2 });
-  }
-  function plural(n, one, many) {
-    return `${fmtNum(n)} ${n === 1 ? one : many || one + "s"}`;
-  }
-  function flash(node, text, tone) {
-    node.textContent = text;
-    node.dataset.tone = tone || "ok";
-  }
-  function showBanner(text, tone) {
-    const b = $("#banner");
-    b.replaceChildren(el("span", { text }), el("button", { type: "button", class: "link", text: "Dismiss", onclick: () => (b.hidden = true) }));
-    b.dataset.tone = tone || "info";
-    b.hidden = false;
-  }
-  function announce(text) {
-    const live = $("#sr-status");
-    live.textContent = "";
-    setTimeout(() => (live.textContent = text), 50);
-  }
-  /** Two-click confirm without a blocking dialog. Returns true on the second click. */
-  function armed(btn, confirmText) {
-    if (btn.dataset.armed === "1") {
-      btn.dataset.armed = "";
-      btn.textContent = btn.dataset.label;
-      if (btn.dataset.aria) btn.setAttribute("aria-label", btn.dataset.aria);
-      return true;
-    }
-    btn.dataset.label = btn.textContent;
-    btn.dataset.aria = btn.getAttribute("aria-label") || "";
-    btn.dataset.armed = "1";
-    btn.textContent = confirmText;
-    if (btn.dataset.aria) btn.setAttribute("aria-label", `${confirmText}: ${btn.dataset.aria}`);
-    announce(`Press again to confirm: ${btn.dataset.aria || btn.dataset.label}.`);
-    setTimeout(() => {
-      if (btn.dataset.armed === "1") {
-        btn.dataset.armed = "";
-        btn.textContent = btn.dataset.label;
-        if (btn.dataset.aria) btn.setAttribute("aria-label", btn.dataset.aria);
-      }
-    }, 6000);
-    return false;
-  }
-  function download(filename, text, type) {
-    const blob = new Blob([text], { type });
-    const a = el("a", { href: URL.createObjectURL(blob), download: filename });
-    document.body.append(a);
-    a.click();
-    setTimeout(() => {
-      URL.revokeObjectURL(a.href);
-      a.remove();
-    }, 0);
-  }
+  // ---------- shared pieces ----------
   const itemById = (id) => state.data.items.find((i) => i.id === id);
-
+  const fmtQty = (item) => `${fmtNum(item.quantity)} ${item.unit}`;
   const STATUS_LABEL = {
     expired: "Past use-by",
     "past-best-by": "Past best-by",
-    soon: "Distribute first",
-    watch: "Watch",
-    out: "Out of stock",
+    soon: "Use first",
+    watch: "Coming up",
+    out: "Out",
     low: "Low",
+    uncounted: "Not counted yet",
   };
-  function badges(item, when) {
-    const out = [];
-    const e = L.expiryStatus(item, when || now(), state.data.settings);
-    if (STATUS_LABEL[e]) out.push(el("span", { class: `badge ${e}`, text: STATUS_LABEL[e] }));
-    const s = L.stockStatus(item, state.data.settings);
-    if (STATUS_LABEL[s]) out.push(el("span", { class: `badge ${s}`, text: STATUS_LABEL[s] }));
-    if (!out.length) out.push(el("span", { class: "badge ok", text: "OK" }));
-    return out;
+  const badge = (status) => el("span", { class: `badge ${status}`, text: STATUS_LABEL[status] });
+  function lotBadge(item, lot) {
+    const s = lot ? L.lotStatus(item, lot, now(), state.data.settings) : "none";
+    return STATUS_LABEL[s] && s !== "watch" ? [badge(s)] : [];
   }
-  function dateText(item) {
-    if (!item.expires) return "No date";
-    const d = L.daysUntil(item.expires, now());
-    const rel = d === 0 ? "today" : d > 0 ? `in ${plural(d, "day")}` : `${plural(-d, "day")} ago`;
-    return `${item.dateType === "use-by" ? "Use by" : "Best by"} ${item.expires} (${rel})`;
+  /** Every reason an item needs attention, dates first. */
+  function badges(item) {
+    const order = ["expired", "past-best-by", "soon", "watch"];
+    const dates = new Set(L.lotsOf(item).map((l) => L.lotStatus(item, l, now(), state.data.settings)));
+    const stock = L.stockStatus(item, state.data.settings);
+    return [...order.filter((s) => dates.has(s)), ...(STATUS_LABEL[stock] ? [stock] : [])].map(badge);
   }
-  const fmtQty = (item) => `${fmtNum(item.quantity)} ${item.unit}`;
+  function relDays(days) {
+    return days === 0 ? "today" : days === 1 ? "tomorrow" : days > 0 ? `in ${plural(days, "day")}` : days === -1 ? "yesterday" : `${plural(-days, "day")} ago`;
+  }
+  const dateWords = (item, expires) => `${item.dateType === "use-by" ? "use by" : "best by"} ${fmtDate(expires)}`;
 
-  // ---------- tabs ----------
-  const TABS = ["dashboard", "handout", "stock", "inventory", "reports", "donations", "settings"];
-  function showTab(name, focus) {
-    document.querySelectorAll(".panel").forEach((p) => (p.hidden = p.id !== name));
+  // ---------- screens ----------
+  const PANELS = ["home", "log", "inventory", "reports", "donations", "settings", "more"];
+  const LOG_MODES = ["receive", "handout", "count", "discard"];
+  // Links from before the Log screen existed still work.
+  const OLD_NAMES = { dashboard: "home", stock: "receive" };
+  let current = "home";
+
+  function show(name, focus) {
+    name = OLD_NAMES[name] || name;
+    const mode = LOG_MODES.includes(name) ? name : name === "log" ? log.mode() : "";
+    current = mode ? "log" : PANELS.includes(name) ? name : "home";
+    document.querySelectorAll(".panel").forEach((p) => (p.hidden = p.id !== current));
+    const underMore = current === "donations" || current === "settings";
     document.querySelectorAll(".tab").forEach((t) => {
-      if (t.dataset.tab === name) t.setAttribute("aria-current", "page");
+      const on = t.dataset.tab === current;
+      if (on) t.setAttribute("aria-current", "page");
       else t.removeAttribute("aria-current");
+      t.classList.toggle("parent", t.dataset.tab === "more" && underMore);
     });
-    if (name === "donations") renderDonations(true);
-    if (name === "reports") renderReports();
-    if (location.hash !== "#" + name) history.replaceState(null, "", "#" + name);
-    if (focus) $("#main").focus();
+    if (current === "donations") renderDonations(true);
+    if (mode) log.show(mode);
+    else render();
+    if (focus) {
+      window.scrollTo(0, 0);
+      $("#main").focus({ preventScroll: true });
+    }
   }
-  document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => showTab(t.dataset.tab, true)));
+  function go(name) {
+    if (location.hash === "#" + name) show(name, true);
+    else location.hash = name;
+  }
   window.addEventListener("hashchange", () => {
-    const h = location.hash.slice(1);
-    if (TABS.includes(h)) showTab(h);
+    document.querySelectorAll("dialog[open]").forEach((d) => d.close());
+    clearToast();
+    show(location.hash.slice(1), true);
   });
 
-  // ---------- dashboard ----------
+  // The menu runs on the address, so the skip link must not change it.
+  $(".skip").addEventListener("click", (e) => {
+    e.preventDefault();
+    $("#main").focus();
+  });
+  document.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => b.closest("dialog").close()));
+
+  const log = window.PantryLogScreen.create({
+    data: () => state.data,
+    store,
+    now,
+    todayStr,
+    commit,
+    act,
+    lotBadge,
+    visible: () => current === "log",
+    openItem: (id) => openItem(id),
+  });
+
+  // ---------- home ----------
+  const HOME_ROWS = 6;
+  const expanded = { expiry: false, low: false };
+
   function card(num, label, tone) {
     return el("div", { class: `card ${tone || ""}` }, el("div", { class: "num", text: String(num) }), el("div", { class: "lbl", text: label }));
   }
-  function fillList(ul, items, render, emptyText) {
-    ul.replaceChildren(...(items.length ? items.map((i) => el("li", null, ...render(i))) : [el("li", { class: "hint", text: emptyText })]));
-  }
-  function renderDashboard() {
-    const r = L.buildReport(state.data.items, now(), state.data.settings);
-    $("#summary-cards").replaceChildren(
-      card(r.total, "Items tracked"),
-      card(r.expired.length, "Past use-by: pull now", "red"),
-      card(r.soon.length + r.pastBestBy.length, "Distribute first", "amber"),
-      card(r.out.length, "Out of stock", "red"),
-      card(r.low.length, "Running low", "amber"),
-      card(r.watch.length, `Expiring in ${state.data.settings.watchDays} days`, "blue")
-    );
-    fillList(
-      $("#expiry-list"),
-      [...r.expired, ...r.pastBestBy, ...r.soon],
-      (i) => [
-        el("strong", { text: i.name }),
-        " ",
-        ...badges(i),
-        el("div", { class: "meta", text: `${fmtQty(i)} · ${dateText(i)}${i.location ? " · " + i.location : ""}` }),
-      ],
-      "Nothing past date or expiring soon."
-    );
-    fillList(
-      $("#low-list"),
-      [...r.out, ...r.low],
-      (i) => [el("strong", { text: i.name }), " ", ...badges(i), el("div", { class: "meta", text: `Have ${fmtQty(i)} · target ${fmtNum(i.par)}` })],
-      "Nothing is running low."
-    );
-    $("#watch-days-label").textContent = state.data.settings.watchDays;
-    fillList(
-      $("#watch-list"),
-      r.watch,
-      (i) => [el("strong", { text: i.name }), el("div", { class: "meta", text: `${fmtQty(i)} · ${dateText(i)}` })],
-      "Nothing else expiring in this window."
-    );
-    $("#getting-started").hidden = state.data.items.length > 0;
+  const nameButton = (item) => el("button", { type: "button", class: "namelink", text: item.name, onclick: () => openItem(item.id) });
+
+  function fillAlerts(ul, moreBtn, which, rows, emptyText) {
+    const shown = expanded[which] || !moreBtn ? rows : rows.slice(0, HOME_ROWS);
+    ul.replaceChildren(...(shown.length ? shown : [el("li", { class: "allgood" }, icon("check"), emptyText)]));
+    if (!moreBtn) return;
+    moreBtn.hidden = rows.length <= HOME_ROWS;
+    moreBtn.textContent = expanded[which] ? "Show fewer" : `Show all ${rows.length}`;
+    moreBtn.onclick = () => {
+      expanded[which] = !expanded[which];
+      renderHome();
+    };
   }
 
-  // ---------- hand out ----------
-  const visitForm = $("#visit-form");
-  const visitQty = new Map(); // itemId -> entered quantity, kept while filtering
-
-  function renderHandout() {
-    if (!visitForm.elements.date.value) visitForm.elements.date.value = todayStr();
-    visitForm.elements.date.max = todayStr();
-    const q = $("#visit-search").value.trim().toLowerCase();
-    const when = L.parseDate(visitForm.elements.date.value) || now();
-    const all = G.pickList(state.data.items, when);
-    const list = all.filter((i) => !q || `${i.name} ${i.category} ${i.location}`.toLowerCase().includes(q));
-    for (const id of [...visitQty.keys()]) if (!itemById(id)) visitQty.delete(id);
-    $("#visit-body").replaceChildren(
-      ...list.map((i) => {
-        const inputId = `give-${i.id}`;
-        const exp = L.expiryStatus(i, when, state.data.settings);
-        return el(
-          "tr",
-          null,
-          el(
-            "td",
-            { "data-label": "Item" },
-            el("label", { for: inputId, class: "plain" }, el("strong", { text: i.name })),
-            el("div", { class: "hint", text: [i.category, i.location].filter(Boolean).join(" · ") })
-          ),
-          el("td", { "data-label": "On hand", text: fmtQty(i) }),
-          el(
-            "td",
-            { "data-label": "Date" },
-            ...(STATUS_LABEL[exp] ? [el("span", { class: `badge ${exp}`, text: STATUS_LABEL[exp] })] : []),
-            el("div", { class: "hint", text: i.expires || "No date" })
-          ),
-          el(
-            "td",
-            { "data-label": "Give" },
-            el("input", {
-              id: inputId,
-              type: "number",
-              min: "0",
-              max: String(i.quantity),
-              step: "any",
-              inputmode: "decimal",
-              class: "qty",
-              value: visitQty.get(i.id) || "",
-              "data-item": i.id,
-              oninput: (e) => {
-                const v = e.target.value.trim();
-                if (v === "" || Number(v) === 0) visitQty.delete(i.id);
-                else visitQty.set(i.id, v);
-                updateVisitTotal();
-              },
-            })
-          )
-        );
-      })
-    );
-    $("#visit-empty").hidden = all.length > 0;
-    updateVisitTotal();
-  }
-  function updateVisitTotal() {
-    let n = 0;
-    for (const v of visitQty.values()) n += Number(v) || 0;
-    $("#visit-total").textContent = visitQty.size ? `${plural(visitQty.size, "item")} selected, ${fmtNum(n)} in total` : "";
-  }
-  $("#visit-search").addEventListener("input", renderHandout);
-  visitForm.elements.date.addEventListener("change", renderHandout);
-  visitForm.addEventListener("reset", () => {
-    visitQty.clear();
-    setTimeout(() => {
-      visitForm.elements.date.value = todayStr();
-      renderHandout();
-    });
-  });
-  visitForm.addEventListener("submit", (ev) => {
-    ev.preventDefault();
-    const lines = [...visitQty.entries()].map(([itemId, quantity]) => ({ itemId, quantity }));
-    const r = G.recordVisit(
+  function throwOutLot(item, lot) {
+    const r = G.recordBatch(
       state.data.items,
-      { lines, householdSize: visitForm.elements.householdSize.value.trim(), date: visitForm.elements.date.value },
+      { type: "discard", lines: [{ itemId: item.id, quantity: lot.quantity, expires: lot.expires }], reason: "Past use-by date" },
       now()
     );
-    const status = $("#visit-status");
-    if (r.errors.length) return flash(status, "Not saved: " + r.errors.join("; "), "error");
-    const ok = commit((d) => {
-      d.items = r.items;
-      d.transactions = [...d.transactions, ...r.transactions];
-    });
-    if (!ok) return flash(status, "Not saved. See the message at the top of the page.", "error");
-    visitQty.clear();
-    visitForm.elements.householdSize.value = "";
-    $("#visit-search").value = "";
-    renderHandout();
-    flash(status, `Visit recorded: ${plural(r.transactions.length, "item")} handed out. Ready for the next household.`);
-  });
-
-  // ---------- stock in / out ----------
-  const moveForm = $("#move-form");
-  $("#move-source").replaceChildren(...G.SOURCES.map((s) => el("option", { value: s, text: s })));
-  $("#move-reason").replaceChildren(...G.DISCARD_REASONS.map((s) => el("option", { value: s, text: s })));
-  const moveType = () => moveForm.elements.type.value;
-
-  function renderMoveForm() {
-    const sel = $("#move-item");
-    const keep = sel.value;
-    const items = [...state.data.items].sort((a, b) => a.name.localeCompare(b.name));
-    sel.replaceChildren(
-      el("option", { value: "", text: items.length ? "Choose an item" : "Add items under Inventory first" }),
-      ...items.map((i) => el("option", { value: i.id, text: `${i.name} (${fmtQty(i)})` }))
+    if (r.errors.length) return toast(r.errors.join("; "), { tone: "error" });
+    act(
+      (d) => {
+        d.items = r.items;
+        d.transactions = [...d.transactions, ...r.transactions];
+      },
+      `Threw out ${fmtNum(lot.quantity)} ${item.unit} of ${item.name}.`
     );
-    if (keep && itemById(keep)) sel.value = keep;
-    if (!moveForm.elements.date.value) moveForm.elements.date.value = todayStr();
-    moveForm.elements.date.max = todayStr();
-    const type = moveType();
-    $("#move-qty-label").textContent = { receive: "Quantity received", discard: "Quantity thrown out", adjust: "Counted on the shelf" }[type];
-    document.querySelectorAll("#move-form .for-receive").forEach((n) => (n.hidden = type !== "receive"));
-    document.querySelectorAll("#move-form .for-discard").forEach((n) => (n.hidden = type !== "discard"));
-    updateMoveHint();
   }
-  function updateMoveHint() {
-    const item = itemById($("#move-item").value);
-    const hint = $("#move-hint");
-    if (!item) return (hint.textContent = "");
-    const f = moveForm.elements;
-    const qty = Number(f.quantity.value);
-    let text = `On hand: ${fmtQty(item)}.`;
-    if (moveType() === "receive" && item.lbsPerUnit && qty > 0 && !f.lbs.value) {
-      text += ` About ${fmtNum(qty * item.lbsPerUnit)} lbs at ${fmtNum(item.lbsPerUnit)} lbs each.`;
-    }
-    if (moveType() === "adjust" && f.quantity.value !== "" && Number.isFinite(qty)) {
-      const diff = qty - item.quantity;
-      text += diff === 0 ? " No change." : ` This records ${diff > 0 ? "+" : ""}${fmtNum(diff)} ${item.unit}.`;
-    }
-    hint.textContent = text;
-  }
-  moveForm.addEventListener("change", (e) => {
-    if (e.target.name === "type") renderMoveForm();
-    else updateMoveHint();
-  });
-  moveForm.elements.quantity.addEventListener("input", updateMoveHint);
-  moveForm.addEventListener("submit", (ev) => {
-    ev.preventDefault();
-    const f = moveForm.elements;
-    const type = moveType();
-    const input = {
-      type,
-      itemId: f.itemId.value,
-      quantity: f.quantity.value,
-      date: f.date.value,
-      note: f.note.value,
-      source: type === "receive" ? f.source.value : "",
-      lbs: type === "receive" ? f.lbs.value.trim() : "",
-      reason: type === "discard" ? f.reason.value : "",
-    };
-    const status = $("#move-status");
-    if (!input.itemId) return flash(status, "Choose an item first.", "error");
-    const r = G.recordMovement(state.data.items, input, now());
-    if (r.errors.length) return flash(status, "Not saved: " + r.errors.join("; "), "error");
-    const ok = commit((d) => {
-      d.items = r.items;
-      d.transactions = [...d.transactions, r.transaction];
-    });
-    if (!ok) return flash(status, "Not saved. See the message at the top of the page.", "error");
-    const t = r.transaction;
-    flash(status, `Saved: ${G.TYPES[t.type].label.toLowerCase()} ${fmtNum(Math.abs(t.delta))} ${t.unit} of ${t.itemName}.`);
-    f.quantity.value = "";
-    f.lbs.value = "";
-    f.note.value = "";
-    updateMoveHint();
-  });
 
-  function describe(t) {
-    if (t.type === "receive") return `From ${t.source}`;
-    if (t.type === "discard") return t.reason;
-    if (t.type === "distribute") return t.householdSize ? `Household of ${t.householdSize}` : "Household visit";
-    return "";
+  function alertRow({ item, lot, status, days }) {
+    const action =
+      status === "expired"
+        ? el("button", { type: "button", class: "danger", text: "Throw out", "aria-label": `Throw out ${fmtNum(lot.quantity)} ${item.unit} of ${item.name}`, onclick: () => throwOutLot(item, lot) })
+        : status === "watch"
+          ? null
+          : el("button", { type: "button", text: "Hand out", "aria-label": `Hand out ${item.name}`, onclick: () => goLogItem("handout", item) });
+    return el(
+      "li",
+      null,
+      el(
+        "div",
+        { class: "alert-text" },
+        nameButton(item),
+        " ",
+        status === "watch" ? null : badge(status),
+        el("div", { class: "meta", text: [`${fmtNum(lot.quantity)} ${item.unit}`, `${dateWords(item, lot.expires)}, ${relDays(days)}`, item.location].filter(Boolean).join(" · ") })
+      ),
+      action
+    );
   }
-  function renderHistory() {
-    const recent = [...state.data.transactions]
-      .sort((a, b) => b.date.localeCompare(a.date) || b.recordedAt.localeCompare(a.recordedAt))
-      .slice(0, 50);
-    $("#history-body").replaceChildren(
-      ...recent.map((t) => {
-        const isVisit = t.type === "distribute";
-        const btn = el("button", {
-          type: "button",
-          class: "danger small",
-          text: isVisit ? "Undo visit" : "Undo",
-          "aria-label": `${isVisit ? "Undo the visit that included" : "Undo"} ${t.itemName} on ${t.date}`,
-          onclick: (e) => {
-            if (!armed(e.currentTarget, "Confirm undo")) return;
-            const r = G.undoTransaction(state.data.items, state.data.transactions, t.id);
-            if (r.errors.length) return showBanner(r.errors.join("; "), "error");
-            commit((d) => {
-              d.items = r.items;
-              d.transactions = r.transactions;
-            });
-          },
-        });
-        return el(
-          "tr",
+
+  /** Open the Log screen with one item found and ready for a number. */
+  function goLogItem(mode, item) {
+    $("#item-dialog").close();
+    history.pushState(null, "", "#" + mode);
+    show(mode, true);
+    log.focusItem(mode, item);
+  }
+
+  function renderHome() {
+    const { items, transactions, settings } = state.data;
+    const empty = !items.length;
+    $("#getting-started").hidden = !empty;
+    $("#home-lists").hidden = empty;
+    $("#summary-cards").hidden = empty;
+    $("#recent-box").hidden = !transactions.length;
+    renderNudges();
+    if (empty) return;
+
+    const alerts = L.dateAlerts(items, now(), settings);
+    fillAlerts($("#expiry-list"), $("#expiry-more"), "expiry", alerts.filter((a) => a.status !== "watch").map(alertRow), "Nothing is past date or about to be.");
+    const watch = alerts.filter((a) => a.status === "watch");
+    $("#watch-box").hidden = !watch.length;
+    $("#watch-summary").textContent = `Coming up in the next ${settings.watchDays} days (${watch.length})`;
+    fillAlerts($("#watch-list"), null, "", watch.map(alertRow), "");
+
+    const report = L.buildReport(items, now(), settings);
+    const short = [...report.out, ...report.low];
+    fillAlerts(
+      $("#low-list"),
+      $("#low-more"),
+      "low",
+      short.map((i) =>
+        el(
+          "li",
           null,
-          el("td", { "data-label": "Date", text: t.date }),
-          el("td", { "data-label": "What", text: G.TYPES[t.type].label }),
-          el("td", { "data-label": "Item", text: t.itemName }),
-          el("td", { "data-label": "Change", class: t.delta < 0 ? "neg" : "pos", text: `${t.delta > 0 ? "+" : ""}${fmtNum(t.delta)} ${t.unit}` }),
-          el("td", { "data-label": "Lbs", text: t.lbs ? fmtNum(t.lbs) : "—" }),
-          el("td", { "data-label": "Details", text: [describe(t), t.note].filter(Boolean).join(" · ") }),
-          el("td", { class: "rowbtns" }, btn)
-        );
-      })
+          el("div", { class: "alert-text" }, nameButton(i), " ", badge(i.quantity > 0 ? "low" : "out"), el("div", { class: "meta", text: [i.quantity > 0 ? `${fmtQty(i)} left` : "None left", i.par ? `target ${fmtNum(i.par)}` : ""].filter(Boolean).join(" · ") })),
+          el("button", { type: "button", text: "Food in", "aria-label": `Log ${i.name} coming in`, onclick: () => goLogItem("receive", i) })
+        )
+      ),
+      items.some((i) => i.par) ? "Nothing is running low." : "Nothing is out. Set a target on an item to be told when it runs low."
     );
-    $("#history-empty").hidden = recent.length > 0;
+    $("#low-actions").hidden = !L.needsList(items, now(), settings).length;
+
+    const week = G.buildActivityReport(transactions, { from: G.weekStart(todayStr()), to: todayStr() });
+    $("#summary-cards").replaceChildren(
+      card(fmtNum(week.distributed.visits), "Households this week"),
+      card(fmtNum(week.distributed.quantity), "Handed out this week"),
+      card(fmtNum(week.received.quantity), "Came in this week"),
+      card(`${fmtNum(items.filter((i) => i.quantity > 0).length)} of ${fmtNum(items.length)}`, "Kinds of item in stock")
+    );
+    $("#recent-list").replaceChildren(...G.groupHistory(transactions).slice(0, 5).map(historyRow));
   }
+
+  /** At most a couple of short reminders: unfinished work first, then safety. */
+  function renderNudges() {
+    const { items, transactions, settings } = state.data;
+    const out = [];
+    const nudge = (text, ...buttons) => el("div", { class: "nudge" }, el("span", { text }), el("div", { class: "actions" }, ...buttons));
+    for (const u of log.unfinished()) {
+      out.push(nudge(`You have an unfinished ${u.noun} with ${plural(u.count, "item")}.`, el("a", { class: "button primary", href: "#" + u.mode, text: "Continue" })));
+    }
+    const uncounted = items.filter((i) => i.uncounted).length;
+    if (uncounted) out.push(nudge(`${plural(uncounted, "item")} still ${uncounted === 1 ? "needs" : "need"} a first count.`, el("a", { class: "button primary", href: "#count", text: "Count shelves" })));
+    // Only this browser holds the data, so ask once there is a week of work to lose.
+    const last = settings.lastBackupAt ? new Date(settings.lastBackupAt) : null;
+    const real = transactions.filter((t) => !/^s\d+$/.test(t.itemId)); // sample data isn't worth a reminder
+    const since = last ? real.filter((t) => t.recordedAt > settings.lastBackupAt).length : real.length;
+    const days = last ? Math.floor((now() - last) / 86400000) : Infinity;
+    if (since >= 10 && days >= 7) {
+      out.push(nudge(last ? `Your last backup was ${plural(days, "day")} ago.` : "Your inventory isn't backed up yet.", el("button", { type: "button", text: "Save a backup", onclick: exportBackup })));
+    }
+    $("#nudges").replaceChildren(...out.slice(0, 3));
+  }
+
+  // ---------- history ----------
+  const HISTORY_PAGE = 20;
+  let historyLimit = HISTORY_PAGE;
+  const EVENT = {
+    receive: { title: "Food in", icon: "in", cls: "m-receive" },
+    distribute: { title: "Handed out", icon: "out", cls: "m-handout" },
+    discard: { title: "Thrown out", icon: "toss", cls: "m-discard" },
+    adjust: { title: "Count corrected", icon: "count", cls: "m-count" },
+  };
+
+  /** One visit, delivery, clear-out or count, with its items inside. */
+  function historyRow(ev) {
+    const t = ev.entries[0];
+    const kind = EVENT[ev.type];
+    const signed = (x) => `${x.delta > 0 ? "+" : "−"}${fmtNum(Math.abs(x.delta))} ${x.unit}`;
+    const one = ev.entries.length === 1;
+    const what = one ? `${t.itemName}, ${signed(t)}` : `${plural(ev.entries.length, "item")}${ev.type === "adjust" ? "" : `, ${fmtNum(Math.abs(ev.quantity))} in all`}`;
+    const why = {
+      receive: t.source,
+      discard: t.reason,
+      distribute: t.householdSize ? `household of ${t.householdSize}` : "household visit",
+      adjust: "",
+    }[ev.type];
+    const undo = el("button", {
+      type: "button",
+      class: "small",
+      text: "Undo",
+      "aria-label": `Undo: ${kind.title}, ${what}, ${fmtDate(ev.date)}`,
+      onclick: () => {
+        const r = G.undoTransaction(state.data.items, state.data.transactions, ev.id);
+        if (r.errors.length) return toast(r.errors.join("; "), { tone: "error" });
+        act((d) => {
+          d.items = r.items;
+          d.transactions = r.transactions;
+        }, `Removed from the history: ${kind.title.toLowerCase()}, ${what}.`);
+      },
+    });
+    return el(
+      "li",
+      null,
+      el("span", { class: `eventicon ${kind.cls}` }, icon(kind.icon)),
+      el(
+        "div",
+        { class: "event" },
+        el("div", null, el("strong", { text: kind.title }), ` ${what}`),
+        el("div", { class: "meta", text: [fmtDate(ev.date), why, ev.lbs ? `${fmtNum(ev.lbs)} lbs` : "", t.note].filter(Boolean).join(" · ") }),
+        one ? null : el("details", null, el("summary", { text: "Show items" }), el("ul", { class: "plainlist" }, ...ev.entries.map((x) => el("li", { text: `${x.itemName}: ${signed(x)}` }))))
+      ),
+      undo
+    );
+  }
+
+  function renderHistory() {
+    const type = $("#history-type").value;
+    const events = G.groupHistory(type ? state.data.transactions.filter((t) => t.type === type) : state.data.transactions);
+    $("#history-list").replaceChildren(...(events.length ? events.slice(0, historyLimit).map(historyRow) : [el("li", { class: "empty", text: "Nothing recorded yet." })]));
+    $("#history-more").replaceChildren(
+      ...(events.length > historyLimit
+        ? [el("button", { type: "button", text: `Show older (${fmtNum(events.length - historyLimit)} more)`, onclick: () => ((historyLimit += 100), renderHistory()) })]
+        : [])
+    );
+  }
+  $("#history-type").addEventListener("change", () => {
+    historyLimit = HISTORY_PAGE;
+    renderHistory();
+  });
 
   // ---------- inventory ----------
-  const form = $("#item-form");
-  $("#category-select").replaceChildren(...L.CATEGORIES.map((c) => el("option", { value: c, text: c })));
+  const FILTERS = [
+    ["all", "All", () => true],
+    ["date", "Use first", (i) => L.lotsOf(i).some((l) => ["expired", "past-best-by", "soon"].includes(L.lotStatus(i, l, now(), state.data.settings)))],
+    ["low", "Low or out", (i) => ["out", "low"].includes(L.stockStatus(i, state.data.settings))],
+    ["stale", "Not counted in 30 days", (i) => !i.countedAt || L.daysUntil(i.countedAt, now()) < -30],
+  ];
+  let filter = "all";
+  let inventoryLimit = 100;
 
   function renderInventory() {
+    const { items } = state.data;
+    $("#inventory-empty").hidden = items.length > 0;
+    $("#filters").replaceChildren(
+      ...FILTERS.map(([key, label, test]) =>
+        el("button", {
+          type: "button",
+          class: "chip",
+          "aria-pressed": String(filter === key),
+          text: `${label} ${fmtNum(items.filter(test).length)}`,
+          onclick: () => {
+            filter = key;
+            inventoryLimit = 100;
+            renderInventory();
+            $(`#filters [aria-pressed=true]`).focus();
+          },
+        })
+      )
+    );
     const q = $("#search").value.trim().toLowerCase();
-    const filter = $("#filter").value;
-    const s = state.data.settings;
-    const rows = L.sortByExpiry(state.data.items).filter((i) => {
-      if (q && !`${i.name} ${i.category} ${i.location} ${i.notes}`.toLowerCase().includes(q)) return false;
-      const e = L.expiryStatus(i, now(), s);
-      const st = L.stockStatus(i, s);
-      const expFlag = ["expired", "past-best-by", "soon"].includes(e);
-      const stockFlag = st === "out" || st === "low";
-      if (filter === "flagged") return expFlag || stockFlag;
-      if (filter === "expiry") return expFlag || e === "watch";
-      if (filter === "low") return stockFlag;
-      return true;
+    const code = L.cleanBarcode(q);
+    const words = q.split(/\s+/);
+    const test = FILTERS.find((f) => f[0] === filter)[2];
+    const rows = items.filter((i) => {
+      if (!test(i)) return false;
+      const text = `${i.name} ${i.category} ${i.location} ${i.notes}`.toLowerCase();
+      return !q || words.every((w) => text.includes(w)) || (code && i.barcodes.includes(code));
     });
-    $("#inventory-body").replaceChildren(
-      ...rows.map((i) =>
+
+    const by = $("#group").value;
+    const groupOf = {
+      category: (i) => i.category,
+      location: (i) => i.location || "No shelf set",
+      date: (i) => (!i.quantity ? "Out of stock" : !i.expires ? "No date" : L.parseDate(i.expires).toLocaleDateString(undefined, { month: "long", year: "numeric" })),
+      name: () => "",
+    }[by];
+    const rank = {
+      category: (i) => L.CATEGORIES.indexOf(i.category),
+      location: (i) => (i.location ? 0 : 1),
+      date: (i) => (!i.quantity ? "~~" : i.expires || "~"),
+      name: () => 0,
+    }[by];
+    rows.sort((a, b) => {
+      const x = rank(a);
+      const y = rank(b);
+      if (x !== y) return x < y ? -1 : 1;
+      return (by === "location" ? a.location.localeCompare(b.location, undefined, { numeric: true }) : 0) || a.name.localeCompare(b.name);
+    });
+
+    const out = [];
+    let list = null;
+    let group = null;
+    for (const i of rows.slice(0, inventoryLimit)) {
+      const g = groupOf(i);
+      if (g !== group) {
+        group = g;
+        list = el("ul", { class: "items" });
+        if (g) out.push(el("h3", { text: g }));
+        out.push(list);
+      }
+      const extra = L.lotsOf(i).length - 1;
+      list.append(
         el(
-          "tr",
+          "li",
           null,
-          el("td", { "data-label": "Item" }, el("strong", { text: i.name }), i.notes ? el("div", { class: "hint", text: i.notes }) : null),
-          el("td", { "data-label": "Category", text: i.category }),
-          el("td", { "data-label": "Qty", text: fmtQty(i) }),
-          el("td", { "data-label": "Par", text: i.par ? fmtNum(i.par) : "—" }),
-          el("td", { "data-label": "Date", text: dateText(i) }),
-          el("td", { "data-label": "Status" }, ...badges(i)),
-          el("td", { "data-label": "Location", text: i.location || "—" }),
           el(
-            "td",
-            { class: "rowbtns" },
-            el("button", { type: "button", class: "small", text: "Receive", "aria-label": `Receive ${i.name}`, onclick: () => startMove(i.id, "receive") }),
-            el("button", { type: "button", class: "small", text: "Edit", "aria-label": `Edit ${i.name}`, onclick: () => startEdit(i.id) }),
-            el("button", {
-              type: "button",
-              class: "small danger",
-              text: "Remove",
-              "aria-label": `Remove ${i.name}`,
-              onclick: (ev) => {
-                if (!armed(ev.currentTarget, "Confirm")) return;
-                commit((d) => {
-                  d.items = d.items.filter((x) => x.id !== i.id);
-                });
-              },
-            })
+            "button",
+            { type: "button", class: "itemrow", "data-item": i.id, onclick: () => openItem(i.id) },
+            el(
+              "span",
+              { class: "itemrow-text" },
+              el("strong", { text: i.name }),
+              " ",
+              ...badges(i),
+              el("span", {
+                class: "meta",
+                text: [by === "location" ? i.category : i.location, i.expires ? dateWords(i, i.expires) + (extra > 0 ? ` and ${plural(extra, "other date")}` : "") : "", i.notes].filter(Boolean).join(" · "),
+              })
+            ),
+            el("span", { class: "itemrow-qty" }, el("b", { text: fmtNum(i.quantity) }), el("small", { text: i.unit })),
+            icon("chevron")
+          )
+        )
+      );
+    }
+    if (items.length && !rows.length) out.push(el("div", { class: "box empty", text: q ? `Nothing matches “${$("#search").value.trim()}”.` : "Nothing here. That's good news." }));
+    if (rows.length > inventoryLimit) {
+      out.push(el("div", { class: "center" }, el("button", { type: "button", text: `Show ${fmtNum(rows.length - inventoryLimit)} more`, onclick: () => ((inventoryLimit += 500), renderInventory()) })));
+    }
+    $("#inventory-body").replaceChildren(...out);
+  }
+  $("#search").addEventListener("input", renderInventory);
+  $("#group").addEventListener("change", renderInventory);
+  $("#add-item").addEventListener("click", () => openForm(null));
+
+  /** A paper sheet for counting: what the record says, and a blank to write in. */
+  $("#print-sheet").addEventListener("click", () => {
+    const items = [...state.data.items].sort((a, b) => (!a.location - !b.location) || a.location.localeCompare(b.location, undefined, { numeric: true }) || a.name.localeCompare(b.name));
+    $("#print-area").replaceChildren(
+      el("h1", { text: `${state.data.settings.pantryName || "Pantry"} count sheet, ${fmtDate(todayStr())}` }),
+      el(
+        "table",
+        null,
+        el("thead", null, el("tr", null, ...["Shelf", "Item", "On record", "Dates", "Counted"].map((h) => el("th", { text: h })))),
+        el(
+          "tbody",
+          null,
+          ...items.map((i) =>
+            el("tr", null, el("td", { text: i.location || "" }), el("td", { text: i.name }), el("td", { text: fmtQty(i) }), el("td", { text: L.lotsOf(i).filter((l) => l.expires).map((l) => `${fmtNum(l.quantity)} by ${fmtDate(l.expires)}`).join(", ") }), el("td", { class: "blank" }))
           )
         )
       )
     );
-    $("#inventory-empty").hidden = state.data.items.length > 0;
+    document.body.dataset.print = "sheet";
+    window.print();
+  });
+  window.addEventListener("afterprint", () => delete document.body.dataset.print);
+
+  // ---------- one item ----------
+  const itemDialog = $("#item-dialog");
+  const itemView = $("#item-view");
+  const form = $("#item-form");
+  let openId = ""; // the item being shown, or "" when adding
+  let editing = null; // { id, lots } as they were when the form opened
+
+  $("#category-select").replaceChildren(...L.CATEGORIES.map((c) => el("option", { value: c, text: c })));
+  $("#unit-list").replaceChildren(...["cans", "jars", "boxes", "bags", "bottles", "packs", "cartons", "lbs", "units"].map((u) => el("option", { value: u })));
+
+  function openItem(id) {
+    if (!itemById(id)) return;
+    openId = id;
+    editing = null;
+    renderItem();
+    openDialog(itemDialog);
+    itemDialog.scrollTop = 0;
   }
 
-  function startMove(itemId, type) {
-    moveForm.elements.type.value = type;
-    renderMoveForm();
-    $("#move-item").value = itemId;
-    updateMoveHint();
-    showTab("stock");
-    moveForm.elements.quantity.focus();
+  function renderItem() {
+    const item = itemById(openId);
+    if (editing || !openId) return;
+    if (!item) return itemDialog.close();
+    form.hidden = true;
+    itemView.hidden = false;
+    $("#item-title").textContent = item.name;
+    const lots = L.lotsOf(item);
+    const facts = [
+      ["Target", item.par ? `${fmtNum(item.par)} ${item.unit}` : "Not set"],
+      ["Shelf or place", item.location || "Not set"],
+      ["Category", item.category],
+      ["Weight", item.lbsPerUnit ? `${fmtNum(item.lbsPerUnit)} lbs each` : "Not set"],
+      ["Last counted", item.countedAt ? fmtDate(item.countedAt) : "Never"],
+      item.barcodes.length ? ["Barcodes", item.barcodes.join(", ")] : null,
+      item.notes ? ["Notes", item.notes] : null,
+    ].filter(Boolean);
+    const events = G.groupHistory(state.data.transactions.filter((t) => t.itemId === item.id));
+    const to = (mode, text, iconName) => el("button", { type: "button", class: `m-${mode}`, onclick: () => goLogItem(mode, item) }, icon(iconName), text);
+    fill(
+      itemView,
+      el("p", { class: "onhand" }, el("b", { text: fmtNum(item.quantity) }), ` ${item.unit} on hand `, ...badges(item)),
+      el(
+        "ul",
+        { class: "lotlist" },
+        ...lots.map((l) => {
+          const s = L.lotStatus(item, l, now(), state.data.settings);
+          return el("li", null, el("b", { text: fmtNum(l.quantity) }), l.expires ? ` ${dateWords(item, l.expires)}, ${relDays(L.daysUntil(l.expires, now()))}` : " with no date", s === "expired" ? el("button", { type: "button", class: "danger small", text: "Throw out", onclick: () => throwOutLot(item, l) }) : null);
+        })
+      ),
+      el("div", { class: "itemactions" }, to("receive", "Food in", "in"), to("handout", "Hand out", "out"), to("count", "Count", "count"), to("discard", "Throw out", "toss")),
+      el("dl", { class: "facts" }, ...facts.map(([k, v]) => el("div", null, el("dt", { text: k }), el("dd", { text: v })))),
+      events.length ? el("details", null, el("summary", { text: `History (${events.length})` }), el("ul", { class: "history" }, ...events.slice(0, 15).map(historyRow))) : null,
+      el("div", { class: "actions sheet-actions" }, el("button", { type: "button", class: "primary", id: "edit-item", text: "Edit item", onclick: () => openForm(item) }))
+    );
   }
-  function startEdit(id) {
-    const item = itemById(id);
-    if (!item) return;
-    for (const [k, v] of Object.entries(item)) if (form.elements[k]) form.elements[k].value = k === "lbsPerUnit" && !v ? "" : v;
-    form.elements.origQuantity.value = String(item.quantity);
-    $("#form-title").textContent = `Edit: ${item.name}`;
-    $("#save-btn").textContent = "Save changes";
-    $("#cancel-edit").hidden = false;
-    flash($("#form-status"), "");
-    form.scrollIntoView({ behavior: "smooth" });
-    form.elements.name.focus();
+
+  function lotRow(lot, focus) {
+    const n = $("#lot-rows").children.length + 1;
+    const row = el(
+      "div",
+      { class: "lotrow" },
+      el("label", null, "How many", el("input", { type: "number", min: "0", step: "any", inputmode: "decimal", class: "lot-qty", value: lot.quantity === "" ? "" : String(lot.quantity) })),
+      el("label", null, "Date on package", el("input", { type: "date", class: "lot-date", value: lot.expires })),
+      n > 1 ? el("button", { type: "button", class: "iconbtn", "aria-label": `Remove date ${n}`, onclick: () => row.remove() }, icon("close")) : null
+    );
+    $("#lot-rows").append(row);
+    if (focus) $(".lot-qty", row).focus();
   }
-  function resetForm() {
+  const readLots = () => [...document.querySelectorAll("#lot-rows .lotrow")].map((r) => ({ quantity: $(".lot-qty", r).value.trim(), expires: $(".lot-date", r).value }));
+
+  function openForm(item, defaults) {
     form.reset();
-    form.elements.id.value = "";
-    form.elements.origQuantity.value = "";
-    $("#form-title").textContent = "Add an item";
-    $("#save-btn").textContent = "Add item";
-    $("#cancel-edit").hidden = true;
+    openId = item ? item.id : "";
+    const lots = item ? L.lotsOf(item) : [];
+    editing = { id: openId, lots };
+    itemView.hidden = true;
+    form.hidden = false;
+    flash($("#form-status"), "");
+    $("#item-title").textContent = item ? `Edit ${item.name}` : "Add an item";
+    $("#save-btn").textContent = item ? "Save changes" : "Add item";
+    $("#save-another").hidden = !!item;
+    $("#remove-item").hidden = !item;
+    $("#item-suggest").hidden = true;
+    const src = item || { category: L.CATEGORIES[0], dateType: "best-by", ...defaults };
+    const f = form.elements;
+    for (const k of ["name", "unit", "category", "location", "dateType", "notes"]) f[k].value = src[k] || (k === "category" ? L.CATEGORIES[0] : k === "dateType" ? "best-by" : "");
+    f.par.value = src.par || "";
+    f.lbsPerUnit.value = src.lbsPerUnit || "";
+    f.barcodes.value = (src.barcodes || []).join(" ");
+    $("#item-extra").open = false;
+    $("#lot-rows").replaceChildren();
+    if (lots.length) lots.forEach((l) => lotRow(l));
+    else lotRow({ quantity: item ? 0 : "", expires: "" });
+    openDialog(itemDialog);
+    itemDialog.scrollTop = 0;
+    f.name.focus();
   }
-  $("#cancel-edit").addEventListener("click", resetForm);
+  $("#add-lot").addEventListener("click", () => lotRow({ quantity: "", expires: "" }, true));
+  itemDialog.addEventListener("close", () => {
+    openId = "";
+    editing = null;
+  });
+
+  // Picking a common food fills in the category, unit and weight.
+  form.elements.name.addEventListener("input", (e) => {
+    const q = e.target.value.trim();
+    const found = editing && !editing.id && q.length >= 2 ? Q.findMatches(q, CATALOG, 5) : [];
+    const list = $("#item-suggest");
+    list.hidden = !found.length;
+    list.replaceChildren(
+      ...found.map((m) =>
+        el(
+          "li",
+          null,
+          el("button", {
+            type: "button",
+            class: "chip",
+            text: m.item.name,
+            onclick: () => {
+              for (const k of ["name", "category", "unit", "dateType"]) form.elements[k].value = m.item[k];
+              form.elements.lbsPerUnit.value = m.item.lbsPerUnit || "";
+              list.hidden = true;
+              $("#lot-rows .lot-qty").focus();
+            },
+          })
+        )
+      )
+    );
+  });
+
+  $("#item-scan").addEventListener("click", () => {
+    window.PantryScan.open({
+      title: "Scan this item's barcode",
+      onCode: (code, api) => {
+        const other = state.data.items.find((i) => i.barcodes.includes(code) && i.id !== editing?.id);
+        if (other) return api.say(`That barcode already belongs to ${other.name}.`, "error");
+        form.elements.barcodes.value = L.cleanBarcodes(`${form.elements.barcodes.value} ${code}`).join(" ");
+        api.close();
+      },
+    });
+  });
 
   form.addEventListener("submit", (ev) => {
     ev.preventDefault();
-    const raw = Object.fromEntries(new FormData(form).entries());
+    const again = ev.submitter?.id === "save-another";
     const status = $("#form-status");
+    const f = form.elements;
+    const typed = readLots();
+    const bad = typed.find((l) => l.quantity !== "" && !(Number(l.quantity) >= 0 && Number(l.quantity) <= 1e6));
+    if (bad) return flash(status, "Please fix: quantity must be a number from 0 to 1,000,000", "error");
+    const lots = L.cleanLots(typed);
+    const existing = editing.id ? itemById(editing.id) : null;
+    if (editing.id && !existing) return flash(status, "That item was removed (maybe in another tab). Nothing was saved.", "error");
+
+    const raw = { id: editing.id, quantity: 0 };
+    for (const k of ["name", "unit", "category", "location", "dateType", "notes", "par", "lbsPerUnit", "barcodes"]) raw[k] = f[k].value;
     const { item, errors } = L.normalizeItem(raw);
     if (errors.length) return flash(status, "Please fix: " + errors.join("; "), "error");
-    const existing = raw.id ? itemById(raw.id) : null;
-    if (raw.id && !existing) return flash(status, "That item was removed (maybe in another tab). Nothing was saved.", "error");
-    // Quantity changes go through the ledger so they show in the history (D5).
-    // Only treat the quantity as changed if the volunteer edited it, so stock
-    // moved since the form was opened isn't silently reverted.
-    const typedQty = String(raw.quantity).trim() !== String(raw.origQuantity).trim();
-    const targetQty = existing && !typedQty ? existing.quantity : item.quantity;
-    const base = { ...item, quantity: existing ? existing.quantity : 0 };
+    const clash = state.data.items.find((i) => i.id !== item.id && i.barcodes.some((b) => item.barcodes.includes(b)));
+    if (clash) return flash(status, `That barcode already belongs to ${clash.name}.`, "error");
+    const twin = !existing && state.data.items.find((i) => L.itemKey(i) === L.itemKey(item));
+    if (twin) return flash(status, `${twin.name} is already in your inventory. Use Food in to add more, or give this one a different name.`, "error");
+    if (!existing && state.data.items.length >= S.MAX_ITEMS) return flash(status, `The tracker holds at most ${fmtNum(S.MAX_ITEMS)} items.`, "error");
+
+    // Only touch the stock if the volunteer changed it here, so anything
+    // handed out since the form opened isn't silently put back.
+    const same = (a, b) => JSON.stringify(L.cleanLots(a)) === JSON.stringify(L.cleanLots(b));
+    const changed = !same(lots, editing.lots);
+    if (existing && changed && !same(L.lotsOf(existing), editing.lots)) {
+      return flash(status, "The stock for this item changed while the form was open. Close it, check the new number, and try again.", "error");
+    }
+    const kept = existing
+      ? { quantity: existing.quantity, lots: existing.lots, expires: existing.expires, countedAt: existing.countedAt, uncounted: existing.uncounted }
+      : { quantity: 0, lots: [], expires: "", countedAt: typed[0].quantity === "" ? "" : todayStr(), uncounted: typed[0].quantity === "" && !lots.length };
+    const base = { ...item, ...kept };
     let items = existing ? state.data.items.map((i) => (i.id === base.id ? base : i)) : [...state.data.items, base];
     let tx = null;
-    if (targetQty !== base.quantity) {
-      const r = G.recordMovement(items, { type: "adjust", itemId: base.id, quantity: targetQty, note: existing ? "Edited count" : "Starting count" }, now());
+    if (changed) {
+      const r = G.setLots(items, base.id, lots, existing ? "Edited count" : "Starting count", now());
       if (r.errors.length) return flash(status, "Please fix: " + r.errors.join("; "), "error");
       items = r.items;
       tx = r.transaction;
     }
-    const ok = commit((d) => {
+    const ok = act((d) => {
       d.items = items;
       if (tx) d.transactions = [...d.transactions, tx];
-    });
-    if (!ok) return flash(status, "Not saved. See the message at the top of the page.", "error");
-    resetForm();
-    flash(status, `${existing ? "Saved" : "Added"} ${item.name}.`);
+    }, `${existing ? "Saved" : "Added"} ${item.name}.`);
+    if (!ok) return flash(status, "Not saved. Close this and see the message at the top of the page.", "error");
+    if (again) openForm(null, { category: item.category, location: item.location });
+    else itemDialog.close();
   });
-  $("#search").addEventListener("input", renderInventory);
-  $("#filter").addEventListener("change", renderInventory);
-  $("#print-inventory").addEventListener("click", () => window.print());
+
+  $("#remove-item").addEventListener("click", () => {
+    const item = itemById(editing?.id);
+    if (!item) return itemDialog.close();
+    itemDialog.close();
+    act((d) => {
+      d.items = d.items.filter((x) => x.id !== item.id);
+      d.bags = S.normalizeBags(d.bags, d.items);
+    }, `Removed ${item.name}. Its history stays in your reports.`);
+  });
+
+  // ---------- setting up from common foods ----------
+  const starterForm = $("#starter-form");
+  function starterCount() {
+    const n = starterForm.querySelectorAll("input:checked").length;
+    $("#starter-add").textContent = n ? `Add ${plural(n, "item")}` : "Add items";
+    $("#starter-add").disabled = !n;
+  }
+  function openStarter() {
+    const have = new Set(state.data.items.map((i) => i.name.toLowerCase()));
+    const groups = L.CATEGORIES.map((c) => [c, CATALOG.filter((x) => x.category === c)]).filter(([, list]) => list.length);
+    $("#starter-list").replaceChildren(
+      ...groups.map(([c, list]) =>
+        el(
+          "fieldset",
+          { class: "ticks" },
+          el("legend", { text: c }),
+          ...list.map((x) => {
+            const box = el("input", { type: "checkbox", value: x.name, disabled: have.has(x.name.toLowerCase()) });
+            box.checked = x.starter && !have.has(x.name.toLowerCase()) && !state.data.items.length;
+            return el("label", null, box, x.name);
+          })
+        )
+      )
+    );
+    starterCount();
+    openDialog($("#starter-dialog"));
+    $("#starter-dialog").scrollTop = 0;
+  }
+  starterForm.addEventListener("change", starterCount);
+  $("#starter-none").addEventListener("click", () => {
+    starterForm.querySelectorAll("input:checked").forEach((b) => (b.checked = false));
+    starterCount();
+  });
+  starterForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const names = new Set([...starterForm.querySelectorAll("input:checked")].map((b) => b.value));
+    const added = CATALOG.filter((x) => names.has(x.name)).map((x) => L.normalizeItem({ ...x, quantity: 0, uncounted: true }).item);
+    if (!added.length) return;
+    $("#starter-dialog").close();
+    if (act((d) => (d.items = [...d.items, ...added]), `Added ${plural(added.length, "item")}. Now count what you have.`)) go("count");
+  });
+  $("#gs-starter").addEventListener("click", openStarter);
+  $("#empty-starter").addEventListener("click", openStarter);
 
   // ---------- reports ----------
   const reportForm = $("#report-form");
@@ -688,14 +862,14 @@
     const bars = weeks.map((w, idx) => {
       const x = pad.l + idx * bw;
       const h = Math.max(0, y(0) - y(w.visits));
-      const label = `Week of ${w.week}: ${plural(w.visits, "visit")}, ${plural(w.quantity, "item")}${w.lbs ? `, ${fmtNum(w.lbs)} lbs` : ""}`;
+      const label = `Week of ${fmtDate(w.week)}: ${plural(w.visits, "visit")}, ${plural(w.quantity, "item")}${w.lbs ? `, ${fmtNum(w.lbs)} lbs` : ""}`;
       return svg(
         "g",
         { class: "bar", tabindex: "0", role: "img", "aria-label": label },
         svg("title", {}, label),
         svg("rect", { x, y: pad.t, width: bw, height: H - pad.t - pad.b, class: "hit" }),
         h > 0 ? svg("rect", { x: x + bw * 0.18, y: y(0) - h, width: bw * 0.64, height: h, rx: Math.min(4, h / 2), class: "fill" }) : null,
-        idx % labelEvery === 0 ? svg("text", { x: x + bw / 2, y: H - pad.b + 16, class: "axis", "text-anchor": "middle" }, w.week.slice(5)) : null
+        idx % labelEvery === 0 ? svg("text", { x: x + bw / 2, y: H - pad.b + 16, class: "axis", "text-anchor": "middle" }, fmtDate(w.week).split(",")[0]) : null
       );
     });
     host.replaceChildren(
@@ -705,7 +879,7 @@
         ...grid,
         svg("line", { x1: pad.l, x2: W - pad.r, y1: y(0), y2: y(0), class: "baseline" }),
         ...bars,
-        svg("text", { x: pad.l, y: H - 6, class: "axis" }, "Household visits, by week starting (month-day)")
+        svg("text", { x: pad.l, y: H - 6, class: "axis" }, "Household visits in the week that starts on each date")
       )
     );
   }
@@ -719,7 +893,7 @@
     const range = currentRange();
     const r = G.buildActivityReport(state.data.transactions, range);
     $("#report-range").textContent =
-      range.from || range.to ? `Showing ${range.from || "the beginning"} to ${range.to || "today"}.` : "Showing all recorded activity.";
+      range.from || range.to ? `Showing ${range.from ? fmtDate(range.from) : "the beginning"} to ${range.to ? fmtDate(range.to) : "today"}.` : "Showing all recorded activity.";
     const lbs = (n) => (n ? `${fmtNum(n)} lbs` : "no weights");
     $("#report-cards").replaceChildren(
       card(fmtNum(r.distributed.visits), "Household visits"),
@@ -736,7 +910,10 @@
     tableRows($("#in-by-category"), r.received.byCategory, [(x) => x.key, (x) => fmtNum(x.quantity), (x) => fmtNum(x.lbs)], "Nothing received.");
     tableRows($("#by-reason"), r.discarded.byReason, [(x) => x.key, (x) => fmtNum(x.quantity), (x) => fmtNum(x.lbs)], "Nothing thrown out.");
   }
-  $("#print-report").addEventListener("click", () => window.print());
+  $("#print-report").addEventListener("click", () => {
+    delete document.body.dataset.print;
+    window.print();
+  });
   $("#export-history").addEventListener("click", () => {
     const range = currentRange();
     download(`pantry-history-${range.from || "start"}-to-${range.to || todayStr()}.csv`, G.transactionsToCSV(state.data.transactions, range), "text/csv");
@@ -756,6 +933,9 @@
       dropOff: donationForm.elements.dropOff.value.trim(),
     };
   }
+  function fillList(ul, items, render, emptyText) {
+    ul.replaceChildren(...(items.length ? items.map((i) => el("li", null, ...render(i))) : [el("li", { class: "hint", text: emptyText })]));
+  }
   function renderDonations(rebuildDraft) {
     const needs = currentNeeds();
     fillList(
@@ -767,7 +947,7 @@
         el("span", { class: `badge ${n.priority === "high" ? "out" : "low"}`, text: n.priority === "high" ? "Urgent" : "Needed" }),
         el("div", { class: "meta", text: n.items.map((i) => `${i.name}: have ${fmtNum(i.have)}, target ${fmtNum(i.par)}`).join(" · ") }),
       ],
-      "Everything is at or above its target level."
+      "Everything is at or above its target. Set targets on your items to build this list."
     );
     if (rebuildDraft) $("#draft").value = L.draftDonationRequest(needs, draftOptions());
   }
@@ -799,11 +979,11 @@
     f.soonDays.value = s.soonDays;
     f.watchDays.value = s.watchDays;
     f.lowStockPct.value = Math.round(s.lowStockRatio * 100);
-    $("#pantry-title").textContent = s.pantryName ? `${s.pantryName} Inventory` : "Pantry Inventory Tracker";
+    $("#pantry-title").textContent = s.pantryName || "Pantry Inventory Tracker";
     document.title = s.pantryName ? `${s.pantryName} · Pantry Inventory` : "Pantry Inventory Tracker";
     $("#last-backup").textContent = s.lastBackupAt
-      ? `Last backup exported ${new Date(s.lastBackupAt).toLocaleString()}.`
-      : "No backup exported from this browser yet.";
+      ? `Last backup saved ${new Date(s.lastBackupAt).toLocaleString()}.`
+      : "No backup saved from this browser yet.";
   }
   settingsForm.addEventListener("submit", (ev) => {
     ev.preventDefault();
@@ -819,15 +999,35 @@
     });
     if (!commit((d) => (d.settings = next))) return;
     fillSettings();
-    flash($("#settings-status"), "Saved.");
-    setTimeout(() => ($("#settings-status").textContent = ""), 3000);
+    toast("Settings saved.");
   });
 
-  $("#export-backup").addEventListener("click", () => {
-    download(`pantry-backup-${todayStr()}.json`, S.makeBackup(state.data, now()), "application/json");
+  const backupName = () => `pantry-backup-${todayStr()}.json`;
+  const backupDone = (text) => {
     commit((d) => (d.settings = { ...d.settings, lastBackupAt: now().toISOString() }));
     fillSettings();
-    flash($("#backup-status"), "Backup downloaded. Keep it somewhere safe, like a shared drive.");
+    flash($("#backup-status"), text);
+    toast(text);
+  };
+  function exportBackup() {
+    download(backupName(), S.makeBackup(state.data, now()), "application/json");
+    backupDone("Backup saved to your downloads. Keep a copy somewhere safe, like a shared drive.");
+  }
+  $("#export-backup").addEventListener("click", exportBackup);
+  // Phones can hand the file straight to Messages, Mail, AirDrop or Files.
+  const backupFile = () => new File([S.makeBackup(state.data, now())], backupName(), { type: "application/json" });
+  try {
+    $("#share-backup").hidden = !(navigator.canShare && navigator.canShare({ files: [backupFile()] }));
+  } catch {
+    // no file sharing here; the download button does the job
+  }
+  $("#share-backup").addEventListener("click", async () => {
+    try {
+      await navigator.share({ files: [backupFile()], title: "Pantry inventory backup" });
+      backupDone("Backup sent.");
+    } catch (e) {
+      if (e.name !== "AbortError") toast("This browser couldn't share the file. Use Save a backup instead.", { tone: "error" });
+    }
   });
 
   $("#import-backup").addEventListener("change", async (ev) => {
@@ -843,8 +1043,8 @@
       status,
       `"${file.name}" has ${plural(r.data.items.length, "item")} and ${plural(r.data.transactions.length, "history entry", "history entries")}. Restoring replaces everything in this browser.`
     );
-    document.querySelector("#confirm-restore")?.remove();
-    setTimeout(() => document.querySelector("#confirm-restore")?.remove(), 120000);
+    $("#confirm-restore")?.remove();
+    setTimeout(() => $("#confirm-restore")?.remove(), 120000);
     status.append(
       " ",
       el("button", {
@@ -860,7 +1060,8 @@
             return;
           }
           fillSettings();
-          renderAll();
+          log.reset();
+          render();
           flash(status, `Restored ${plural(r.data.items.length, "item")}.${r.warnings.length ? " " + r.warnings.join("; ") : ""}`);
         },
       })
@@ -891,16 +1092,22 @@
       report.textContent = `Nothing was imported: the tracker holds at most ${fmtNum(S.MAX_ITEMS)} items.`;
       return;
     }
+    // Rows without an id update the item with the same name and unit.
+    const byName = new Map(state.data.items.map((i) => [L.itemKey(i), i.id]));
+    for (const i of items) {
+      if (i.noId && byName.has(L.itemKey(i))) i.id = byName.get(L.itemKey(i));
+      delete i.noId;
+    }
     const updates = items.filter((i) => itemById(i.id)).length;
     report.textContent =
       `Ready to import ${plural(items.length, "item")} from "${file.name}"` +
       (replace
         ? `. This REPLACES all ${plural(state.data.items.length, "current item")}.`
-        : `: ${fmtNum(items.length - updates)} new, ${fmtNum(updates)} updating items with the same id.`) +
+        : `: ${fmtNum(items.length - updates)} new, ${fmtNum(updates)} updating items you already have.`) +
       " Quantity changes are recorded as count corrections." +
       skipped;
-    document.querySelector("#confirm-import")?.remove();
-    setTimeout(() => document.querySelector("#confirm-import")?.remove(), 120000);
+    $("#confirm-import")?.remove();
+    setTimeout(() => $("#confirm-import")?.remove(), 120000);
     report.after(
       el("button", {
         type: "button",
@@ -912,69 +1119,98 @@
           const txs = [];
           for (const imp of items) {
             const existing = state.data.items.find((i) => i.id === imp.id);
-            const base = { ...imp, quantity: existing ? existing.quantity : 0 };
+            const stock = existing || { quantity: 0, lots: [], expires: "", countedAt: "", barcodes: [] };
+            const base = { ...imp, quantity: stock.quantity, lots: stock.lots, expires: stock.expires, countedAt: stock.countedAt };
+            if (!imp.barcodes.length) base.barcodes = stock.barcodes;
             next = next.some((i) => i.id === base.id) ? next.map((i) => (i.id === base.id ? base : i)) : [...next, base];
-            if (imp.quantity !== base.quantity) {
-              const r = G.recordMovement(next, { type: "adjust", itemId: base.id, quantity: imp.quantity, note: "Spreadsheet import" }, now());
-              if (!r.errors.length) {
-                next = r.items;
-                txs.push(r.transaction);
-              }
-            }
+            const r = G.setLots(next, base.id, imp.lots, "Spreadsheet import", now());
+            if (r.errors.length) continue;
+            next = r.items;
+            if (r.transaction) txs.push(r.transaction);
           }
-          const ok = commit((d) => {
+          const ok = act((d) => {
             d.items = next;
             d.transactions = [...d.transactions, ...txs];
-          });
+            d.bags = S.normalizeBags(d.bags, next);
+          }, `Imported ${plural(items.length, "item")}.`);
           report.textContent = ok ? `Imported ${plural(items.length, "item")}.` + skipped : "Nothing was imported. See the message at the top of the page.";
         },
       })
     );
   });
 
+  function renderBagList() {
+    const { bags } = state.data;
+    $("#bags-box").hidden = !bags.length;
+    $("#bags-list").replaceChildren(
+      ...bags.map((b) =>
+        el(
+          "li",
+          null,
+          el("div", null, el("strong", { text: b.name }), el("div", { class: "meta", text: b.lines.map((l) => `${fmtNum(l.quantity)} ${itemById(l.itemId)?.name || "removed item"}`).join(", ") })),
+          el("button", { type: "button", class: "small", text: "Remove", "aria-label": `Remove the bag ${b.name}`, onclick: () => act((d) => (d.bags = d.bags.filter((x) => x.id !== b.id)), `Removed the bag “${b.name}”.`) })
+        )
+      )
+    );
+  }
+
   function loadSample() {
     const sample = window.PantrySampleData(now());
-    const ok = commit((d) => {
-      const ids = new Set(sample.items.map((i) => i.id));
+    const ids = new Set(sample.items.map((i) => i.id));
+    const bagIds = new Set(sample.bags.map((b) => b.id));
+    const ok = act((d) => {
       d.items = [...d.items.filter((i) => !ids.has(i.id)), ...sample.items];
       d.transactions = [...d.transactions.filter((t) => !ids.has(t.itemId)), ...sample.transactions];
+      d.bags = [...d.bags.filter((b) => !bagIds.has(b.id)), ...sample.bags];
       if (!d.settings.pantryName) d.settings = { ...d.settings, pantryName: "Sample Community Pantry" };
-    });
+    }, "Sample data loaded. It's all made up, so try anything.", () => setTimeout(fillSettings));
     if (ok) {
       fillSettings();
-      showTab("dashboard", true);
+      go("home");
+      window.scrollTo(0, 0);
     }
   }
   $("#load-sample").addEventListener("click", loadSample);
   $("#gs-sample").addEventListener("click", loadSample);
 
   $("#clear-all").addEventListener("click", (ev) => {
-    if (!armed(ev.currentTarget, "Click again to delete everything")) return;
+    if (!armed(ev.currentTarget, "Press again to delete everything")) return;
     state.data = S.emptyData();
     if (persist(true)) {
-      renderAll();
+      log.reset();
+      render();
       fillSettings();
-      resetForm();
       showBanner("All data was deleted from this browser.", "info");
     } else {
       loadState();
-      renderAll();
+      render();
     }
   });
 
-  // ---------- boot ----------
-  function renderAll() {
-    renderDashboard();
-    renderHandout();
-    renderMoveForm();
-    renderHistory();
-    renderInventory();
-    renderDonations(false);
-    if (!$("#reports").hidden) renderReports();
+  // ---------- drawing ----------
+  /** Redraw the screen that is showing. The others are drawn when they are opened. */
+  function render() {
+    if (current === "home") renderHome();
+    else if (current === "log") log.render();
+    else if (current === "inventory") renderInventory();
+    else if (current === "reports") {
+      renderReports();
+      renderHistory();
+    } else if (current === "donations") renderDonations(false);
+    else if (current === "settings") renderBagList();
+    $("#location-list").replaceChildren(...[...new Set(state.data.items.map((i) => i.location).filter(Boolean))].sort().map((x) => el("option", { value: x })));
+    renderItem();
   }
+
+  // ---------- start ----------
   loadState();
   fillSettings();
-  renderAll();
-  const start = location.hash.slice(1);
-  showTab(TABS.includes(start) ? start : "dashboard");
+  // The browser would otherwise come back to the old scroll position before the page is drawn.
+  if (location.hash) show(location.hash.slice(1));
+  else show("home");
+
+  // Works without a connection after the first visit (needs https or localhost).
+  if ("serviceWorker" in navigator && window.isSecureContext && location.protocol !== "file:") {
+    navigator.serviceWorker.register("sw.js").catch(() => {});
+  }
 })();

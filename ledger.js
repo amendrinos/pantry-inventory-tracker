@@ -36,9 +36,7 @@
   const MAX_HOUSEHOLD = 30;
   const MAX_NOTE = 200;
 
-  function round2(n) {
-    return Math.round(n * 100) / 100;
-  }
+  const round2 = L.round2;
 
   function todayStr(now) {
     return L.formatDate(now || new Date());
@@ -51,6 +49,7 @@
     return L.daysUntil(dateStr, now || new Date()) <= 1;
   }
 
+  /** `fields.lots` is [{ expires, delta }]: which package dates the change touched. */
   function makeTransaction(item, fields, now) {
     const delta = round2(fields.delta);
     const lbs =
@@ -70,7 +69,9 @@
       lbs,
       source: fields.type === "receive" ? fields.source || "Other" : "",
       reason: fields.type === "discard" ? fields.reason || "Other" : "",
+      lots: fields.lots || [],
       visitId: fields.visitId || "",
+      groupId: fields.groupId || "",
       householdSize: fields.householdSize || 0,
       note: String(fields.note || "").trim().slice(0, MAX_NOTE),
     };
@@ -79,7 +80,8 @@
   /**
    * Record one stock movement for one item.
    * input: { type, itemId, quantity (positive; for "adjust" the new counted total),
-   *          lbs?, source?, reason?, note?, date? }
+   *          expires? (receive: date on the package; discard: only from that date),
+   *          lbs?, source?, reason?, note?, date?, groupId? }
    * Returns { items, transaction, errors }. On error, items is unchanged.
    */
   function recordMovement(items, input, now) {
@@ -107,21 +109,114 @@
     if (type === "discard" && input.reason && !DISCARD_REASONS.includes(input.reason)) errors.push("unknown reason");
     if (errors.length) return { items, transaction: null, errors };
 
-    let delta;
-    if (type === "receive") delta = qty;
-    else if (type === "discard") {
-      if (qty > item.quantity) {
-        return { items, transaction: null, errors: [`only ${item.quantity} ${item.unit} on hand`] };
+    const lots = L.lotsOf(item);
+    let next;
+    let changes;
+    if (type === "receive") {
+      const expires = String(input.expires || "").trim();
+      if (expires && !L.parseDate(expires)) return { items, transaction: null, errors: ["the package date isn't a real date"] };
+      if (round2(item.quantity + qty) > 1e6) return { items, transaction: null, errors: ["that would be more than 1,000,000 on hand"] };
+      next = [...lots, { expires, quantity: qty }];
+      changes = [{ expires, delta: qty }];
+    } else if (type === "discard") {
+      const only = input.expires;
+      const allow = only == null ? null : (l) => l.expires === only;
+      const available = allow ? round2(lots.filter(allow).reduce((n, l) => n + l.quantity, 0)) : item.quantity;
+      if (qty > available) {
+        return { items, transaction: null, errors: [`only ${available} ${item.unit} on hand${only ? ` dated ${only}` : ""}`] };
       }
-      delta = -qty;
+      const r = L.takeFromLots(lots, qty, allow); // earliest date first
+      next = r.rest;
+      changes = r.taken.map((t) => ({ expires: t.expires, delta: -t.quantity }));
     } else {
-      delta = qty - item.quantity; // adjust: set to counted total
-      if (delta === 0) return { items, transaction: null, errors: ["count matches what is recorded; nothing to change"] };
+      const diff = round2(qty - item.quantity); // adjust: set to counted total
+      if (diff === 0) return { items, transaction: null, errors: ["count matches what is recorded; nothing to change"] };
+      if (diff < 0) {
+        const r = L.takeFromLots(lots, -diff);
+        next = r.rest;
+        changes = r.taken.map((t) => ({ expires: t.expires, delta: -t.quantity }));
+      } else {
+        // Extra stock found while counting has no date of its own. Give it the
+        // earliest date still good, so it is used early rather than forgotten.
+        const today = now || new Date();
+        const home = lots.find((l) => l.expires && L.daysUntil(l.expires, today) >= 0) || lots[lots.length - 1] || { expires: "" };
+        next = [...lots, { expires: home.expires, quantity: diff }];
+        changes = [{ expires: home.expires, delta: diff }];
+      }
     }
 
-    const transaction = makeTransaction(item, { ...input, type, delta, date }, now);
-    const updated = items.map((i) => (i.id === item.id ? { ...i, quantity: round2(i.quantity + delta) } : i));
+    const delta = round2(changes.reduce((n, c) => n + c.delta, 0));
+    const transaction = makeTransaction(item, { ...input, type, delta, date, lots: changes }, now);
+    const updated = items.map((i) => {
+      if (i.id !== item.id) return i;
+      const moved = L.withLots(i, next);
+      return type === "adjust" ? { ...moved, countedAt: date } : moved;
+    });
     return { items: updated, transaction, errors: [] };
+  }
+
+  /**
+   * Record many movements of one type together: a whole delivery, a shelf
+   * count, or a clear-out. All or nothing, and undone together (groupId).
+   * input: { type, lines: [{ itemId, quantity, expires?, lbs? }], source?, reason?, note?, date? }
+   * For "adjust", lines that match the record are only marked as counted.
+   * Returns { items, transactions, errors, unchanged }.
+   */
+  function recordBatch(items, input, now) {
+    const lines = (input.lines || []).filter((l) => String(l.quantity ?? "").trim() !== "");
+    if (!lines.length) return { items, transactions: [], errors: ["nothing entered yet"], unchanged: 0 };
+    const errors = [];
+    const transactions = [];
+    const groupId = "g" + L.makeId().slice(1);
+    const date = input.date || todayStr(now);
+    let updated = items;
+    let unchanged = 0;
+    for (const line of lines) {
+      const item = updated.find((i) => i.id === line.itemId);
+      if (!item) {
+        errors.push("an item in this list no longer exists");
+        continue;
+      }
+      const qty = round2(L.toNumber(line.quantity, NaN));
+      if (input.type === "adjust" && qty === item.quantity && validDate(date, now)) {
+        unchanged += 1;
+        updated = updated.map((i) => (i.id === item.id ? { ...i, countedAt: date, uncounted: false } : i));
+        continue;
+      }
+      const r = recordMovement(updated, { ...line, type: input.type, source: input.source, reason: input.reason, note: input.note, date, groupId }, now);
+      if (r.errors.length) errors.push(...r.errors.map((e) => `${item.name}: ${e}`));
+      else {
+        updated = r.items;
+        transactions.push(r.transaction);
+      }
+    }
+    if (errors.length) return { items, transactions: [], errors, unchanged: 0 };
+    return { items: updated, transactions, errors: [], unchanged };
+  }
+
+  /**
+   * Set exactly what is on the shelf for each package date (the edit form).
+   * A changed total is a count correction in the history; a corrected date
+   * alone isn't a stock movement, so it leaves no entry.
+   * Returns { items, transaction or null, errors }.
+   */
+  function setLots(items, itemId, lots, note, now) {
+    const item = items.find((i) => i.id === itemId);
+    if (!item) return { items, transaction: null, errors: ["item not found"] };
+    const before = new Map(L.lotsOf(item).map((l) => [l.expires, l.quantity]));
+    const next = L.withLots(item, lots);
+    if (next.quantity > 1e6) return { items, transaction: null, errors: ["quantity must be a number from 0 to 1,000,000"] };
+    const after = new Map(next.lots.map((l) => [l.expires, l.quantity]));
+    const changes = [];
+    for (const expires of new Set([...before.keys(), ...after.keys()])) {
+      const d = round2((after.get(expires) || 0) - (before.get(expires) || 0));
+      if (d !== 0) changes.push({ expires, delta: d });
+    }
+    const delta = round2(next.quantity - item.quantity);
+    const date = todayStr(now);
+    const transaction = delta === 0 ? null : makeTransaction(item, { type: "adjust", delta, date, lots: changes, note }, now);
+    const saved = transaction ? { ...next, countedAt: date } : next;
+    return { items: items.map((i) => (i.id === itemId ? saved : i)), transaction, errors: [] };
   }
 
   /**
@@ -152,13 +247,16 @@
       }
       wanted.set(line.itemId, round2((wanted.get(line.itemId) || 0) + qty));
     }
+    const when = L.parseDate(date) || now || new Date();
     for (const [itemId, qty] of wanted) {
       const item = items.find((i) => i.id === itemId);
-      if (!item) errors.push("an item in this visit no longer exists");
-      else if (qty > item.quantity) errors.push(`${item.name}: only ${item.quantity} ${item.unit} on hand`);
-      else if (L.expiryStatus(item, L.parseDate(date) || now || new Date()) === "expired") {
-        errors.push(`${item.name} is past its use-by date and can't be handed out`);
+      if (!item) {
+        errors.push("an item in this visit no longer exists");
+        continue;
       }
+      const usable = L.usableQuantity(item, when);
+      if (item.quantity > 0 && usable === 0) errors.push(`${item.name} is past its use-by date and can't be handed out`);
+      else if (qty > usable) errors.push(`${item.name}: only ${usable} ${item.unit} on hand${usable < item.quantity ? " that are in date" : ""}`);
     }
     if (errors.length) return { items, transactions: [], errors };
 
@@ -167,10 +265,13 @@
     let updated = items;
     for (const [itemId, qty] of wanted) {
       const item = updated.find((i) => i.id === itemId);
+      // Earliest package date first, never from a lot past its use-by date.
+      const r = L.takeFromLots(L.lotsOf(item), qty, (l) => !L.lotExpired(item, l, when));
+      const lots = r.taken.map((t) => ({ expires: t.expires, delta: -t.quantity }));
       transactions.push(
-        makeTransaction(item, { type: "distribute", delta: -qty, date, visitId, householdSize: size, note: input.note }, now)
+        makeTransaction(item, { type: "distribute", delta: -qty, date, visitId, householdSize: size, note: input.note, lots }, now)
       );
-      updated = updated.map((i) => (i.id === itemId ? { ...i, quantity: round2(i.quantity - qty) } : i));
+      updated = updated.map((i) => (i.id === itemId ? L.withLots(i, r.rest) : i));
     }
     return { items: updated, transactions, errors: [] };
   }
@@ -180,8 +281,10 @@
    * Excludes empty stock and anything past a use-by date.
    */
   function pickList(items, now) {
-    return L.sortByExpiry(items).filter(
-      (i) => i.quantity > 0 && L.expiryStatus(i, now || new Date()) !== "expired"
+    const when = now || new Date();
+    const first = new Map(items.map((i) => [i.id, L.nextLot(i, when)]));
+    return L.sortByExpiry(items.filter((i) => first.get(i.id)).map((i) => ({ ...i, expires: first.get(i.id).expires }))).map((i) =>
+      items.find((x) => x.id === i.id)
     );
   }
 
@@ -320,6 +423,12 @@
     if ((raw.type === "distribute" || raw.type === "discard") && delta > 0) return null;
     if (!Number.isFinite(lbs) || lbs < 0 || lbs > 1e6) return null;
     const size = Number(raw.householdSize || 0);
+    // Package dates are kept only if they add up to the entry's own total.
+    const lots = (Array.isArray(raw.lots) ? raw.lots.slice(0, 100) : [])
+      .filter((l) => l && typeof l === "object" && (l.expires === "" || L.parseDate(l.expires)))
+      .map((l) => ({ expires: String(l.expires).trim(), delta: round2(Number(l.delta)) }))
+      .filter((l) => Number.isFinite(l.delta) && l.delta !== 0 && Math.abs(l.delta) <= 1e6);
+    const lotsAddUp = round2(lots.reduce((n, l) => n + l.delta, 0)) === round2(delta);
     const str = (v, n) => String(v ?? "").slice(0, n);
     return {
       id: str(raw.id, 40) || "t" + L.makeId().slice(1),
@@ -335,49 +444,86 @@
       source: raw.type === "receive" && SOURCES.includes(raw.source) ? raw.source : raw.type === "receive" ? "Other" : "",
       reason:
         raw.type === "discard" && DISCARD_REASONS.includes(raw.reason) ? raw.reason : raw.type === "discard" ? "Other" : "",
+      lots: lotsAddUp ? lots : [],
       visitId: str(raw.visitId, 40),
+      groupId: str(raw.groupId, 40),
       householdSize: Number.isInteger(size) && size >= 0 && size <= MAX_HOUSEHOLD ? size : 0,
       note: str(raw.note, MAX_NOTE),
     };
   }
 
+  /** The item as it would be without this entry, or null if that stock is gone. */
+  function reverseEntry(item, t) {
+    let lots = L.lotsOf(item);
+    // Entries from before package dates were tracked have no lots of their own.
+    const changes = t.lots && t.lots.length ? t.lots : [{ expires: t.delta < 0 ? (lots[0] ? lots[0].expires : "") : null, delta: t.delta }];
+    for (const c of changes) if (c.delta < 0) lots = [...lots, { expires: c.expires, quantity: -c.delta }];
+    lots = L.cleanLots(lots);
+    for (const c of changes) {
+      if (c.delta <= 0) continue;
+      const same = L.takeFromLots(lots, c.delta, (l) => l.expires === c.expires);
+      // Some of that date was already used: take the rest from the latest dates.
+      const rest = L.takeFromLots([...same.rest].reverse(), same.left);
+      if (rest.left > 0) return null;
+      lots = L.cleanLots(rest.rest);
+    }
+    return L.withLots(item, lots);
+  }
+
+  /** Undo a set of entries together. Nothing changes unless all of them can be undone. */
+  function undoEntries(items, transactions, txs) {
+    let updated = items;
+    for (const t of [...txs].reverse()) {
+      const item = updated.find((i) => i.id === t.itemId);
+      if (!item) continue; // the item was removed since; only the history entry goes
+      const next = reverseEntry(item, t);
+      if (!next) return { items, transactions, errors: [`can't undo: only ${item.quantity} ${item.unit} of ${item.name} left`] };
+      updated = updated.map((i) => (i.id === item.id ? next : i));
+    }
+    const gone = new Set(txs);
+    return { items: updated, transactions: transactions.filter((t) => !gone.has(t)), errors: [] };
+  }
+
   /** Remove a whole visit (undo a mistake): puts its items back on the shelf. */
   function undoVisit(items, transactions, visitId) {
-    if (!visitId) return { items, transactions, errors: ["visit not found"] };
-    const txs = transactions.filter((t) => t.visitId === visitId && t.type === "distribute");
+    const txs = visitId ? transactions.filter((t) => t.visitId === visitId && t.type === "distribute") : [];
     if (!txs.length) return { items, transactions, errors: ["visit not found"] };
-    let updated = items;
-    for (const t of txs) {
-      updated = updated.map((i) => (i.id === t.itemId ? { ...i, quantity: round2(i.quantity - t.delta) } : i));
-    }
-    return {
-      items: updated,
-      transactions: transactions.filter((t) => !(t.visitId === visitId && t.type === "distribute")),
-      errors: [],
-    };
+    return undoEntries(items, transactions, txs);
   }
 
   /**
-   * Undo one receive / discard / count-correction entry. Visits are undone
-   * whole with undoVisit. Fails if the stock it added has already been used.
+   * Undo an entry together with everything saved with it: the whole visit,
+   * delivery, clear-out or count. Fails if the stock it added is already used.
    */
   function undoTransaction(items, transactions, txId) {
     const t = transactions.find((x) => x.id === txId);
     if (!t) return { items, transactions, errors: ["entry not found"] };
     if (t.type === "distribute" && t.visitId) return undoVisit(items, transactions, t.visitId);
-    const item = items.find((i) => i.id === t.itemId);
-    let updated = items;
-    if (item) {
-      const next = round2(item.quantity - t.delta);
-      if (next < 0) {
-        return { items, transactions, errors: [`can't undo: only ${item.quantity} ${item.unit} of ${item.name} left`] };
-      }
-      updated = items.map((i) => (i.id === item.id ? { ...i, quantity: next } : i));
+    const txs = t.groupId ? transactions.filter((x) => x.groupId === t.groupId && x.type === t.type) : [t];
+    return undoEntries(items, transactions, txs);
+  }
+
+  /**
+   * History as people think of it: one event per visit, delivery, clear-out or
+   * count, newest first. [{ id, type, date, recordedAt, entries, quantity, lbs }]
+   */
+  function groupHistory(transactions) {
+    const events = new Map();
+    for (const t of transactions) {
+      const key = t.type === "distribute" && t.visitId ? "v:" + t.visitId : t.groupId ? `g:${t.type}:${t.groupId}` : "t:" + t.id;
+      const e = events.get(key) || { id: t.id, type: t.type, date: t.date, recordedAt: t.recordedAt, entries: [], quantity: 0, lbs: 0 };
+      e.entries.push(t);
+      e.quantity = round2(e.quantity + t.delta);
+      e.lbs = round2(e.lbs + t.lbs);
+      events.set(key, e);
     }
-    return { items: updated, transactions: transactions.filter((x) => x.id !== txId), errors: [] };
+    return [...events.values()].sort((a, b) => b.date.localeCompare(a.date) || b.recordedAt.localeCompare(a.recordedAt));
   }
 
   return {
+    recordBatch,
+    setLots,
+    groupHistory,
     undoTransaction,
     TYPES,
     SOURCES,

@@ -19,12 +19,13 @@ Ground rule to state up front: the tool never stores anything about the people t
 
 ## Pilot (2–3 weeks)
 
-- Week 1: enter the shelf-stable inventory together during a volunteer shift. Set par levels with the coordinator.
-- Week 2: volunteers use the dashboard during shifts. Collect feedback (what's confusing, what's missing).
+- Week 1: set up the items from the common foods list and count the shelves together during a volunteer shift. Set target amounts and a standard bag with the coordinator.
+- Week 2: volunteers log deliveries and visits during shifts. Watch without helping, and note where they stop. Collect feedback (what's confusing, what's missing).
 - Week 3: change the tool based on feedback. Draft one real donation request with the coordinator.
 
 ## What to record (for the README and portfolio)
 
+- How long it takes to log one real delivery and one visit
 - Before/after: how stock was tracked before, and what changed
 - Number of items tracked, number of expiring items caught early
 - Quotes from volunteers (with permission)

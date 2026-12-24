@@ -16,12 +16,17 @@
   "use strict";
 
   const APP_ID = "pantry-inventory-tracker";
-  const SCHEMA_VERSION = 2;
+  // Version 3 lets an item hold several package dates and adds standard bags.
+  // Version 2 data is upgraded as it is read. The storage key keeps its name.
+  const SCHEMA_VERSION = 3;
   const KEY = "pantry.data.v2";
+  const DRAFT_KEY = "pantry.draft.v1"; // an unfinished list on the Log screen
   const LEGACY_ITEMS = "pantry.items.v1";
   const LEGACY_SETTINGS = "pantry.settings.v1";
   const MAX_ITEMS = 5000;
   const MAX_TRANSACTIONS = 50000;
+  const MAX_BAGS = 20;
+  const MAX_BAG_LINES = 200;
   const MAX_BACKUP_BYTES = 10 * 1024 * 1024;
 
   const DEFAULT_SETTINGS = {
@@ -54,7 +59,58 @@
   }
 
   function emptyData() {
-    return { schemaVersion: SCHEMA_VERSION, items: [], transactions: [], settings: normalizeSettings({}) };
+    return { schemaVersion: SCHEMA_VERSION, items: [], transactions: [], bags: [], settings: normalizeSettings({}) };
+  }
+
+  /** Standard bags: a named list of items and quantities to hand out together. */
+  function normalizeBags(raw, items) {
+    const known = new Set(items.map((i) => i.id));
+    const bags = [];
+    for (const r of Array.isArray(raw) ? raw.slice(0, MAX_BAGS) : []) {
+      if (!r || typeof r !== "object") continue;
+      const name = String(r.name ?? "").trim().slice(0, 40);
+      const lines = (Array.isArray(r.lines) ? r.lines.slice(0, MAX_BAG_LINES) : [])
+        .map((l) => ({ itemId: String(l?.itemId ?? ""), quantity: L.round2(Number(l?.quantity)) }))
+        .filter((l) => known.has(l.itemId) && l.quantity > 0 && l.quantity <= 1e6);
+      if (name && lines.length) bags.push({ id: String(r.id ?? "").slice(0, 40) || "b" + L.makeId().slice(1), name, lines });
+    }
+    return bags;
+  }
+
+  /**
+   * An unfinished list from the Log screen, kept so a locked phone or a reload
+   * doesn't lose a half-entered delivery. Anything odd is dropped.
+   */
+  function normalizeDraft(raw) {
+    const str = (v, n) => String(v ?? "").slice(0, n);
+    const out = {};
+    for (const mode of ["receive", "handout", "discard", "count"]) {
+      const c = raw && typeof raw === "object" && raw[mode] && typeof raw[mode] === "object" ? raw[mode] : {};
+      const newItems = {};
+      for (const r of (Array.isArray(c.newItems) ? c.newItems : Object.values(c.newItems || {})).slice(0, 500)) {
+        if (!r || typeof r !== "object") continue;
+        const { item, errors } = L.normalizeItem({ ...r, quantity: 0, lots: [] });
+        if (!errors.length) newItems[item.id] = item;
+      }
+      out[mode] = {
+        lines: (Array.isArray(c.lines) ? c.lines.slice(0, MAX_ITEMS) : [])
+          .filter((l) => l && typeof l === "object" && l.itemId)
+          .map((l) => ({
+            key: str(l.key, 90),
+            itemId: str(l.itemId, 40),
+            quantity: str(l.quantity, 12),
+            expires: l.expires === "" || L.parseDate(l.expires) ? str(l.expires, 10) : "",
+            lbs: str(l.lbs, 12),
+          })),
+        newItems,
+        date: L.parseDate(c.date) ? str(c.date, 10) : "",
+        source: G.SOURCES.includes(c.source) ? c.source : "",
+        reason: G.DISCARD_REASONS.includes(c.reason) ? c.reason : "",
+        note: str(c.note, 200),
+        people: str(c.people, 2),
+      };
+    }
+    return out;
   }
 
   /**
@@ -87,7 +143,13 @@
     if (badTx) warnings.push(`skipped ${badTx} unreadable history entr${badTx === 1 ? "y" : "ies"}`);
     if (Array.isArray(src.items) && src.items.length > MAX_ITEMS) warnings.push(`only the first ${MAX_ITEMS} items were kept`);
     return {
-      data: { schemaVersion: SCHEMA_VERSION, items, transactions, settings: normalizeSettings(src.settings) },
+      data: {
+        schemaVersion: SCHEMA_VERSION,
+        items,
+        transactions,
+        bags: normalizeBags(src.bags, items),
+        settings: normalizeSettings(src.settings),
+      },
       warnings,
     };
   }
@@ -168,7 +230,20 @@
 
     /** The raw saved text, to detect changes made by another tab. */
     const peek = () => backend.getItem(KEY);
-    return { load, save, peek, KEY };
+
+    /** The unfinished Log list. Losing it is an annoyance, so failures stay quiet. */
+    const loadDraft = () => normalizeDraft(parseJSON(backend.getItem(DRAFT_KEY)));
+    function saveDraft(draft) {
+      try {
+        const empty = !draft || Object.values(draft).every((c) => !c.lines.length);
+        if (empty) backend.removeItem(DRAFT_KEY);
+        else backend.setItem(DRAFT_KEY, JSON.stringify(draft));
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    return { load, save, peek, loadDraft, saveDraft, KEY };
   }
 
   function makeBackup(data, now) {
@@ -179,6 +254,7 @@
         exportedAt: (now || new Date()).toISOString(),
         items: data.items,
         transactions: data.transactions,
+        bags: data.bags,
         settings: data.settings,
       },
       null,
@@ -207,6 +283,10 @@
     APP_ID,
     SCHEMA_VERSION,
     KEY,
+    DRAFT_KEY,
+    MAX_BAGS,
+    normalizeBags,
+    normalizeDraft,
     LEGACY_ITEMS,
     LEGACY_SETTINGS,
     MAX_BACKUP_BYTES,

@@ -44,7 +44,7 @@
     ];
   }
 
-  /** Returns { items, transactions } built with the real ledger rules. */
+  /** Returns { items, transactions, bags } built with the real ledger rules. */
   root.PantrySampleData = function (now) {
     const L = root.PantryLogic;
     const G = root.PantryLedger;
@@ -58,23 +58,35 @@
       transactions.push(...(r.transactions || [r.transaction]));
     };
 
-    const receipts = [
-      [-41, "s1", 48, "Food bank"], [-41, "s6", 30, "Food bank"], [-41, "s9", 20, "Food bank"],
-      [-34, "s3", 24, "Food drive"], [-34, "s10", 36, "Food drive"], [-34, "s15", 20, "Food drive"],
-      [-27, "s2", 24, "Food bank"], [-27, "s8", 12, "Food bank"], [-27, "s5", 24, "Grocery rescue"],
-      [-20, "s1", 24, "Individual donor"], [-20, "s12", 10, "Purchased"],
-      [-13, "s6", 20, "Food bank"], [-13, "s13", 24, "Food bank"], [-13, "s10", 24, "Grocery rescue"],
-      [-6, "s14", 60, "Grocery rescue"], [-6, "s3", 12, "Individual donor"], [-6, "s9", 10, "Food drive"],
+    // Day, source, then [item, quantity, days from now until the package date].
+    const deliveries = [
+      [-41, "Food bank", ["s1", 48, 240], ["s6", 30, 300], ["s9", 20, 400]],
+      [-34, "Food drive", ["s3", 24, 120], ["s10", 36, 14], ["s15", 20, null]],
+      [-27, "Food bank", ["s2", 24, 25], ["s8", 12, 60]],
+      [-27, "Grocery rescue", ["s5", 24, 3]],
+      [-20, "Individual donor", ["s1", 24, 410]],
+      [-20, "Purchased", ["s12", 10, null]],
+      [-13, "Food bank", ["s6", 20, 520], ["s13", 24, 6], ["s2", 24, 380]],
+      [-13, "Grocery rescue", ["s10", 24, 200]],
+      [-6, "Grocery rescue", ["s14", 60, 4]],
+      [-6, "Individual donor", ["s3", 12, 300]],
+      [-6, "Food drive", ["s9", 10, 400]],
     ];
     const visitDays = [-40, -38, -33, -31, -26, -24, -19, -17, -12, -10, -5, -3, -1];
-    const order = (day) => {
-      for (const r of receipts.filter((x) => x[0] === day)) {
-        keep(G.recordMovement(items, { type: "receive", itemId: r[1], quantity: r[2], source: r[3], date: offset(now, day) }, now));
+    const deliver = (day) => {
+      for (const [, source, ...lines] of deliveries.filter((d) => d[0] === day)) {
+        keep(
+          G.recordBatch(
+            items,
+            { type: "receive", source, date: offset(now, day), lines: lines.map(([itemId, quantity, d]) => ({ itemId, quantity, expires: d == null ? "" : offset(now, d) })) },
+            now
+          )
+        );
       }
     };
 
     for (let day = -42; day <= 0; day++) {
-      order(day);
+      deliver(day);
       if (!visitDays.includes(day)) continue;
       const households = 3 + Math.floor(rand() * 5);
       for (let h = 0; h < households; h++) {
@@ -92,6 +104,11 @@
     keep(G.recordMovement(items, { type: "discard", itemId: "s13", quantity: 2, reason: "Spoiled or damaged", date: offset(now, -9) }, now));
     keep(G.recordMovement(items, { type: "discard", itemId: "s14", quantity: 8, reason: "Spoiled or damaged", date: offset(now, -2) }, now));
     keep(G.recordMovement(items, { type: "adjust", itemId: "s4", quantity: 0, date: offset(now, -1), note: "Shelf count" }, now));
-    return { items, transactions };
+    items = items.map((i) => (/^Shelf [A-C]/.test(i.location) ? { ...i, countedAt: offset(now, -12) } : i));
+    const bags = [
+      { id: "sb1", name: "Standard bag", lines: [["s1", 2], ["s2", 2], ["s3", 1], ["s6", 1], ["s7", 1], ["s9", 1]] },
+      { id: "sb2", name: "Small bag", lines: [["s1", 1], ["s3", 1], ["s10", 2]] },
+    ].map((b) => ({ ...b, lines: b.lines.map(([itemId, quantity]) => ({ itemId, quantity })) }));
+    return { items, transactions, bags };
   };
 })(typeof self !== "undefined" ? self : this);
