@@ -18,6 +18,7 @@
   const G = window.PantryLedger;
   const S = window.PantryStorage;
   const Q = window.PantryQuickLog;
+  const Setup = window.PantrySetup;
   const CATALOG = window.PantryCatalog;
   const { $, el, fill, svg, icon, fmtNum, plural, fmtDate, flash, showBanner, toast, clearToast, armed, download, openDialog } = window.PantryUI;
 
@@ -151,7 +152,7 @@
   const dateWords = (item, expires) => `${item.dateType === "use-by" ? "use by" : "best by"} ${fmtDate(expires)}`;
 
   // ---------- screens ----------
-  const PANELS = ["home", "log", "inventory", "reports", "donations", "settings", "more"];
+  const PANELS = ["home", "log", "inventory", "reports", "donations", "settings", "setup", "more"];
   const LOG_MODES = ["receive", "handout", "count", "discard"];
   // Links from before the Log screen existed still work.
   const OLD_NAMES = { dashboard: "home", stock: "receive" };
@@ -162,7 +163,7 @@
     const mode = LOG_MODES.includes(name) ? name : name === "log" ? log.mode() : "";
     current = mode ? "log" : PANELS.includes(name) ? name : "home";
     document.querySelectorAll(".panel").forEach((p) => (p.hidden = p.id !== current));
-    const underMore = current === "donations" || current === "settings";
+    const underMore = ["donations", "settings", "setup"].includes(current);
     document.querySelectorAll(".tab").forEach((t) => {
       const on = t.dataset.tab === current;
       if (on) t.setAttribute("aria-current", "page");
@@ -205,6 +206,8 @@
     visible: () => current === "log",
     openItem: (id) => openItem(id),
   });
+
+  const setup = window.PantrySetupScreen.create({ data: () => state.data, store, act, refresh: () => fillSettings() });
 
   // ---------- home ----------
   const HOME_ROWS = 6;
@@ -318,11 +321,24 @@
     $("#recent-list").replaceChildren(...G.groupHistory(transactions).slice(0, 5).map(historyRow));
   }
 
+  /** Clear out the sample data, and nothing a pantry added itself. */
+  function leaveSample() {
+    const ok = act((d) => Object.assign(d, Setup.withoutSample(d)), "Sample data cleared.", () => setTimeout(fillSettings));
+    if (!ok) return;
+    fillSettings();
+    window.scrollTo(0, 0);
+  }
+
   /** At most a couple of short reminders: unfinished work first, then safety. */
   function renderNudges() {
-    const { items, transactions, settings } = state.data;
+    const { items, settings } = state.data;
     const out = [];
     const nudge = (text, ...buttons) => el("div", { class: "nudge" }, el("span", { text }), el("div", { class: "actions" }, ...buttons));
+    if (Setup.hasSample(state.data)) {
+      out.push(nudge("This is made-up sample data, so try anything.", el("button", { type: "button", id: "leave-sample", class: "primary", text: "Start my own pantry", onclick: leaveSample })));
+    }
+    const part = setup.unfinished();
+    if (part) out.push(nudge(`You stopped at step ${part.step} of ${part.of} of the setup questions.`, el("a", { class: "button primary", href: "#setup", text: "Continue" })));
     for (const u of log.unfinished()) {
       out.push(nudge(`You have an unfinished ${u.noun} with ${plural(u.count, "item")}.`, el("a", { class: "button primary", href: "#" + u.mode, text: "Continue" })));
     }
@@ -330,7 +346,7 @@
     if (uncounted) out.push(nudge(`${plural(uncounted, "item")} still ${uncounted === 1 ? "needs" : "need"} a first count.`, el("a", { class: "button primary", href: "#count", text: "Count shelves" })));
     // Only this browser holds the data, so ask once there is a week of work to lose.
     const last = settings.lastBackupAt ? new Date(settings.lastBackupAt) : null;
-    const real = transactions.filter((t) => !/^s\d+$/.test(t.itemId)); // sample data isn't worth a reminder
+    const real = Setup.withoutSample(state.data).transactions; // sample data isn't worth a reminder
     const since = last ? real.filter((t) => t.recordedAt > settings.lastBackupAt).length : real.length;
     const days = last ? Math.floor((now() - last) / 86400000) : Infinity;
     if (since >= 10 && days >= 7) {
@@ -745,20 +761,9 @@
   }
   function openStarter() {
     const have = new Set(state.data.items.map((i) => i.name.toLowerCase()));
-    const groups = L.CATEGORIES.map((c) => [c, CATALOG.filter((x) => x.category === c)]).filter(([, list]) => list.length);
-    $("#starter-list").replaceChildren(
-      ...groups.map(([c, list]) =>
-        el(
-          "fieldset",
-          { class: "ticks" },
-          el("legend", { text: c }),
-          ...list.map((x) => {
-            const box = el("input", { type: "checkbox", value: x.name, disabled: have.has(x.name.toLowerCase()) });
-            box.checked = x.starter && !have.has(x.name.toLowerCase()) && !state.data.items.length;
-            return el("label", null, box, x.name);
-          })
-        )
-      )
+    fill(
+      $("#starter-list"),
+      window.PantrySetupScreen.foodTicks((x) => ({ checked: x.starter && !state.data.items.length, disabled: have.has(x.name.toLowerCase()) }))
     );
     starterCount();
     openDialog($("#starter-dialog"));
@@ -1178,6 +1183,7 @@
     state.data = S.emptyData();
     if (persist(true)) {
       log.reset();
+      setup.reset();
       render();
       fillSettings();
       showBanner("All data was deleted from this browser.", "info");
@@ -1198,6 +1204,7 @@
       renderHistory();
     } else if (current === "donations") renderDonations(false);
     else if (current === "settings") renderBagList();
+    else if (current === "setup") setup.render();
     $("#location-list").replaceChildren(...[...new Set(state.data.items.map((i) => i.location).filter(Boolean))].sort().map((x) => el("option", { value: x })));
     renderItem();
   }

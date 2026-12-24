@@ -135,7 +135,7 @@ input, select, textarea {
   font: inherit; font-size: 1rem; font-weight: 400; min-height: 44px; min-width: 0; width: 100%; padding: .45rem .65rem;
   border: 1px solid var(--field); border-radius: 10px; background: var(--card); color: var(--ink);
 }
-input[type="checkbox"] { width: 1.3rem; height: 1.3rem; min-height: 0; flex: none; accent-color: var(--brand); }
+input[type="checkbox"], input[type="radio"] { width: 1.3rem; height: 1.3rem; min-height: 0; flex: none; accent-color: var(--brand); }
 input[type="date"] { -webkit-appearance: none; appearance: none; text-align: left; }
 input::placeholder, textarea::placeholder { color: var(--muted); opacity: .85; }
 textarea { margin-top: .2rem; resize: vertical; }
@@ -272,6 +272,33 @@ details summary { cursor: pointer; color: var(--brand); padding: .5rem 0; font-w
 .savebar-main { display: flex; align-items: center; gap: .6rem; }
 #log-total { flex: 1; font-weight: 600; }
 #log-save { background: var(--m); border-color: var(--m); color: var(--card); min-height: 50px; padding-inline: 1.4rem; }
+
+/* ---------- setup questions ---------- */
+.setup { max-width: 720px; margin-inline: auto; }
+.setup > h2 { font-size: 1.4rem; margin: .5rem 0 .2rem; }
+.setup > h2:focus { outline: none; }
+#setup-count { margin: 0 0 .3rem; }
+#setup-hint { margin-bottom: 1rem; }
+#setup-progress { display: block; width: 100%; height: 8px; border: 0; border-radius: 99px; overflow: hidden; background: var(--soft); appearance: none; -webkit-appearance: none; }
+#setup-progress::-webkit-progress-bar { background: var(--soft); }
+#setup-progress::-webkit-progress-value { background: var(--brand); border-radius: 99px; }
+#setup-progress::-moz-progress-bar { background: var(--brand); border-radius: 99px; }
+#setup-body > label { margin-bottom: .9rem; }
+#setup-body .actions { margin-bottom: 1rem; }
+.choices { margin-bottom: 1.3rem; }
+.choices legend { margin-bottom: .1rem; }
+.setup-tip { grid-column: 1 / -1; display: flex; gap: .5rem; align-items: center; background: var(--amber-bg); border-radius: 10px; padding: .6rem .9rem; margin: .3rem 0 .8rem; }
+.setup-tip:empty { display: none; }
+.setup-target { width: 6rem; text-align: center; font-weight: 600; }
+.setup-group .toolbar { justify-content: space-between; margin: 0; }
+.setup-group { border-top: 1px solid var(--line); padding: .6rem 0 .2rem; }
+.setup-group dl { margin: 0 0 .5rem; }
+.setup-group dt { color: var(--muted); font-size: .92rem; }
+.setup-group dd { margin: 0 0 .5rem; overflow-wrap: anywhere; }
+#setup-send { margin: .8rem 0 0; }
+#setup-bar { max-width: 720px; margin-inline: auto; }
+#setup-next { flex: 1; min-height: 50px; }
+#setup-back { min-height: 50px; }
 
 /* ---------- inventory ---------- */
 #inventory-body h3 { margin: 1.1rem 0 .4rem; color: var(--muted); }

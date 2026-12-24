@@ -6,7 +6,7 @@
  * slow one, the saved copy is used. It only ever fetches this app's own files,
  * and it never sees the inventory, which stays in the page's storage.
  */
-const VERSION = "2.0.0";
+const VERSION = "2.1.0";
 const CACHE = `pantry-app-${VERSION}`;
 const v = `?v=${VERSION}`;
 const FILES = [
@@ -16,7 +16,7 @@ const FILES = [
   "icons/icon-180.png",
   "icons/icon-192.png",
   "icons/icon-512.png",
-  ...["styles.css", "logic.js", "ledger.js", "storage.js", "catalog.js", "quicklog.js", "sample-data.js", "ui.js", "scan.js", "log-screen.js", "app.js", "vendor/zxing.min.js"].map((f) => f + v),
+  ...["styles.css", "logic.js", "ledger.js", "storage.js", "catalog.js", "quicklog.js", "sample-data.js", "setup.js", "ui.js", "scan.js", "log-screen.js", "setup-screen.js", "app.js", "vendor/zxing.min.js"].map((f) => f + v),
 ];
 const SLOW_MS = 4000;
 
