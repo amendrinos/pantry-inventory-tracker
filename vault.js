@@ -1,10 +1,14 @@
 /*
  * Pantry Inventory Tracker: locking what is shared.
  *
- * A pantry's join link holds one random secret. Two things are made from it: an
- * address to store changes at, and a key to lock them with. The storage service
- * only ever sees the address and locked data. The secret is in the part of the
- * link after "#", which browsers never send to any server.
+ * Every pantry that shares has one random secret. Two things are made from it:
+ * an address to store changes at, and a key to lock them with. The storage
+ * service only ever sees the address and locked data, so neither Google nor
+ * whoever runs this site can read a pantry's inventory.
+ *
+ * People get the secret from an invite link. It sits after the "#", a part
+ * browsers never send to any server. The link alone isn't enough to get in:
+ * the storage service also wants a sign-in and an invite that is still open.
  */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory(globalThis);
@@ -29,11 +33,12 @@
   const newSecret = () => toText(random(16));
   const newId = () => toText(random(15));
 
-  /** The secret from a link, a scanned code or pasted text. "" if there isn't one. */
-  function readSecret(text) {
-    const t = String(text ?? "").trim();
-    const m = /#join=([A-Za-z0-9_-]{22})(?![A-Za-z0-9_-])/.exec(t);
-    return m ? m[1] : SECRET.test(t) ? t : "";
+  /** page: the app's address. invite: "" for a link that only suits people already on the team. */
+  const makeLink = (page, secret, invite) => `${String(page).split("#")[0]}#join=${secret}${invite || ""}`;
+  /** { secret, invite } from an invite link or text containing one, or null if there isn't one. */
+  function readLink(text) {
+    const m = /#join=([A-Za-z0-9_-]{22})([A-Za-z0-9_-]{20})?(?![A-Za-z0-9_-])/.exec(String(text ?? ""));
+    return m ? { secret: m[1], invite: m[2] || "" } : null;
   }
 
   /** Opens a pantry's vault: { space, lock(id, value), unlock(id, bytes) }. */
@@ -98,5 +103,5 @@
 
   const supported = () => !!(root.crypto && root.crypto.subtle && root.CompressionStream && root.DecompressionStream);
 
-  return { newSecret, newId, readSecret, open, supported };
+  return { newSecret, newId, makeLink, readLink, open, supported };
 });

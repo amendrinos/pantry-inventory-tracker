@@ -4,16 +4,20 @@ rules_version = '2';
 // volunteers' own devices before it gets here, so these rules decide who can
 // fetch and add locked changes, not what they say.
 //
-//   lead    can invite, remove and promote people, and delete the online copy
-//   member  can read and add changes
-//   removed keeps nothing: every read and write is refused
+//   lead     can invite, remove and promote people, and delete the online copy
+//   member   can read and add changes
+//   removed  can do nothing: every read and write is refused
+//
+// Only a coordinator whose email is listed in `approved` can start sharing. The
+// list is edited by hand in the Firebase console, and the app can't read it.
 service cloud.firestore {
   match /databases/{database}/documents {
     match /pantries/{space} {
-      // Only a lead sees the current invite. Starting a pantry needs a confirmed email.
+      // Only a lead sees the current invite.
       allow get: if isLead(space);
       allow create: if signedIn()
         && request.auth.token.email_verified == true
+        && exists(/databases/$(database)/documents/approved/$(request.auth.token.email))
         && space.matches('^[A-Za-z0-9_-]{22}$')
         && goodPantry()
         && request.resource.data.owner == request.auth.uid
@@ -24,8 +28,9 @@ service cloud.firestore {
       allow delete: if isLead(space);
 
       match /members/{uid} {
-        allow get: if (signedIn() && request.auth.uid == uid) || isActive(space);
-        allow list: if isActive(space) && request.query.limit <= 200;
+        // Volunteers don't see each other's email addresses. Only a lead does.
+        allow get: if isSelf(uid) || isLead(space);
+        allow list: if isLead(space) && request.query.limit <= 200;
         // The person starting a pantry leads it. Everyone else needs the current invite.
         allow create: if isSelf(uid) && goodMember(uid)
           && (startsPantry(space) || (request.resource.data.role == 'member' && hasInvite(space)));
@@ -36,10 +41,12 @@ service cloud.firestore {
           // Changing your own name, or having confirmed your email since joining.
           || (isSelf(uid) && goodMember(uid) && resource.data.role != 'removed'
             && request.resource.data.role == resource.data.role)
-          // A lead changing someone else's role, and nothing but the role.
+          // A lead changing someone else's role, and nothing but the role. Removing
+          // someone must also cancel the open invite, or they could walk back in.
           || (isLead(space) && request.auth.uid != uid
             && request.resource.data.role in ['lead', 'member', 'removed']
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role']));
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role'])
+            && (request.resource.data.role != 'removed' || getAfter(pantry(space)).data.invite == ''));
         allow delete: if isSelf(uid) || isLead(space);
       }
 
