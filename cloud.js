@@ -29,7 +29,7 @@
   const text = (v) => ({ stringValue: v });
   const lastPart = (name) => name.split("/").pop();
 
-  /** config: { projectId, apiKey, storageHost? }. token() gives the signed-in person's ID token. */
+  /** config: { projectId, apiKey, storageHost? }. token(fresh) gives the signed-in person's ID token. */
   function connect(config, token) {
     const docs = `projects/${config.projectId}/databases/(default)/documents`;
     const base = `${config.storageHost || HOST}/v1/${docs}`;
@@ -37,15 +37,16 @@
     const member = (space, uid) => `${pantry(space)}/members/${uid}`;
     const change = (space, id) => `${pantry(space)}/changes/${id}`;
 
-    async function call(path, body, query) {
+    async function call(path, body, query, retried) {
       const q = new URLSearchParams({ key: config.apiKey, ...query });
       const r = await ask(`${base}${path}?${q}`, {
         method: body ? "POST" : "GET",
-        headers: { authorization: `Bearer ${await token()}`, ...(body ? { "content-type": "application/json" } : {}) },
+        headers: { authorization: `Bearer ${await token(retried)}`, ...(body ? { "content-type": "application/json" } : {}) },
         body: body ? JSON.stringify(body) : undefined,
       });
       if (r.ok) return r.answer;
       const code = (Array.isArray(r.answer) ? r.answer[0] : r.answer)?.error?.status || String(r.status);
+      if (r.status === 401 && !retried) return call(path, body, query, true);
       if (r.status === 401) throw new CloudError("signed-out", "Please sign in again.", code);
       if (r.status === 404) throw new CloudError("missing", "Not found.", code);
       if (r.status === 429 || r.status >= 500 || code === "ABORTED") throw new CloudError("busy", "The online storage is busy. It will be tried again.", code);

@@ -25,6 +25,8 @@
   // lastBackupAt stays on each device: a backup saved on one phone isn't on the others.
   const SHARED_SETTINGS = ["pantryName", "contactName", "contactInfo", "soonDays", "watchDays", "lowStockRatio"];
   const STAMP = /^[0-9a-z]{9}-[0-9a-z]{3}-[0-9a-z]{6}$/;
+  const LAST_MS = 4102444800000; // the year 2100: later than this is a broken clock
+  const isStamp = (s) => typeof s === "string" && STAMP.test(s) && parseInt(s.slice(0, 9), 36) <= LAST_MS;
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
   const bare = (o) => Object.assign(Object.create(null), o);
@@ -33,11 +35,11 @@
 
   /** A sortable stamp: milliseconds, a counter for the same millisecond, and the device. */
   function makeStamp(ms, count, device) {
-    return `${Math.max(0, Math.floor(ms)).toString(36).padStart(9, "0")}-${count.toString(36).padStart(3, "0")}-${device}`;
+    return `${Math.min(LAST_MS, Math.max(0, Math.floor(ms))).toString(36).padStart(9, "0")}-${count.toString(36).padStart(3, "0")}-${device}`;
   }
   /** The next stamp, always later than `last` even if this device's clock is behind. */
   function nextStamp(last, now, device) {
-    const [ms, count] = STAMP.test(last || "") ? [parseInt(last.slice(0, 9), 36), parseInt(last.slice(10, 13), 36)] : [0, -1];
+    const [ms, count] = isStamp(last) ? [parseInt(last.slice(0, 9), 36), parseInt(last.slice(10, 13), 36)] : [0, -1];
     if (now > ms) return makeStamp(now, 0, device);
     return count < 46655 ? makeStamp(ms, count + 1, device) : makeStamp(ms + 1, 0, device);
   }
@@ -47,9 +49,9 @@
   /**
    * items: id -> { add, del, v: values, f: field stamps, count: { at, lots }, deltas: { stamp: lots } }
    * bags and settings: key -> { at, v }.   gone: id -> { del, back } for undone history
-   * entries; `back` is set when the undo was itself undone.
+   * entries; `back` is set when the undo was itself undone.   people: account id -> { at, v: name }
    */
-  const emptyDoc = () => ({ items: {}, bags: {}, settings: {}, gone: {}, last: "" });
+  const emptyDoc = () => ({ items: {}, bags: {}, settings: {}, gone: {}, people: {}, last: "" });
 
   const pairs = (lots) => lots.map((l) => [l.expires, l.quantity]);
 
@@ -138,16 +140,45 @@
     return empty ? null : p;
   }
 
+  /**
+   * The change that takes `after` back to `before`, for Undo. Stock is put back as
+   * a difference, never as a count, so anything others logged meanwhile stays.
+   */
+  function inverse(before, after, doc) {
+    const p = diff(after, before);
+    if (!p) return null;
+    const now = new Map(after.items.map((i) => [i.id, i]));
+    const was = new Map(before.items.map((i) => [i.id, i]));
+    for (const [id, e] of Object.entries(p.items)) {
+      if (e.add || e.del) continue;
+      delete e.count;
+      const lots = new Map(pairs(L.lotsOf(was.get(id))));
+      const from = new Map(pairs(L.lotsOf(now.get(id))));
+      e.delta = [...new Set([...from.keys(), ...lots.keys()])].map((d) => [d, L.round2((lots.get(d) || 0) - (from.get(d) || 0))]).filter(([, q]) => q !== 0);
+      if (!e.delta.length) delete e.delta;
+    }
+    p.txBack = p.tx.map((t) => t.id).filter((id) => has(doc.gone, id));
+    return p;
+  }
+
   const cleanPairs = (raw, signed) =>
     (Array.isArray(raw) ? raw.slice(0, 400) : [])
       .filter((x) => Array.isArray(x) && (x[0] === "" || L.parseDate(x[0])) && Number.isFinite(x[1]) && Math.abs(x[1]) <= 1e6 && (signed ? x[1] !== 0 : x[1] > 0))
       .map(([d, q]) => [String(d), L.round2(q)]);
 
-  /** A patch from another device, with anything malformed dropped. Null if it can't be used at all. */
-  function cleanPatch(raw) {
-    if (!raw || typeof raw !== "object" || raw.v !== PATCH_VERSION || !STAMP.test(raw.at)) return null;
+  /** True for a patch written by a newer version of the app than this one. */
+  const isNewer = (raw) => !!raw && typeof raw === "object" && Number(raw.v) > PATCH_VERSION;
+
+  /**
+   * A patch from another device, with anything malformed dropped. Null if it can't be used at all.
+   * `by` is the account the storage service says it came from, never what the patch claims.
+   */
+  function cleanPatch(raw, by) {
+    if (!raw || typeof raw !== "object" || raw.v !== PATCH_VERSION || !isStamp(raw.at)) return null;
     const entries = (o) => Object.entries(o && typeof o === "object" && !Array.isArray(o) ? o : {}).filter(([k, v]) => k.length <= 40 && k !== "__proto__" && v !== undefined);
-    const p = { v: PATCH_VERSION, at: raw.at, items: {}, tx: [], txDel: [], txBack: [], bags: {}, settings: {} };
+    const p = { v: PATCH_VERSION, at: raw.at, items: {}, tx: [], txDel: [], txBack: [], bags: {}, settings: {}, by: String(by || "") };
+    if (raw.start) p.start = 1;
+    if (typeof raw.who === "string" && raw.who.trim()) p.who = raw.who.trim().slice(0, 40);
     for (const [id, e] of entries(raw.items)) {
       if (!id || !e || typeof e !== "object") continue;
       const out = {};
@@ -175,7 +206,7 @@
    * Returns { doc, transactions } without touching what was passed in.
    */
   function apply(doc, transactions, patches) {
-    const next = { items: bare(doc.items), bags: bare(doc.bags), settings: bare(doc.settings), gone: bare(doc.gone), last: doc.last };
+    const next = { items: bare(doc.items), bags: bare(doc.bags), settings: bare(doc.settings), gone: bare(doc.gone), people: bare(doc.people), last: doc.last };
     const known = new Set(transactions.map((t) => t.id));
     const added = [];
     let removed = false;
@@ -183,6 +214,7 @@
     for (const p of patches) {
       const at = p.at;
       if (at > next.last) next.last = at;
+      if (p.by && p.who && at > (next.people[p.by]?.at || "")) next.people[p.by] = { at, v: p.who };
       for (const [id, c] of Object.entries(p.items)) {
         if (!copied.has(id)) {
           const e = next.items[id] || { add: "", del: "", v: {}, f: {}, count: null, deltas: {} };
@@ -214,7 +246,12 @@
       for (const t of p.tx) {
         if (known.has(t.id) || undone(next.gone[t.id])) continue;
         known.add(t.id);
-        added.push(t);
+        // Who logged it comes from the storage service, never from the patch itself.
+        // Nobody is named on history from before sharing began.
+        const entry = { ...t };
+        delete entry.by;
+        if (p.by && !p.start) entry.by = p.by;
+        added.push(entry);
       }
       for (const [id, v] of Object.entries(p.bags)) if (at > (next.bags[id]?.at || "")) next.bags[id] = { at, v };
       for (const [k, v] of Object.entries(p.settings)) if (at > (next.settings[k]?.at || "")) next.settings[k] = { at, v };
@@ -227,10 +264,16 @@
     return { doc: next, transactions: all };
   }
 
+  /** Swap account ids for people's names, for files and for when sharing ends. */
+  function withNames(transactions, doc) {
+    return transactions.map((t) => (t.by && has(doc.people, t.by) ? { ...t, by: doc.people[t.by].v } : t));
+  }
+
   /** Cut a patch into parts of roughly `max` characters each, so a big inventory can be sent in pieces. */
   function split(patch, max) {
     const parts = [];
-    const fresh = () => ({ v: patch.v, at: patch.at, items: {}, tx: [], txDel: [], txBack: [], bags: {}, settings: {} });
+    const same = Object.fromEntries(["v", "at", "by", "who", "start"].filter((k) => patch[k]).map((k) => [k, patch[k]]));
+    const fresh = () => ({ ...same, items: {}, tx: [], txDel: [], txBack: [], bags: {}, settings: {} });
     let part = fresh();
     let size = 0;
     const room = (n) => {
@@ -265,21 +308,21 @@
     for (const [id, e] of Object.entries(obj(raw.items))) {
       if (!e || typeof e !== "object") continue;
       const deltas = {};
-      for (const [at, lots] of Object.entries(obj(e.deltas))) if (STAMP.test(at)) deltas[at] = cleanPairs(lots, true);
+      for (const [at, lots] of Object.entries(obj(e.deltas))) if (isStamp(at)) deltas[at] = cleanPairs(lots, true);
       out.items[id] = {
-        add: STAMP.test(e.add) ? e.add : "",
-        del: STAMP.test(e.del) ? e.del : "",
+        add: isStamp(e.add) ? e.add : "",
+        del: isStamp(e.del) ? e.del : "",
         v: obj(e.v),
         f: obj(e.f),
-        count: e.count && STAMP.test(e.count.at) ? { at: e.count.at, lots: cleanPairs(e.count.lots, false) } : null,
+        count: e.count && isStamp(e.count.at) ? { at: e.count.at, lots: cleanPairs(e.count.lots, false) } : null,
         deltas,
       };
     }
-    for (const k of ["bags", "settings"]) for (const [id, x] of Object.entries(obj(raw[k]))) if (x && STAMP.test(x.at)) out[k][id] = { at: x.at, v: x.v ?? null };
-    for (const [id, g] of Object.entries(obj(raw.gone))) if (g) out.gone[id] = { del: STAMP.test(g.del) ? g.del : "", back: STAMP.test(g.back) ? g.back : "" };
-    out.last = STAMP.test(raw.last) ? raw.last : "";
+    for (const k of ["bags", "settings", "people"]) for (const [id, x] of Object.entries(obj(raw[k]))) if (x && isStamp(x.at)) out[k][id] = { at: x.at, v: x.v ?? null };
+    for (const [id, g] of Object.entries(obj(raw.gone))) if (g) out.gone[id] = { del: isStamp(g.del) ? g.del : "", back: isStamp(g.back) ? g.back : "" };
+    out.last = isStamp(raw.last) ? raw.last : "";
     return out;
   }
 
-  return { PATCH_VERSION, emptyDoc, cleanDoc, nextStamp, diff, apply, toData, cleanPatch, split };
+  return { PATCH_VERSION, emptyDoc, cleanDoc, nextStamp, diff, inverse, isNewer, apply, toData, withNames, cleanPatch, split };
 });

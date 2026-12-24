@@ -244,3 +244,42 @@ test("malformed patches are refused or cleaned", () => {
   const r = Y.apply(Y.emptyDoc(), [], [p]);
   assert.equal(Y.toData(r.doc, r.transactions, {}).items[0].quantity, 5);
 });
+
+test("undo puts stock back as a difference, so what others logged meanwhile stays", () => {
+  const { a, b, swap } = pair();
+  const before = a.data;
+  const r = G.setLots(before.items, "corn", [{ expires: "", quantity: 6 }], "Shelf count", NOW);
+  a.save({ ...before, items: r.items, transactions: [...before.transactions, r.transaction] });
+  const after = a.data;
+  swap();
+  b.visit([{ itemId: "corn", quantity: 3 }]);
+  swap();
+  assert.equal(a.item("Corn").quantity, 3);
+  const undo = { ...Y.inverse(before, after, a.doc), at: Y.nextStamp(a.doc.last, a.clock(), "aaaaaa") };
+  const wire = Y.cleanPatch(undo);
+  a.sent.push(wire);
+  a.get([wire]);
+  swap();
+  assert.equal(b.item("Corn").quantity, 7, "10 before the count, less the 3 handed out");
+  assert.deepEqual(b.data.transactions.map((t) => t.type), ["distribute"]);
+});
+
+test("who logged something comes from the storage service, not from the patch", () => {
+  const tx = { id: "t1", date: "2027-01-05", recordedAt: "2027-01-05T10:00:00.000Z", type: "receive", itemId: "x", itemName: "Rice", delta: 5, by: "someone-else" };
+  const raw = { v: 1, at: Y.nextStamp("", Date.UTC(2027, 0, 5), "aaaaaa"), items: {}, tx: [tx], who: " Maria ", by: "someone-else" };
+  const r = Y.apply(Y.emptyDoc(), [], [Y.cleanPatch(raw, "uid-maria")]);
+  assert.equal(r.transactions[0].by, "uid-maria");
+  assert.equal(r.doc.people["uid-maria"].v, "Maria");
+  assert.equal(Y.withNames(r.transactions, r.doc)[0].by, "Maria");
+  // History brought in when sharing started has no name on it, whatever it says.
+  const old = Y.apply(Y.emptyDoc(), [], [Y.cleanPatch({ ...raw, start: 1 }, "uid-maria")]);
+  assert.equal(old.transactions[0].by, undefined);
+});
+
+test("a stamp from a broken clock is refused everywhere, and never made here", () => {
+  assert.equal(Y.cleanPatch({ v: 1, at: "zzzzzzzzz-000-aaaaaa", items: {} }), null);
+  const at = Y.nextStamp("", Date.UTC(2999, 0, 1), "aaaaaa");
+  assert.ok(Y.cleanPatch({ v: 1, at, items: {} }));
+  assert.equal(Y.isNewer({ v: 2 }), true);
+  assert.equal(Y.isNewer({ v: 1 }), false);
+});

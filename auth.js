@@ -78,7 +78,7 @@
   function claims(idToken) {
     const part = idToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
     const c = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(part), (ch) => ch.charCodeAt(0))));
-    return { uid: c.user_id || c.sub, email: c.email || "", confirmed: c.email_verified === true, expires: c.exp * 1000 };
+    return { uid: c.user_id || c.sub, email: c.email || "", confirmed: c.email_verified === true, lasts: (c.exp - c.iat) * 1000 };
   }
 
   /** config: { apiKey, accountsHost?, tokensHost? } */

@@ -15,7 +15,7 @@ test("sign up, confirm the email, and sign in on another device", async () => {
   const c = Auth.claims(again.idToken);
   assert.equal(c.confirmed, true);
   assert.equal(c.email, email);
-  assert.ok(c.expires > Date.now());
+  assert.equal(c.lasts, 3600000);
   const other = await auth.signIn(email.toUpperCase(), PASSWORD);
   assert.equal(Auth.claims(other.idToken).uid, c.uid);
 });
