@@ -21,6 +21,7 @@
   const SCHEMA_VERSION = 3;
   const KEY = "pantry.data.v2";
   const DRAFT_KEY = "pantry.draft.v1"; // an unfinished list on the Log screen
+  const SETUP_KEY = "pantry.setup.v1"; // answers to the setup questionnaire
   const LEGACY_ITEMS = "pantry.items.v1";
   const LEGACY_SETTINGS = "pantry.settings.v1";
   const MAX_ITEMS = 5000;
@@ -243,7 +244,19 @@
         return false;
       }
     }
-    return { load, save, peek, loadDraft, saveDraft, KEY };
+
+    /** Setup answers, exactly as saved. setup.js cleans them. */
+    const loadSetup = () => parseJSON(backend.getItem(SETUP_KEY));
+    function saveSetup(answers) {
+      try {
+        if (answers) backend.setItem(SETUP_KEY, JSON.stringify(answers));
+        else backend.removeItem(SETUP_KEY);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    return { load, save, peek, loadDraft, saveDraft, loadSetup, saveSetup, KEY };
   }
 
   function makeBackup(data, now) {
@@ -284,6 +297,7 @@
     SCHEMA_VERSION,
     KEY,
     DRAFT_KEY,
+    SETUP_KEY,
     MAX_BAGS,
     normalizeBags,
     normalizeDraft,

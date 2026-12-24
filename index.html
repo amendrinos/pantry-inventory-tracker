@@ -14,7 +14,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png" type="image/png">
   <link rel="apple-touch-icon" href="icons/icon-180.png">
-  <link rel="stylesheet" href="styles.css?v=2.0.0">
+  <link rel="stylesheet" href="styles.css?v=2.1.0">
 </head>
 <body>
   <svg hidden aria-hidden="true">
@@ -61,8 +61,8 @@
       <div class="box" id="getting-started" hidden>
         <h2>Set up your pantry in a few minutes</h2>
         <ol class="steps">
-          <li><div><strong>Pick what you stock.</strong> Tick the foods you carry from a list of common ones.
-            <div class="actions"><button type="button" class="primary" id="gs-starter">Choose from common foods</button></div></div></li>
+          <li><div><strong>Say what you stock.</strong> Answer a few questions and the tracker sets itself up, or just tick foods from a list.
+            <div class="actions"><a class="button primary" id="gs-setup" href="#setup">Answer a few questions</a><button type="button" id="gs-starter">Choose from common foods</button></div></div></li>
           <li><div><strong>Count your shelves once.</strong> Tap in how many you have, shelf by shelf.</div></li>
           <li><div><strong>Log as you go.</strong> Food in, food out. The tracker tells you what to use first and what to ask for.</div></li>
         </ol>
@@ -342,6 +342,7 @@
       <div class="box">
         <h2>Try it out, or start over</h2>
         <div class="actions">
+          <a class="button" href="#setup">Setup questions</a>
           <button id="load-sample" type="button">Load sample data</button>
           <button id="clear-all" type="button" class="danger">Delete all data</button>
         </div>
@@ -349,11 +350,27 @@
       </div>
     </section>
 
+    <!-- SETUP QUESTIONNAIRE -->
+    <section id="setup" class="panel" aria-labelledby="setup-h" hidden>
+      <div class="box setup">
+        <p id="setup-count" class="hint"></p>
+        <progress id="setup-progress" max="6" value="1" aria-labelledby="setup-count"></progress>
+        <h2 id="setup-h" tabindex="-1">Your pantry</h2>
+        <p id="setup-hint" class="hint"></p>
+        <div id="setup-body"></div>
+      </div>
+      <div class="savebar" id="setup-bar"><div class="savebar-main">
+        <button type="button" id="setup-back">Back</button>
+        <button type="button" class="primary" id="setup-next">Next</button>
+      </div></div>
+    </section>
+
     <!-- MORE (phones) -->
     <section id="more" class="panel" aria-labelledby="more-h" hidden>
       <h2 id="more-h">More</h2>
       <div class="box menu">
         <a href="#donations"><svg class="icon" aria-hidden="true"><use href="#i-mail"/></svg><span><strong>Ask for donations</strong><small>A request written from what you're short on</small></span></a>
+        <a href="#setup"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span><strong>Setup questions</strong><small>What you carry, a usual bag, how much to keep</small></span></a>
         <a href="#settings"><svg class="icon" aria-hidden="true"><use href="#i-gear"/></svg><span><strong>Settings and backups</strong><small>Pantry name, backups, spreadsheets, home screen</small></span></a>
       </div>
     </section>
@@ -432,15 +449,17 @@
     <div class="actions sheet-actions"><button type="button" class="primary" data-close>Done scanning</button></div>
   </dialog>
 
-  <script src="logic.js?v=2.0.0"></script>
-  <script src="ledger.js?v=2.0.0"></script>
-  <script src="storage.js?v=2.0.0"></script>
-  <script src="catalog.js?v=2.0.0"></script>
-  <script src="quicklog.js?v=2.0.0"></script>
-  <script src="sample-data.js?v=2.0.0"></script>
-  <script src="ui.js?v=2.0.0"></script>
-  <script src="scan.js?v=2.0.0"></script>
-  <script src="log-screen.js?v=2.0.0"></script>
-  <script src="app.js?v=2.0.0"></script>
+  <script src="logic.js?v=2.1.0"></script>
+  <script src="ledger.js?v=2.1.0"></script>
+  <script src="storage.js?v=2.1.0"></script>
+  <script src="catalog.js?v=2.1.0"></script>
+  <script src="quicklog.js?v=2.1.0"></script>
+  <script src="sample-data.js?v=2.1.0"></script>
+  <script src="setup.js?v=2.1.0"></script>
+  <script src="ui.js?v=2.1.0"></script>
+  <script src="scan.js?v=2.1.0"></script>
+  <script src="log-screen.js?v=2.1.0"></script>
+  <script src="setup-screen.js?v=2.1.0"></script>
+  <script src="app.js?v=2.1.0"></script>
 </body>
 </html>

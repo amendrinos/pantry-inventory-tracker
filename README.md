@@ -8,7 +8,7 @@ There's no account, no server and nothing to install. The data stays on the devi
 
 ![Four phone screens: home, typing a delivery as a list, checking it before saving, and handing out a standard bag](docs/screenshot-phone.png)
 
-> **Status:** v2.0 (December 2026), a redesign for faster logging. No pantry has used it yet. The next step is a pilot with a local pantry in Norfolk, VA, so that the features follow what volunteers actually need. See [docs/pilot-plan.md](docs/pilot-plan.md) and [PROJECT_REPORT.md](PROJECT_REPORT.md).
+> **Status:** v2.1 (December 2026). No pantry has used it yet. The next step is a pilot with a local pantry in Norfolk, VA, so that the features follow what volunteers actually need. See [docs/pilot-plan.md](docs/pilot-plan.md) and [PROJECT_REPORT.md](PROJECT_REPORT.md).
 
 ## Why
 
@@ -28,6 +28,8 @@ Many small pantries track stock on paper, in a spreadsheet, or by eye. A 2025 lo
 - **Scan barcodes** with the phone's camera or a USB scanner. The first time a barcode is seen, the app asks what it is. After that it just counts.
 - **Standard bags.** Save what usually goes in a bag and put it on a visit with one tap, or repeat the last visit.
 - **Undo** right after saving, or later from the history. An unfinished list is still there after the page closes.
+
+**Setup questions.** Six short steps ask what a pantry carries, what goes in a usual bag, how many households come in a week and how much to keep on hand. The answers become the item list, the targets and a standard bag. A pantry can also send a copy of its answers to whoever is helping it. Link straight to it: https://amendrinos.github.io/pantry-inventory-tracker/#setup
 
 **Everything else**
 
@@ -49,7 +51,7 @@ Many small pantries track stock on paper, in a spreadsheet, or by eye. A 2025 lo
 
 ## Try it
 
-Open the [live site](https://amendrinos.github.io/pantry-inventory-tracker/) and tap **Load sample data** (a fictional pantry with six weeks of made-up history). Or start for real: **Choose from common foods** sets up the items a pantry usually carries, then count the shelves.
+Open the [live site](https://amendrinos.github.io/pantry-inventory-tracker/) and tap **Load sample data** (a fictional pantry with six weeks of made-up history). To start for real, tap **Answer a few questions**, then count the shelves. If you loaded the sample data, **Start my own pantry** on the Home screen clears it.
 
 To run your own copy, download or clone this repository and open `index.html`, or run `npm start` with Node.js 20+ and go to `http://localhost:8000`. The camera scanner and offline use need the second way (or an `https` site).
 
@@ -65,8 +67,8 @@ No framework and no build step. One library is bundled, [ZXing](https://github.c
 npm ci                              # install dev tools
 npx playwright install chromium     # once, for end-to-end tests
 npm run lint                        # ESLint (includes rules that ban innerHTML)
-npm test                            # 74 unit tests (Node's built-in runner)
-npm run test:e2e                    # 21 browser tests in headless Chromium
+npm test                            # 79 unit tests (Node's built-in runner)
+npm run test:e2e                    # 23 browser tests in headless Chromium
 npm run check                       # all of the above
 npm start                           # local server on port 8000 (or PORT)
 ```
@@ -82,6 +84,8 @@ storage.js        saving, schema versions and upgrades, backups, unfinished list
 quicklog.js       reads a typed or spoken list into items, quantities and dates
 catalog.js        common pantry foods with category, unit and weight
 log-screen.js     the Log screen
+setup.js          turns the setup answers into items, targets and a bag
+setup-screen.js   the setup questions
 scan.js           camera and USB barcode scanning
 app.js            the other screens
 ui.js             small page helpers (elements, messages, dialogs)
@@ -136,6 +140,7 @@ Claude (Anthropic) wrote this tool from my briefs, and the tool itself uses AI i
 - Claude wrote the code, the unit tests and the browser tests, and ran them, including a check that a script-injection item name shows as plain text.
 - For v1.0, a separate Claude agent acted as code and security reviewer. It found real bugs: an undo that could wipe the history when given a hand-crafted backup, a spreadsheet import that could empty the inventory, and an edit form that could silently undo a hand-out. Each one was fixed along with a test that reproduces it.
 - For v2.0, I asked for the site to be much easier to use for logging inventory. Claude worked out what was slow (one form per item, one date per item, typing every name), then designed, built and tested the Log screen, typed lists, barcode scanning and the phone layout.
+- For v2.1, I asked for an onboarding questionnaire for pantries. Claude chose the questions and built it into the tracker, so the answers do the setup.
 - Claude also proposed treating use-by and best-by dates differently. Treating every passed date as "throw it out" would waste good food.
 
 **In the tool**

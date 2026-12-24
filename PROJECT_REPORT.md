@@ -1,4 +1,4 @@
-# Project report: Pantry Inventory Tracker v2.0
+# Project report: Pantry Inventory Tracker v2.1
 
 _23 December 2026. Replaces the v1.0 report of 17 December 2026 (in the git history)._
 
@@ -6,7 +6,7 @@ _23 December 2026. Replaces the v1.0 report of 17 December 2026 (in the git hist
 
 The Pantry Inventory Tracker is a free, static web app that lets a small food pantry log deliveries, household visits, shelf counts and throw-outs, catch expiring food, report pounds and households served, and draft donation requests. It runs entirely in the browser with no server, no accounts and no data about the people served.
 
-Version 2.0 is a redesign for faster logging on a phone. Everything saved in v1.0 carries over. All core workflows are covered by 74 unit tests and 21 browser tests. No pantry has used it yet, and it hasn't been tried on real phones (see [Not tested](#not-tested)).
+Version 2.0 is a redesign for faster logging on a phone, and 2.1 adds setup questions that build a pantry's item list, targets and standard bag from its answers. Everything saved in v1.0 carries over. All core workflows are covered by 79 unit tests and 23 browser tests. No pantry has used it yet, and it hasn't been tried on real phones (see [Not tested](#not-tested)).
 
 ## What was slow in v1.0, and what changed
 
@@ -33,6 +33,7 @@ Version 2.0 is a redesign for faster logging on a phone. Everything saved in v1.
 | USB scanner, typed barcode numbers | Completed, verified with simulated typing | e2e |
 | Several package dates per item | Completed, verified | `tests/lots.test.js`, e2e |
 | Inventory, expiry flags, low stock, common-foods setup | Completed, verified | unit + e2e |
+| Setup questions (answers kept partway, copy to send, undo) | Completed, verified. The phone share sheet itself is not tested | `tests/setup.test.js`, e2e |
 | Reports, history, CSV export | Completed, verified | unit + e2e |
 | Print views | Completed, not tested on paper | |
 | Donation request drafts + Claude prompt | Completed, verified | unit + e2e |
@@ -52,10 +53,12 @@ index.html ── styles.css
     ├─ ledger.js      movements, visits, undo, reports                       (pure)
     ├─ storage.js     load/save/upgrade/validate/backup                      (pure, injected backend)
     ├─ quicklog.js    typed list to items, using catalog.js                  (pure)
+    ├─ setup.js       setup answers to items, targets and a bag              (pure)
     ├─ sample-data.js demo data built with ledger.js                         (pure)
     ├─ ui.js          page helpers
     ├─ scan.js        camera and USB scanning, loads vendor/zxing.min.js when needed
     ├─ log-screen.js  the Log screen
+    ├─ setup-screen.js the setup questions
     └─ app.js         the other screens; the only place that saves
 sw.js                 offline copy of the files above
 ```
@@ -68,15 +71,15 @@ HTML, CSS and vanilla JavaScript with no build step. One bundled library (ZXing 
 
 ## Significant decisions
 
-D1 to D9 are from v1.0. New in v2.0: D10 lots, D11 one Log screen, D12 lists read by rules and not AI, D13 bundled barcode library with no online lookup, D14 offline copy. Details and trade-offs are in [DECISIONS.md](DECISIONS.md).
+D1 to D9 are from v1.0. New in v2.0: D10 lots, D11 one Log screen, D12 lists read by rules and not AI, D13 bundled barcode library with no online lookup, D14 offline copy. New in v2.1: D15 setup questions inside the tracker. Details and trade-offs are in [DECISIONS.md](DECISIONS.md).
 
 ## Testing results (run 23 Dec 2026)
 
 - `npm run lint`: 0 problems
-- `npm test`: 74 passed, 0 failed
-- `npm run test:e2e`: 21 passed, 0 failed (headless Chromium)
+- `npm test`: 79 passed, 0 failed
+- `npm run test:e2e`: 23 passed, 0 failed (headless Chromium)
 - `npm audit`: 0 vulnerabilities (does not cover the bundled library)
-- Upgrade check, run by hand: sample data and a recorded movement saved by the real v1.0 page (15 items, 253 history entries) loaded in v2.0 with the same quantities and report totals. Every old entry could still be undone, and a v1.0 backup restored the same way.
+- Upgrade check, run by hand on v2.0 (2.1 does not change how data is saved): sample data and a recorded movement saved by the real v1.0 page (15 items, 253 history entries) loaded in v2.0 with the same quantities and report totals. Every old entry could still be undone, and a v1.0 backup restored the same way.
 
 ## Not tested
 

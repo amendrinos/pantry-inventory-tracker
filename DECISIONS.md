@@ -62,3 +62,8 @@ Proposed shape: Node.js + SQLite (or a managed Postgres), session-cookie auth wi
 **Decision:** `sw.js` keeps a copy of the app's own files, named by version. It never stores pantry data. The page asks the network first, so an update arrives on the next online visit.
 **Why:** Pantries are often in basements and church halls with poor signal. On iPhones, a site added to the home screen is also exempt from Safari's rule that can clear a site's data after 7 days of use without a visit.
 **Trade-off:** The version number must be raised with each release (a unit test checks that the files agree).
+
+## D15. The onboarding questionnaire is part of the tracker — 2026-12-23
+**Decision:** Setup questions live at `#setup` and turn into items, targets and a standard bag. Suggested targets are the usual bag, times households a week, times weeks to keep, and every number can be changed. Answers stay on the device (`pantry.setup.v1`). The pantry can share or copy them as text for whoever is helping, and nothing is sent automatically.
+**Why:** A separate form (Google Forms, for example) would collect the same answers in another company's system and someone would still have to type them in. It also keeps the promise that data stays on the device.
+**Trade-off:** Whoever is helping sees the answers only if the pantry sends them.
