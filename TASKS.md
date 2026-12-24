@@ -13,6 +13,7 @@ Living tracker so any session can pick up the work. Update it as tasks move. Dec
 - R8 Reliable data: backups, migrations, validation — **done**
 - R10 Fast to log on a phone: lists saved once, typed or spoken lists, barcodes, standard bags, several package dates, undo — **done (v2.0)**
 - R11 Onboarding questionnaire that sets up the tracker and can be sent to a helper — **done (v2.1)**
+- R12 Several people share one pantry's inventory from their own devices, with logins, locked data and removal — **built and tested (v2.2), waiting for a Firebase project**
 - R9 README with "How I used AI" — **done** (update after pilot)
 
 ## Milestones
@@ -29,11 +30,14 @@ Living tracker so any session can pick up the work. Update it as tasks move. Dec
 | M8 | PROJECT_REPORT.md, README update, push | done |
 | M9 | v2.0: Log screen, lots (schema 3), typed lists, barcodes, bags, phone layout, dark mode, offline | done |
 | M10 | v2.1: setup questions, one-tap way out of the sample data | done |
+| M11 | v2.2: team sharing (sign-in, encryption, sync, roles, offline), off until configured | done |
 
 ## Outstanding tasks (priority order)
+- P1 Create the Firebase project (human, docs/SHARING_SETUP.md), fill in team-config.js and the CSP, publish the rules, check on the live site
 - P1 Pilot with a real pantry (ODU Monarch Pantry emailed 2026-12-23, no reply yet)
 - P1 Try the camera scanner and home-screen install on a real iPhone and a real Android phone (human)
-- P2 Decide server/logins (D6) after pilot feedback
+- P2 Sharing: let a new device start from a recent summary instead of the whole history, before any pantry reaches about 15,000 changes
+- P3 Sharing: Firebase App Check, if strangers start creating accounts
 - P3 Spanish translation (roadmap)
 
 ## Defects found
@@ -45,12 +49,14 @@ Living tracker so any session can pick up the work. Update it as tasks move. Dec
 - v0.1: 13/13 unit; CI green on PR #1.
 - v1.0 (2026-12-17): lint clean; 40/40 unit; 11/11 e2e (Chromium); npm audit 0 vulnerabilities.
 - v2.1 (2026-12-23): lint clean; 79/79 unit; 23/23 e2e (Chromium); npm audit 0 vulnerabilities.
+- v2.2 (2026-12-23): lint clean; 102/102 unit; 24/24 e2e (Chromium); 37/37 sharing tests against the Firebase emulators, including two real browsers. Not yet run against a real Firebase project.
 - v2.0 (2026-12-23): lint clean; 74/74 unit; 21/21 e2e (Chromium); npm audit 0 vulnerabilities; data saved by the real v1.0 page loads with the same totals.
 
 ## Known limitations
-- Single device per inventory (see D1).
-- No logins/roles (see D1, D6). Anyone with the device can edit.
+- One device per inventory until sharing is switched on (D16).
+- With sharing, a hand-out logged offline during someone else's shelf count can be missed (D17).
+- The app stays signed in, so anyone who can unlock the device can use it.
 
 ## Blockers / needs a human
 - Repo settings (description, topics) can't be changed from Claude's environment; Alexandros sets them on github.com. GitHub Pages is on and serves `main`.
-- Decided 2026-12-17 by Alexandros: stay serverless for the pilot (D1, D6).
+- Decided 2026-12-17 by Alexandros: stay serverless for the pilot (D1, D6). Changed 2026-12-23: share between devices, with logins and locked data (D16).

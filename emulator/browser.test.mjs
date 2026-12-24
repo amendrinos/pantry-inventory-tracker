@@ -136,8 +136,9 @@ test("a coordinator shares, a volunteer joins by link, and both phones stay in s
 
   // Undo on Ana's laptop, after a change from Ben has arrived, leaves Ben's alone.
   await handOut(ana.page, "Beans", 10);
+  await ana.page.hover("#toast"); // the message with Undo stays while it's pointed at
   await handOut(ben.page, "Beans", 1);
-  await until("Ana sees 15 beans", async () => (await stock(ana.page, "Beans")) === 15, 8000);
+  await until("Ana sees 15 beans", async () => (await stock(ana.page, "Beans")) === 15);
   await ana.page.click("#toast-undo");
   await until("both see 25 beans", async () => (await stock(ana.page, "Beans")) === 25 && (await stock(ben.page, "Beans")) === 25);
 

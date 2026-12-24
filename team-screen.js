@@ -144,13 +144,13 @@
     intro: () => ({
       title: "Share with your team",
       body: [
-        el("p", { text: "Everyone at your pantry can use the same inventory from their own phone or computer. When one person logs food, the others see it within a few seconds." }),
+        el("p", { text: "Everyone at your pantry can use the same inventory from their own phone or computer. When one person logs food, the others see it within about 15 seconds." }),
         el(
           "ul",
           { class: "ticklist" },
           ...[
             "Each person signs in with their own email, and the history shows who logged what.",
-            "Your inventory is locked on this device before it is sent. Only your team can open it, not even the people who run this site.",
+            "Your inventory is locked on this device before it is sent. Only your team can open it. The people who run this site can't.",
             "It keeps working without a connection, and catches up later.",
           ].map((t) => el("li", null, icon("check"), el("span", { text: t })))
         ),
@@ -503,6 +503,8 @@
     const on = team.on();
     const chip = $("#team-chip");
     chip.hidden = !on;
+    // The chip in the header leads to the same screen, so the menu entry steps aside.
+    $("[data-tab=team]").hidden = on || !team.available;
     document.querySelectorAll(".alone").forEach((n) => (n.hidden = on));
     document.querySelectorAll(".together").forEach((n) => (n.hidden = !on));
     if (!on) return;
@@ -522,12 +524,13 @@
 
   // ---------- when to check ----------
   let timer = 0;
+  let opened = Date.now(); // when the app last came to the front
   function plan() {
     clearTimeout(timer);
     timer = 0;
     if (!team.on() || document.hidden) return;
     const { fails } = team.status();
-    const idle = ctx.idleFor();
+    const idle = Math.min(ctx.idleFor(), Date.now() - opened);
     // Each check uses a little of the free daily allowance, so slow down when nobody is here.
     const wait = team.holding() ? 1500 : fails ? Math.min(300000, 4000 * 2 ** fails) : idle > 600000 ? 60000 : idle > 120000 ? 30000 : 12000;
     timer = setTimeout(team.holding() ? letIn : go, wait);
@@ -569,6 +572,7 @@
           if (!team.available) return;
           const back = async () => {
             if (document.hidden) return clearTimeout(timer);
+            opened = Date.now();
             if (team.on()) return go();
             // Back from the email app, perhaps with the link opened.
             if (ctx.visible() && view() === "confirm") await team.checkConfirmed().then((yes) => yes && announce("Email confirmed.")).catch(() => {});

@@ -318,6 +318,7 @@ details summary { cursor: pointer; color: var(--brand); padding: .5rem 0; font-w
 .account .hint { margin-top: -.4rem; }
 .account input[readonly] { background: var(--soft); }
 .switch { margin: .4rem 0 0; }
+#team p > button.link { min-height: 0; padding: 0; }
 .teamnow[data-tone="error"] { color: var(--red); font-weight: 600; }
 .teamnow[data-tone="warn"] { color: var(--amber); font-weight: 600; }
 #team-people li { flex-wrap: wrap; }

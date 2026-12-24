@@ -66,7 +66,8 @@
    *   told(message, tone)         something the person must know
    */
   function create({ config, store, host, now = () => Date.now() }) {
-    const available = !!(config && config.projectId && config.apiKey) && Vault.supported();
+    const configured = !!(config && config.projectId && config.apiKey);
+    const available = configured && Vault.supported();
     const auth = available ? Auth.connect(config) : null;
     let team = null;
     let idToken = "";
@@ -370,6 +371,10 @@
         if (m.role === "removed") return removed();
         checked = true;
         if (m.role !== team.role) keep({ role: m.role });
+        await token();
+        // Let the coordinator see that this person has confirmed their email since joining.
+        if (team.confirmed && !m.confirmed) await cloud.updateMe(v.space, me(), await lockName(v, team.name));
+        if (!still()) return;
       }
       while (still() && pending()) {
         const next = host.shared().outbox[0];
@@ -516,6 +521,8 @@
 
     return {
       available,
+      /** Sharing is set up, but this browser can't do the locking. */
+      tooOld: configured && !available,
       on,
       pending,
       status: () => ({ ...status, on: on(), pending: pending(), fails }),

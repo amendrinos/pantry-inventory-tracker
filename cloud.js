@@ -193,5 +193,5 @@
     };
   }
 
-  return { connect, CloudError, INVITE_DAYS };
+  return { connect, CloudError, INVITE_DAYS, HOST };
 });

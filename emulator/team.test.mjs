@@ -306,6 +306,17 @@ test("names can change, and signing out clears the device but not the place on t
   assert.deepEqual(view(ben), view(ana));
 });
 
+test("the coordinator sees when someone confirms their email later", async () => {
+  const ana = await coordinator();
+  const ben = await volunteer(ana, "Ben");
+  const confirmed = async () => (await ana.team.people()).find((p) => p.name === "Ben").confirmed;
+  assert.equal(await confirmed(), false);
+  await confirmEmail(ben.email);
+  ben.restart(); // the next time Ben opens the app
+  assert.equal(await ben.sync(), "ok");
+  assert.equal(await confirmed(), true);
+});
+
 test("a big pantry is sent in pieces and arrives whole", async () => {
   const d = device();
   const items = Array.from({ length: 1500 }, (_, i) => L.normalizeItem({ name: `Item number ${i} ñandú`, category: "Other", quantity: i % 50, notes: "from the big list" }).item);

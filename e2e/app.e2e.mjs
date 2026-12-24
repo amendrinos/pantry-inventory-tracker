@@ -747,6 +747,25 @@ describe("app", { concurrency: 3 }, () => {
     await context.close();
   });
 
+  test("a count allows for food that was logged while someone was counting", async () => {
+    const { page, context, problems } = await freshPage(PHONE);
+    await addItem(page, { name: "Rice", quantity: 20 });
+    await addItem(page, { name: "Corn", quantity: 20 });
+    await open(page, "count");
+    await qty(page, "Rice").fill("12");
+    await qty(page, "Corn").fill("9");
+    // Before the count is saved, a household takes 2 rice.
+    await open(page, "handout");
+    await qty(page, "Rice").fill("2");
+    await page.click("#log-save");
+    await open(page, "count");
+    await page.click("#log-save");
+    assert.match(await toastText(page), /1 number allowed for food logged since you counted/);
+    assert.deepEqual((await saved(page)).items.map((i) => [i.name, i.quantity]), [["Rice", 10], ["Corn", 9]]);
+    assert.deepEqual(problems, []);
+    await context.close();
+  });
+
   test("a large inventory stays quick", async () => {
     const { page, context, problems } = await freshPage(PHONE);
     await page.evaluate(() => {

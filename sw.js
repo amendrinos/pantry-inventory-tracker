@@ -41,8 +41,10 @@ self.addEventListener("activate", (e) => {
 async function fresh(request) {
   const cache = await caches.open(CACHE);
   const saved = await cache.match(request, { ignoreSearch: request.mode === "navigate" });
+  // An invite link's address ends in the pantry's key, so the page is saved under its plain address.
+  const name = request.mode === "navigate" ? request.url.split("#")[0] : request;
   const network = fetch(request).then((r) => {
-    if (r.ok) cache.put(request, r.clone());
+    if (r.ok) cache.put(name, r.clone());
     return r;
   });
   if (!saved) return network;

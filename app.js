@@ -231,7 +231,7 @@
     if (name.startsWith("join=")) {
       const good = team.openLink("#" + name);
       history.replaceState(null, "", good || team.available ? "#team" : "#home");
-      if (!good) showBanner(team.available ? "That invite link is incomplete. Ask for it again, and open the whole link." : "This copy of the tracker can't open invite links.", "error");
+      if (!good) showBanner(team.available ? "That invite link is incomplete. Ask for it again, and open the whole link." : team.tooOld ? "This browser is too old to share an inventory. Update it, then open the link again. On an iPhone you need iOS 16.4 or later." : "This copy of the tracker can't open invite links.", "error");
       name = location.hash.slice(1);
     }
     name = OLD_NAMES[name] || name;
