@@ -32,7 +32,7 @@ Living tracker so any session can pick up the work. Update it as tasks move. Dec
 - P3 Offline/installable mode, Spanish translation, barcode scanning (roadmap)
 
 ## Defects found
-- 2026-12-17 independent review: 4 high, 3 medium, 7 low, 2 accessibility. All fixed with tests (see PROJECT_REPORT.md). None open.
+- 2026-12-17 independent review: 4 high, 3 medium, 7 low, 2 accessibility. All fixed; the main ones have regression tests, and PROJECT_REPORT.md lists the fixes that do not.
 
 ## Test results
 - v0.1: 13/13 unit; CI green on PR #1.

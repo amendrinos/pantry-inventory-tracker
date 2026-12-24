@@ -87,7 +87,7 @@ The JSON backup holds `items`, `transactions` and `settings` with a `schemaVersi
 
 ## Security and privacy
 
-I'm a cybersecurity student, so I designed this the way I'd want a tool used by a nonprofit to work. The full assessment is in [PROJECT_REPORT.md](PROJECT_REPORT.md#security-assessment).
+The tool is designed to hold as little sensitive data as possible. The full assessment is in [PROJECT_REPORT.md](PROJECT_REPORT.md#security-assessment).
 
 - **No client data, by design.** There are no fields for the names, addresses, phone numbers or IDs of the people served. A visit stores only the date, the items and an optional head count. Note fields say "no personal information".
 - **Data stays local.** Everything is in the browser's `localStorage`. A Content Security Policy with `connect-src 'none'` blocks the page from sending anything over the network, and an end-to-end test checks it.
@@ -104,10 +104,11 @@ I'm a cybersecurity student, so I designed this the way I'd want a tool used by 
 I built this with Claude (Anthropic) as a pair programmer, and the tool itself uses AI in one deliberate place.
 
 **Building it**
-- I described the problem and the constraints I cared about: free, no install, usable by any volunteer, and no data about the people served. Claude proposed a single-page app with the rules in testable modules, and I agreed with that structure. The main design decisions are written down in [DECISIONS.md](DECISIONS.md).
-- Claude wrote the code, the unit tests and the browser tests. I reviewed it, ran the tests, and tried it in the browser, including a script-injection item name.
-- I used a second, independent Claude session as a code and security reviewer. It found real bugs: an undo that could wipe the history when given a hand-crafted backup, a spreadsheet import that could empty the inventory, and an edit form that could silently undo a hand-out. Each one was fixed along with a test that reproduces it.
-- The use-by vs. best-by split came out of thinking through how pantries handle dates. Treating every passed date as "throw it out" would waste good food.
+- I chose the project (a pantry tracker that flags expiring stock and drafts donation requests) and wrote the brief for v1.0, which asked for security, privacy, testing and documentation.
+- Claude proposed the design: a single-page app with no server, no data about the people served, and the rules in testable modules. I was given the choice of adding a server with logins and decided to stay serverless for the pilot. The design decisions are written down in [DECISIONS.md](DECISIONS.md).
+- Claude wrote the code, the unit tests and the browser tests, and ran them, including a check that a script-injection item name shows as plain text.
+- A separate Claude agent acted as code and security reviewer. It found real bugs: an undo that could wipe the history when given a hand-crafted backup, a spreadsheet import that could empty the inventory, and an edit form that could silently undo a hand-out. Each one was fixed along with a test that reproduces it.
+- Claude also proposed treating use-by and best-by dates differently. Treating every passed date as "throw it out" would waste good food.
 
 **In the tool**
 - Donation drafts come from a fixed template, so they work offline and are predictable.
