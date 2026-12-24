@@ -1,0 +1,115 @@
+rules_version = '2';
+
+// Who may do what with shared pantries. The food data itself is locked on the
+// volunteers' own devices before it gets here, so these rules decide who can
+// fetch and add locked changes, not what they say.
+//
+//   lead    can invite, remove and promote people, and delete the online copy
+//   member  can read and add changes
+//   removed keeps nothing: every read and write is refused
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /pantries/{space} {
+      // Only a lead sees the current invite. Starting a pantry needs a confirmed email.
+      allow get: if isLead(space);
+      allow create: if signedIn()
+        && request.auth.token.email_verified == true
+        && space.matches('^[A-Za-z0-9_-]{22}$')
+        && goodPantry()
+        && request.resource.data.owner == request.auth.uid
+        && getAfter(member(space, request.auth.uid)).data.role == 'lead';
+      allow update: if isLead(space)
+        && goodPantry()
+        && request.resource.data.owner == resource.data.owner;
+      allow delete: if isLead(space);
+
+      match /members/{uid} {
+        allow get: if (signedIn() && request.auth.uid == uid) || isActive(space);
+        allow list: if isActive(space) && request.query.limit <= 200;
+        // The person starting a pantry leads it. Everyone else needs the current invite.
+        allow create: if isSelf(uid) && goodMember(uid)
+          && (startsPantry(space) || (request.resource.data.role == 'member' && hasInvite(space)));
+        allow update: if
+          // Coming back with a new invite, always as a member.
+          (isSelf(uid) && goodMember(uid) && request.resource.data.role == 'member'
+            && resource.data.role == 'removed' && hasInvite(space))
+          // Changing your own name, or having confirmed your email since joining.
+          || (isSelf(uid) && goodMember(uid) && resource.data.role != 'removed'
+            && request.resource.data.role == resource.data.role)
+          // A lead changing someone else's role, and nothing but the role.
+          || (isLead(space) && request.auth.uid != uid
+            && request.resource.data.role in ['lead', 'member', 'removed']
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role']));
+        allow delete: if isSelf(uid) || isLead(space);
+      }
+
+      match /changes/{change} {
+        allow get: if isActive(space);
+        allow list: if isActive(space) && request.query.limit <= 100;
+        // `by` is checked here, so nobody can log a change under someone else's name.
+        allow create: if isActive(space)
+          && change.matches('^[A-Za-z0-9_-]{20}$')
+          && request.resource.data.keys().hasAll(['v', 'c', 't', 'by'])
+          && request.resource.data.keys().hasOnly(['v', 'c', 't', 'by'])
+          && request.resource.data.v == 1
+          && request.resource.data.c is bytes
+          && request.resource.data.c.size() <= 131072
+          && request.resource.data.t == request.time
+          && request.resource.data.by == request.auth.uid;
+        allow delete: if isLead(space);
+      }
+    }
+
+    function signedIn() {
+      return request.auth != null && request.auth.token.email is string;
+    }
+    function isSelf(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+    function pantry(space) {
+      return /databases/$(database)/documents/pantries/$(space);
+    }
+    function member(space, uid) {
+      return /databases/$(database)/documents/pantries/$(space)/members/$(uid);
+    }
+    function role(space) {
+      return get(member(space, request.auth.uid)).data.role;
+    }
+    function isActive(space) {
+      return signedIn() && exists(member(space, request.auth.uid)) && role(space) in ['lead', 'member'];
+    }
+    function isLead(space) {
+      return signedIn() && exists(member(space, request.auth.uid)) && role(space) == 'lead';
+    }
+    function startsPantry(space) {
+      return request.resource.data.role == 'lead'
+        && !exists(pantry(space))
+        && existsAfter(pantry(space))
+        && getAfter(pantry(space)).data.owner == request.auth.uid;
+    }
+    function hasInvite(space) {
+      return exists(pantry(space))
+        && get(pantry(space)).data.invite != ''
+        && request.resource.data.invite == get(pantry(space)).data.invite
+        && request.time < get(pantry(space)).data.until;
+    }
+    function goodPantry() {
+      return request.resource.data.keys().hasAll(['owner', 'invite', 'until'])
+        && request.resource.data.keys().hasOnly(['owner', 'invite', 'until'])
+        && request.resource.data.invite is string
+        && request.resource.data.invite.matches('^([A-Za-z0-9_-]{20})?$')
+        && request.resource.data.until is timestamp
+        && request.resource.data.until <= request.time + duration.value(8, 'd');
+    }
+    function goodMember(uid) {
+      return request.resource.data.keys().hasAll(['role', 'email', 'confirmed', 'invite', 'name'])
+        && request.resource.data.keys().hasOnly(['role', 'email', 'confirmed', 'invite', 'name'])
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.confirmed == request.auth.token.email_verified
+        && request.resource.data.invite is string
+        && request.resource.data.invite.size() <= 20
+        && request.resource.data.name is bytes
+        && request.resource.data.name.size() <= 400;
+    }
+  }
+}
