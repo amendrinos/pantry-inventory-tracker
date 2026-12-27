@@ -33,7 +33,7 @@ Living tracker so any session can pick up the work. Update it as tasks move. Dec
 | M11 | v2.2: team sharing (sign-in, encryption, sync, roles, offline), off until configured | done |
 
 ## Outstanding tasks (priority order)
-- P1 Create the Firebase project (human, docs/SHARING_SETUP.md), fill in team-config.js and the CSP, publish the rules, check on the live site
+- P1 Create the Firebase project and run scripts/firebase-setup.sh in Cloud Shell (human, docs/SHARING_SETUP.md), fill in team-config.js and the CSP, check on the live site
 - P1 Pilot with a real pantry (ODU Monarch Pantry emailed 2026-12-23, no reply yet)
 - P1 Try the camera scanner and home-screen install on a real iPhone and a real Android phone (human)
 - P2 Sharing: let a new device start from a recent summary instead of the whole history, before any pantry reaches about 15,000 changes

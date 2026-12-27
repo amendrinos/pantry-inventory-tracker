@@ -5,16 +5,29 @@ Sharing lets everyone at a pantry use one inventory from their own phones and co
 You need a Google account. The free Spark plan is enough for several small pantries, and it never asks for a card. If a daily limit is reached, sharing pauses until the next day and every phone keeps working on its own copy.
 
 ## 1. Create the project
-1. Open the [Firebase console](https://console.firebase.google.com/) and create a project named `pantry-tracker`. People see this name in sign-in emails. Turn Google Analytics off.
-2. **Database:** Databases & Storage → Firestore → Create database. Standard edition, ID `(default)`, the location nearest your pantries (it can't be changed later), **production mode**.
+Open the [Firebase console](https://console.firebase.google.com/) and create a project named `pantry-tracker`. People see this name in sign-in emails. Turn Google Analytics off.
+
+## 2. Set it up
+Open Cloud Shell, the `>_` icon at the top of the Firebase console, paste this, and press return. It works from a phone too.
+
+```
+git clone https://github.com/amendrinos/pantry-inventory-tracker; bash pantry-inventory-tracker/scripts/firebase-setup.sh
+```
+
+[The script](../scripts/firebase-setup.sh) creates the database, publishes the access rules, turns on email and password sign-in, asks for passwords of at least 10 characters, approves you as a coordinator, and prints `projectId` and `apiKey`. Neither value is a secret. Google designs them to be public. What protects the data is the access rules.
+
+The database goes in Northern Virginia, which can't be changed later. For another place, edit `location` in `firebase.json` first. Run the script again whenever `firestore.rules` changes, after `git pull`.
+
+<details>
+<summary>Doing it by hand instead</summary>
+
+1. **Database:** Databases & Storage → Firestore → Create database. Standard edition, ID `(default)`, the location nearest your pantries, **production mode**.
+2. **Rules:** Firestore → Rules. Replace everything there with the contents of [`firestore.rules`](../firestore.rules), then Publish.
 3. **Sign-in:** Security → Authentication → Sign-in method → enable **Email/Password**. Leave "Email link" off.
 4. **Password length:** Authentication → Settings → Password policy → require at least 10 characters.
 5. **App:** Project Overview → the web icon `</>` → name it `Pantry tracker` → leave Hosting unticked → Register. Copy `projectId` and `apiKey` from the `firebaseConfig` it shows.
 
-Neither value is a secret. Google designs them to be public. What protects the data is the access rules in the next step.
-
-## 2. Add the access rules
-Firestore → Rules. Replace everything there with the contents of [`firestore.rules`](../firestore.rules), then Publish. Do this again whenever that file changes.
+</details>
 
 ## 3. Connect the tracker
 1. Put `projectId` and `apiKey` in `team-config.js`.
@@ -26,7 +39,7 @@ Firestore → Rules. Replace everything there with the contents of [`firestore.r
 3. Raise the version (see the README), run the tests, and publish.
 
 ## 4. Approve a pantry
-Only coordinators you approve can start sharing, so strangers can't use up your free storage.
+Only coordinators you approve can start sharing, so strangers can't use up your free storage. The setup script already approved your own email, for testing.
 
 Firestore → Data → Start collection (the first time) or open `approved` → Add document:
 - Collection ID: `approved`

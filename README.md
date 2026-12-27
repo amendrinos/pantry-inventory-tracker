@@ -109,6 +109,7 @@ sw.js             offline copy of the app (never any pantry data)
 sample-data.js    fictional demo data built with the real ledger rules
 vendor/           the bundled barcode library and its license
 scripts/serve.mjs tiny static server for development and tests
+scripts/firebase-setup.sh  sets up the Firebase project behind team sharing
 tests/            unit tests;  e2e/  browser tests;  emulator/  sharing tests
 TASKS.md          progress tracker;  DECISIONS.md  architecture decisions
 ```
