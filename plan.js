@@ -75,14 +75,14 @@
     let basis = "";
     if (f.weeks >= 3) {
       const lost = risk.filter((l) => l.days <= weeks * 7).reduce((n, l) => n + l.left, 0);
-      const want = f.perWeek * weeks + F.Z80 * F.spread(f, weeks);
+      const want = f.perWeek * weeks + F.margin(f, weeks);
       order = f.perWeek > 0 ? Math.max(0, Math.ceil(want - (usable - lost))) : 0;
       basis = "use";
     } else if (item.par) {
       order = Math.max(0, Math.ceil(item.par - usable));
       basis = "target";
     }
-    const target = f.weeks >= 4 && f.perWeek > 0 ? Math.ceil(f.perWeek * weeks + F.Z80 * F.spread(f, weeks)) : 0;
+    const target = f.weeks >= 4 && f.perWeek > 0 ? Math.ceil(f.perWeek * weeks + F.margin(f, weeks)) : 0;
     const days = lasts(f.perWeek);
     return {
       item,
@@ -93,7 +93,7 @@
       atRisk,
       atRiskLbs: L.round2(atRisk * item.lbsPerUnit),
       days,
-      daysLow: lasts(f.perWeek + (F.Z80 * F.spread(f, 2)) / 2), // if use runs high
+      daysLow: lasts(f.perWeek + F.margin(f, 2) / 2), // if use runs high
       runsOut: Number.isFinite(days) && days < 730 ? addDays(today, Math.floor(days)) : "",
       order,
       orderLbs: L.round2(order * item.lbsPerUnit),

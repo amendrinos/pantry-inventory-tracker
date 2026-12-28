@@ -54,7 +54,7 @@
     };
   }
 
-  const legend = (series) => el("div", { class: "legend" }, ...series.map((s) => el("span", null, el("i", { class: `key ${s.cls}` }), s.name)));
+  const legend = (series, unit) => el("div", { class: "legend" }, ...series.map((s) => el("span", null, el("i", { class: `key ${s.cls}` }), s.name)), unit ? el("span", { text: `in ${unit}` }) : null);
 
   /**
    * Columns over time, one or more per slot.
@@ -103,10 +103,12 @@
         g.addEventListener("blur", t.hide);
         node.append(g);
         // Count from the right, so the latest one always has its label.
-        if ((o.slots.length - 1 - i) % every === 0) node.append(svg("text", { x: x + slotW / 2, y: H - 8, "text-anchor": "middle" }, s.label));
+        if ((o.slots.length - 1 - i) % every) return;
+        const edge = x + slotW / 2 + s.label.length * 3.5 > W;
+        node.append(svg("text", { x: edge ? W : x + slotW / 2, y: H - 8, "text-anchor": edge ? "end" : "middle" }, s.label));
       });
     });
-    return many ? el("div", null, legend(o.series), chart) : chart;
+    return many ? el("div", null, legend(o.series, o.unit), chart) : chart;
   }
 
   /**

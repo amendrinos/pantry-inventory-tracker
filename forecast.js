@@ -21,7 +21,10 @@
 
   const MAX_WEEKS = 26;
   const MIN_TRAIN = 3; // weeks needed before a method may forecast
-  const Z80 = 1.2816; // 80% of a normal distribution lies within this many standard deviations
+  // 80% of a normal distribution lies within this many standard deviations. The spread itself is judged from
+  // only a few weeks, so the number is widened as Student's t is (the first term of its usual expansion).
+  const Z80 = 1.2816;
+  const reach = (weeks) => Z80 + (Z80 ** 3 + Z80) / (4 * Math.max(3, weeks));
 
   // ---------- history ----------
 
@@ -183,9 +186,11 @@
   }
 
   /** Expected total over some weeks, with the range it should fall in 8 times out of 10. */
+  /** How far the real total could be from the forecast, about 8 times out of 10. */
+  const margin = (f, weeks) => reach(f.tested) * spread(f, weeks);
   function total(f, weeks) {
     const mid = f.perWeek * weeks;
-    const half = Z80 * spread(f, weeks);
+    const half = margin(f, weeks);
     return { mid, low: Math.max(0, mid - half), high: mid + half };
   }
 
@@ -211,5 +216,5 @@
     return actual > 0 ? { items, off: off / actual, naive: naive / actual } : null;
   }
 
-  return { MAX_WEEKS, Z80, METHODS, indexHistory, weeklyDemand, weeklyVisits, forecast, spread, total, accuracy };
+  return { MAX_WEEKS, METHODS, indexHistory, weeklyDemand, weeklyVisits, forecast, margin, total, accuracy };
 });

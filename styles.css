@@ -388,7 +388,7 @@ details summary { cursor: pointer; color: var(--brand); padding: .5rem 0; font-w
 .label-rank { margin: 0 0 .6rem; min-height: 1.6em; }
 
 /* ---------- ask Claude ---------- */
-.points.three { margin: .3rem 0; }
+.points.three { margin: .3rem 0; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); }
 #assistant { max-width: 780px; margin-inline: auto; }
 .chat { list-style: none; margin: 0; padding: 0; }
 .chat li { margin-bottom: 1.3rem; }
@@ -642,7 +642,7 @@ footer { text-align: center; color: var(--muted); font-size: .88rem; padding: 1r
   .fresh .brandline { flex-direction: row; align-items: center; padding: 0; }
   .fresh nav { flex-direction: row; }
   .fresh .tab { min-height: 42px; margin: 0; }
-  .fresh .tab .icon, .fresh .tab[aria-current="page"]::before, .fresh .tab[aria-current="page"], .fresh .tab[data-tab="plan"], .fresh .tab[data-tab="reports"], .fresh .tab[data-tab="donations"], .fresh .tab[data-tab="log"] { display: none; }
+  .fresh .tab .icon, .fresh .tab[aria-current="page"]::before, .fresh .tab[aria-current="page"], .fresh .tab[data-tab="plan"], .fresh .tab[data-tab="reports"], .fresh .tab[data-tab="donations"], .fresh .tab[data-tab="log"], .fresh .tab[data-tab="inventory"] { display: none; }
   .fresh main { max-width: none; padding: 0; }
   .fresh .front-top { border-radius: 0; padding: clamp(2rem, 4.5vw, 4rem) clamp(1.2rem, 5vw, 4rem) clamp(2.5rem, 5vw, 4.5rem); }
   .fresh .points { max-width: 1240px; margin: 3rem auto 1.8rem; padding: 0 clamp(1.2rem, 5vw, 4rem); }

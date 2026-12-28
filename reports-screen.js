@@ -140,7 +140,7 @@
           ? C.columns({ label: "Household visits each week", series: [{ name: "Household visits", cls: "s-out" }], slots: weeks.map((w) => slot(w, [w.visits])) })
           : C.columns({
               label: `Food in, handed out and thrown out each week, in ${metric === "lbs" ? "pounds" : "items"}`,
-              unit: metric === "lbs" ? "lbs" : "",
+              unit: metric === "lbs" ? "lbs" : "items",
               series: [{ name: "Came in", cls: "s-in" }, { name: "Handed out", cls: "s-out" }, { name: "Thrown out", cls: "s-toss" }],
               slots: weeks.map((w) => slot(w, [w.in[metric], w.out[metric], w.toss[metric]])),
             })

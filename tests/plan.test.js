@@ -90,7 +90,7 @@ test("the range holds the real total about 8 times out of 10", () => {
     all += 1;
   }
   const share = inside / all;
-  assert.ok(share > 0.75 && share < 0.92, `${Math.round(share * 100)}% inside`);
+  assert.ok(share > 0.77 && share < 0.84, `${Math.round(share * 100)}% inside`);
 });
 
 test("on random demand the forecast beats repeating last week", () => {
@@ -174,6 +174,40 @@ test("targets far from real use are pointed out", () => {
   assert.equal(odd.par, 400);
   assert.ok(odd.target >= 40 && odd.target <= 60, `${odd.target}`);
   assert.equal(P.oddTargets(plan([item({ quantity: 50, par: 45 })], steady())).length, 0);
+});
+
+test("before there is history, dates and targets still give a list to work from", () => {
+  const p = P.build({ items: [item({ id: "m", name: "Milk", lots: [{ expires: ago(-3), quantity: 6 }] }), item({ id: "b", name: "Beans", quantity: 2, par: 40 }), item({ id: "o", name: "Oats" })], transactions: [], settings: S.normalizeSettings({}) }, NOW);
+  const list = P.actions(p, NOW, S.normalizeSettings({}));
+  assert.deepEqual(list.map((a) => [a.kind, a.item.name]), [["use", "Milk"], ["low", "Oats"], ["low", "Beans"]]);
+});
+
+test("a request asks only for what will run short, with the amounts from the plan", () => {
+  const corn = item({ quantity: 12, unit: "cans" });
+  const rice = item({ id: "b", name: "Rice", category: "Grains & pasta", quantity: 500 });
+  const history = [...steady(), ...steady().map((t) => ({ ...t, id: t.id + "b", itemId: "b", itemName: "Rice" }))];
+  const p = P.build({ items: [corn, rice], transactions: history, settings: S.normalizeSettings({}) }, NOW);
+  const needs = P.needs(p, S.normalizeSettings({}));
+  assert.deepEqual(needs.map((g) => [g.category, g.priority, g.items.map((i) => i.name)]), [["Canned vegetables", "high", ["Corn"]]]);
+  assert.equal(needs[0].items[0].short, p.order.find((r) => r.item.id === "a").order);
+  const letter = L.draftDonationRequest(needs, { pantryName: "Hope", amounts: true });
+  assert.match(letter, new RegExp(`Corn \\(about ${needs[0].items[0].short} cans\\)`));
+  assert.doesNotMatch(L.draftDonationRequest(needs, { pantryName: "Hope" }), /about \d/);
+});
+
+test("weekly totals put each day in the right week and count a visit once", () => {
+  const history = [
+    tx("receive", 10, 0, { lbs: 12 }),
+    tx("distribute", -2, 6, { visitId: "v1", lbs: 2 }),
+    tx("distribute", -1, 6, { visitId: "v1", itemId: "b", lbs: 1 }),
+    tx("distribute", -4, 7, { visitId: "v2", lbs: 4 }),
+    tx("discard", -3, 13, { lbs: 3 }),
+    tx("distribute", -9, 14, { visitId: "v3" }),
+  ];
+  const [older, latest] = P.flow(history, NOW, 2);
+  assert.deepEqual([latest.from, latest.to, older.from, older.to], [ago(6), ago(0), ago(13), ago(7)]);
+  assert.deepEqual([latest.in.lbs, latest.out.units, latest.out.lbs, latest.visits], [12, 3, 3, 1]);
+  assert.deepEqual([older.out.units, older.toss.units, older.visits], [4, 3, 1]);
 });
 
 // ---------- bags ----------
