@@ -48,7 +48,7 @@
     return { type: "image/jpeg", data: canvas.toDataURL("image/jpeg", 0.85).split(",")[1] };
   }
 
-  /** ctx: { data(), plan(), now(), fillDelivery(lines, dropped) } */
+  /** ctx: { data(), plan(), now(), fillDelivery(lines, dropped), here() }. here() says if this screen is in front. */
   function create(ctx) {
     let sdk = null;
     let client = null;
@@ -109,6 +109,7 @@
       working?.abort();
       client = null;
       chat = [];
+      ready.hidden = true;
       render();
       toast("The key and this conversation are gone from this page.");
     });
@@ -128,7 +129,8 @@
       run("#ai-status", $("#ai-ask"), "Thinking…", async (signal) => {
         const r = await A.ask({ client, sdk, ctx, question, history: chat, signal, onStep: (s) => status("#ai-status", `${s}…`) });
         chat = [...chat, { question: question.trim(), answer: r.answer, steps: r.steps, cost: r.cost }];
-        $("#ai-question").value = "";
+        const box = $("#ai-question");
+        if (box.value.trim() === question.trim()) box.value = ""; // anything else is their next question
         status("#ai-status", "");
         renderChat();
         announce(r.answer);
@@ -147,6 +149,7 @@
 
     // ---------- a delivery ----------
     const photo = $("#ai-photo");
+    const ready = $("#ai-ready");
     photo.addEventListener("change", () => ($("#ai-photo-name").textContent = photo.files[0]?.name || ""));
     $("#ai-delivery-form").addEventListener("submit", (e) => {
       e.preventDefault();
@@ -158,8 +161,16 @@
           if (!r.lines.length) throw new A.AssistantError("Claude didn't find any food in that.");
           e.target.reset();
           $("#ai-photo-name").textContent = "";
+          const open = () => {
+            ready.hidden = true;
+            ctx.fillDelivery(r.lines, r.dropped);
+          };
           status("#ai-delivery-status", `Read ${r.lines.length} ${r.lines.length === 1 ? "line" : "lines"}. Cost ${money(r.cost)}.`);
-          ctx.fillDelivery(r.lines, r.dropped);
+          if (ctx.here()) return open();
+          // They have moved on to something else, so don't pull them away from it.
+          ready.hidden = false;
+          ready.onclick = open;
+          toast("Claude has read the delivery. The list is waiting under Ask Claude.");
         })
       );
     });

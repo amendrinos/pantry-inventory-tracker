@@ -873,6 +873,7 @@
   const reports = window.PantryReportsScreen.create(screenTools);
   const assistant = window.PantryAssistantScreen.create({
     ...screenTools,
+    here: () => current === "assistant" && !document.querySelector("dialog[open]"),
     fillDelivery(lines, dropped) {
       log.fill("receive", lines, dropped);
       go("receive");

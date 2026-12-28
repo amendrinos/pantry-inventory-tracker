@@ -65,18 +65,18 @@
     const f = F.forecast(F.weeklyDemand(item, index));
     const usable = L.usableQuantity(item, today);
     const lots = simulateDates(item, f.perWeek, today);
-    // Something nobody has recorded taking yet isn't "going to waste"; there is just nothing to go on.
-    const known = f.weeks > 0;
+    // Something nobody has taken yet isn't "going to waste" until there has been time to take it.
+    const known = f.perWeek > 0 || f.weeks >= 3;
     const risk = lots.filter((l) => known && l.days !== null && l.days >= 0 && l.days <= HORIZON_WEEKS * 7 && l.left >= 1);
     const atRisk = L.round2(risk.reduce((n, l) => n + l.left, 0));
     const lasts = (rate) => (rate > 0 ? (usable / rate) * 7 : Infinity);
 
     let order = 0;
     let basis = "";
-    if (f.weeks >= 3) {
+    if (f.weeks >= 3 && f.perWeek > 0) {
       const lost = risk.filter((l) => l.days <= weeks * 7).reduce((n, l) => n + l.left, 0);
       const want = f.perWeek * weeks + F.margin(f, weeks);
-      order = f.perWeek > 0 ? Math.max(0, Math.ceil(want - (usable - lost))) : 0;
+      order = Math.max(0, Math.ceil(want - (usable - lost)));
       basis = "use";
     } else if (item.par) {
       order = Math.max(0, Math.ceil(item.par - usable));
@@ -172,12 +172,13 @@
    *   "push"    more than will be used by its date
    *   "ask"     will run out within two weeks
    *   "use"     close to its date, though it should go in time
-   *   "low"     under its target, when there isn't enough history to know more
+   *   "low"     out or under its target, when it moves too slowly or is too new to say more
    *   "count"   moves fast and hasn't been counted for a while
    */
   function actions(plan, today, settings) {
     const out = [];
     const low = { ...L.DEFAULT_SETTINGS, ...settings }.lowStockRatio;
+    const isLow = (r) => (r.item.par ? r.usable <= 0 || r.usable < r.item.par * low : r.usable <= 0 && (r.forecast.weeks < 3 || r.forecast.perWeek > 0));
     for (const r of plan.rows) {
       const { item } = r;
       const next = r.risk[0];
@@ -194,7 +195,7 @@
         out.push({ kind: "push", score: 420 - next.days * 4 + Math.min(80, next.left * (item.lbsPerUnit || 0.5)), row: r, item, lot: next, days: next.days, extra: next.left, perWeek: Math.ceil(next.left / weeksLeft) });
       }
       if (r.forecast.weeks >= 3 && r.forecast.perWeek >= 1 && r.days <= 14) out.push({ kind: "ask", score: 450 - r.days * 12, row: r, item, days: Math.floor(r.days) });
-      else if (r.forecast.weeks < 3 && (r.usable <= 0 || (item.par && r.usable < item.par * low))) out.push({ kind: "low", score: r.usable <= 0 ? 340 : 300 - (100 * r.usable) / item.par, row: r, item, days: null });
+      else if ((r.forecast.weeks < 3 || r.forecast.perWeek < 1) && isLow(r)) out.push({ kind: "low", score: r.usable <= 0 ? 340 : 300 - (100 * r.usable) / item.par, row: r, item, days: null });
       const age = item.countedAt ? -L.daysUntil(item.countedAt, today) : null;
       if (r.forecast.perWeek >= 5 && r.usable > 0 && (age === null || age > OLD_COUNT_DAYS)) out.push({ kind: "count", score: 60 + Math.min(60, r.forecast.perWeek), row: r, item, days: age });
     }

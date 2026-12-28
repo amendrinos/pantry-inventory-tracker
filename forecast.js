@@ -44,7 +44,7 @@
       if (!Number.isFinite(d)) continue;
       if (d > first) first = d;
       if (!byItem.has(t.itemId)) byItem.set(t.itemId, []);
-      byItem.get(t.itemId).push({ ago: d, type: t.type, delta: t.delta });
+      byItem.get(t.itemId).push({ ago: d, type: t.type, delta: t.delta, lots: t.lots || [] });
       if (t.type === "distribute") {
         openDays.add(d);
         if (t.visitId) visitDay.set(t.visitId, d);
@@ -52,7 +52,7 @@
     }
     const open = Array.from({ length: MAX_WEEKS }, () => []);
     for (const d of openDays) if (d < MAX_WEEKS * 7) open[Math.floor(d / 7)].push(d);
-    return { byItem, open, visitDay, first };
+    return { byItem, open, visitDay, first, ago, handsOut: openDays.size > 0 };
   }
 
   /** Whole weeks available when the first record is `first` days old. */
@@ -64,25 +64,34 @@
    */
   function weeklyDemand(item, index) {
     const events = index.byItem.get(item.id) || [];
-    if (!events.length) return [];
+    // Without a single hand-out on record, zeros would only mean nobody logs them.
+    if (!events.length || !index.handsOut) return [];
     const first = events.reduce((m, e) => Math.max(m, e.ago), 0);
     const weeks = wholeWeeks(first);
     const days = weeks * 7;
     const net = new Array(days).fill(0);
     const came = new Array(days).fill(false);
     const out = new Array(days).fill(0);
+    // Food past a use-by date can't be handed out, so on those days it doesn't count as there.
+    const strict = item.dateType === "use-by";
+    const dated = new Map(strict ? L.lotsOf(item).map((l) => [l.expires, l.quantity]) : []);
+    const moves = Array.from({ length: strict ? days : 0 }, () => []);
     for (const e of events) {
       if (e.ago >= days) continue;
       net[e.ago] += e.delta;
       if (e.delta > 0) came[e.ago] = true;
       if (e.type === "distribute") out[e.ago] -= e.delta;
+      if (strict) moves[e.ago].push(...e.lots);
     }
     // Walk back from what is on the shelf now to know which days it was there.
     const there = new Array(days);
     let stock = item.quantity;
     for (let d = 0; d < days; d++) {
       const start = stock - net[d];
-      there[d] = start > 0.001 || came[d] || out[d] > 0;
+      let past = 0;
+      for (const m of moves[d] || []) dated.set(m.expires, (dated.get(m.expires) || 0) - m.delta);
+      for (const [expires, q] of dated) if (expires && index.ago(expires) > d) past += Math.max(0, q);
+      there[d] = start - past > 0.001 || came[d] || out[d] > 0;
       stock = start;
     }
     const series = [];
@@ -98,7 +107,7 @@
 
   /** Household visits per week, oldest first. */
   function weeklyVisits(index) {
-    const weeks = wholeWeeks(index.first);
+    const weeks = index.handsOut ? wholeWeeks(index.first) : 0;
     const series = new Array(Math.max(0, weeks)).fill(0);
     for (const d of index.visitDay.values()) if (d < weeks * 7) series[weeks - 1 - Math.floor(d / 7)] += 1;
     return series;

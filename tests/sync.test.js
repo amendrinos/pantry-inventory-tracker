@@ -251,7 +251,7 @@ test("saving on one phone shows exactly what the app worked out", () => {
 });
 
 test("malformed patches are refused or cleaned", () => {
-  for (const bad of [null, 1, {}, { v: 2, at: "x" }, { v: 1, at: "nope" }]) assert.equal(Y.cleanPatch(bad), null);
+  for (const bad of [null, 1, {}, { v: 3, at: "x" }, { v: 1, at: "nope" }]) assert.equal(Y.cleanPatch(bad), null);
   const at = Y.nextStamp("", T0, "aaaaaa");
   const p = Y.cleanPatch({ v: 1, at, items: { x: { add: 1, set: { name: "Rice", evil: 1, quantity: 99 }, count: [["2027-01-01", 5], ["bad", 2], ["", -4], "x"], delta: "no" }, y: 5 }, tx: [{ type: "receive" }, { id: "t1", type: "receive", date: "2026-12-01", delta: -5 }], txDel: [1, "t9"], bags: { b: 7 }, settings: { pantryName: "Hope", lastBackupAt: "x" } });
   assert.deepEqual(p.items.x, { add: 1, set: { name: "Rice" }, count: [["2027-01-01", 5]], delta: [] });
@@ -295,6 +295,18 @@ test("a stamp from a broken clock is refused everywhere, and never made here", (
   assert.equal(Y.cleanPatch({ v: 1, at: "zzzzzzzzz-000-aaaaaa", items: {} }), null);
   const at = Y.nextStamp("", Date.UTC(2999, 0, 1), "aaaaaa");
   assert.ok(Y.cleanPatch({ v: 1, at, items: {} }));
-  assert.equal(Y.isNewer({ v: 2 }), true);
-  assert.equal(Y.isNewer({ v: 1 }), false);
+  assert.equal(Y.isNewer({ v: Y.PATCH_VERSION + 1 }), true);
+  assert.equal(Y.isNewer({ v: Y.PATCH_VERSION }), false);
 });
+
+test("a phone on the last version is told to update instead of losing what it doesn't know", () => {
+  const a = phone("aaaaaa", () => T0);
+  const wire = a.save({ ...a.data, settings: { ...a.data.settings, coverWeeks: 6 } });
+  assert.equal(wire.v, 2); // 2.2.0 reads version 1 and asks for a reload on anything higher
+  assert.equal(Y.isNewer(wire), false);
+  assert.equal(Y.isNewer({ ...wire, v: 3 }), true);
+  assert.equal(Y.cleanPatch({ ...wire, v: 1 }).settings.coverWeeks, 6, "changes saved by 2.2.0 still count");
+  assert.equal(Y.cleanPatch({ ...wire, v: 3 }), null);
+  assert.equal(Y.cleanPatch({ ...wire, v: 0 }), null);
+});
+

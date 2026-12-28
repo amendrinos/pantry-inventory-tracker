@@ -107,3 +107,11 @@ test("the copy to send says what was answered and what was left blank", () => {
   assert.match(text, /Targets: Canned corn \(15 oz\) 20/);
   assert.match(text, /Contact: \(left blank\)/);
 });
+
+test("the weeks to keep on hand carry over to the plan, only if that step was answered", () => {
+  const answered = Setup.applySetup(Setup.normalizeAnswers({ households: "20", weeks: 2 }), S.emptyData());
+  assert.equal(answered.data.settings.coverWeeks, 2);
+  const skipped = Setup.applySetup(Setup.normalizeAnswers({ weeks: 2 }), S.emptyData());
+  assert.equal(skipped.data.settings.coverWeeks, 4);
+});
+

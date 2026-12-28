@@ -124,11 +124,12 @@
     }
 
     function drawFlow(transactions, r) {
-      // Weeks counted back from the last day shown, so the latest one is always whole.
+      // Weeks counted back from the last day shown, so the latest one is always whole. The first may be cut short.
       const end = L.parseDate(r.to || ctx.todayStr());
       const from = r.from || transactions.reduce((m, t) => (t.date < m ? t.date : m), ctx.todayStr());
       const n = Math.max(1, Math.min(26, Math.ceil((Math.round((end - L.parseDate(from)) / DAY) + 1) / 7)));
-      const weeks = P.flow(transactions.filter((t) => t.date <= L.formatDate(end)), end, n);
+      const weeks = P.flow(transactions.filter((t) => t.date >= from && t.date <= L.formatDate(end)), end, n);
+      if (weeks[0].from < from) weeks[0].from = from;
       const weighed = weeks.some((w) => w.in.lbs || w.out.lbs);
       $("#metric-lbs").hidden = !weighed;
       if (!weighed && metric === "lbs") metric = "units";

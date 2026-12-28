@@ -810,6 +810,17 @@ describe("app", { concurrency: 3 }, () => {
     await page.click("#order-copy");
     assert.match(await page.evaluate(() => navigator.clipboard.readText()), /^.+: [\d,]+ \w+(\n.+: [\d,]+ \w+)+$/);
 
+    // Paper gets the whole list, not just what's unfolded on the screen.
+    const all = Number((await page.textContent("#order-say")).match(/^\d+/)[0]);
+    const printed = await page.evaluate(() => {
+      window.print = () => (window.onPaper = document.querySelectorAll("#order-body tr").length);
+      document.querySelector("#order-print").click();
+      window.dispatchEvent(new Event("afterprint"));
+      return [window.onPaper, document.querySelectorAll("#order-body tr").length];
+    });
+    assert.ok(all > 8);
+    assert.deepEqual(printed, [all, 8]);
+
     // More households than food: it says so instead of promising bags that can't be filled.
     await page.fill("#bag-households", "400");
     assert.match(await page.textContent("#bag-say"), /food for only \d+ of 400 bags/);
@@ -867,6 +878,10 @@ describe("app", { concurrency: 3 }, () => {
     await page.click("#metric [data-metric=visits]");
     await page.locator("#weekly-chart .slot").last().focus();
     assert.match(await page.textContent("#weekly-chart .viz-tip"), /to .*\d+ household visits/);
+    // The chart adds up to the same total as the figures above it, even when the period isn't whole weeks.
+    await page.selectOption("#report-preset", "last-30");
+    const visits = (await page.locator("#weekly-chart .slot").evaluateAll((all) => all.map((g) => Number(g.getAttribute("aria-label").match(/: (\d+) household/)[1])))).reduce((n, v) => n + v, 0);
+    assert.equal(visits, Number((await page.locator("#report-cards .num").first().textContent()).replace(/,/g, "")));
     await page.selectOption("#report-preset", "custom");
     await page.fill("#report-form [name=from]", "2001-01-01");
     await page.fill("#report-form [name=to]", "2001-01-31");
@@ -880,6 +895,7 @@ describe("app", { concurrency: 3 }, () => {
     // A stand-in for Claude. No key, no network and no cost.
     const { page, context, problems } = await freshPage({ serviceWorkers: "block" });
     const sent = [];
+    let hold = Promise.resolve(); // lets a test keep an answer waiting
     const KEY = "sk-ant-test-0123456789";
     const reply = (content, stop_reason = "end_turn") => ({ id: "msg_1", type: "message", role: "assistant", model: "claude-opus-5-6", content, stop_reason, stop_sequence: null, usage: { input_tokens: 2000, output_tokens: 200 } });
     await context.route("https://api.anthropic.com/**", async (route) => {
@@ -891,6 +907,7 @@ describe("app", { concurrency: 3 }, () => {
       if (req.method() === "GET") return send(200, { id: "claude-opus-5-6", type: "model", display_name: "Claude Opus 5.6" });
       const body = req.postDataJSON();
       sent.push(body);
+      await hold;
       if (body.output_config.format) {
         const corn = body.messages[0].content.at(-1).text.match(/(\S+)\tCanned corn\t/)[1];
         const lines = [
@@ -945,6 +962,30 @@ describe("app", { concurrency: 3 }, () => {
     await page.waitForFunction(() => /Rewritten/.test(document.querySelector("#copy-status").textContent));
     assert.equal(await page.inputValue("#draft"), "Dear friends, could you help?");
     assert.match(await page.textContent("#copy-status"), /in your draft but not in this version/);
+
+    // An answer that arrives late doesn't take anything away from someone who has moved on.
+    let release;
+    hold = new Promise((ok) => (release = ok));
+    await open(page, "assistant");
+    await page.fill("#ai-question", "First question");
+    await page.click("#ai-ask");
+    await page.fill("#ai-question", "My next question");
+    release();
+    await page.waitForFunction(() => document.querySelectorAll("#ai-chat li").length === 2);
+    assert.equal(await page.inputValue("#ai-question"), "My next question");
+    hold = new Promise((ok) => (release = ok));
+    await page.fill("#ai-delivery", "2 cs corn, tahini");
+    await page.click("#ai-read");
+    await open(page, "handout");
+    await qty(page, "Canned corn").fill("2");
+    release();
+    await page.waitForSelector("#ai-ready:not([hidden])", { state: "attached" });
+    assert.equal(await page.isVisible("#log[data-mode=handout]"), true, "still handing out");
+    assert.equal(await qty(page, "Canned corn").inputValue(), "2");
+    await open(page, "assistant");
+    await page.click("#ai-ready");
+    await page.waitForSelector("#log[data-mode=receive]:not([hidden])");
+    assert.equal(await qty(page, "Canned corn").inputValue(), "48");
 
     // The key is in the page's memory and nowhere else.
     const kept = await page.evaluate(async () => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, document.cookie, (await indexedDB.databases()).length, document.documentElement.outerHTML.includes("0123456789")]));

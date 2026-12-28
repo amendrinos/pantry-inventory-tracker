@@ -164,6 +164,7 @@
       pantryName: answers.pantryName.trim() || base.settings.pantryName,
       contactName: answers.contactName.trim() || base.settings.contactName,
       contactInfo: answers.contactInfo.trim() || base.settings.contactInfo,
+      coverWeeks: amount(answers.households) ? answers.weeks : base.settings.coverWeeks,
     });
     return { data: { ...base, items, bags, settings }, added: added.length };
   }

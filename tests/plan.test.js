@@ -337,3 +337,48 @@ test("how many to expect on an open day comes from the open days there were", ()
   assert.equal(P.perOpenDay([visit("old", 100)], NOW), 10, "nothing recent to go on");
   assert.equal(P.perOpenDay([], NOW), 10);
 });
+
+// ---------- found in review, 28 December 2026 ----------
+
+test("a pantry that logs deliveries and counts but no hand-outs still works from its targets", () => {
+  const beans = item({ id: "b", name: "Beans", quantity: 0, par: 40 });
+  const milk = item({ id: "m", name: "Milk", lots: [{ expires: ago(-35), quantity: 40 }] });
+  const history = [tx("receive", 30, 28, { itemId: "b" }), tx("adjust", -30, 2, { itemId: "b" }), tx("receive", 40, 28, { itemId: "m" })];
+  const p = plan([beans, milk], history);
+  assert.deepEqual([p.order.map((r) => [r.item.name, r.order, r.basis]), p.learning], [[["Beans", 40, "target"]], true]);
+  assert.equal(p.atRisk.units, 0, "nobody knows yet how fast the milk goes");
+  assert.deepEqual(P.actions(p, NOW, S.normalizeSettings({})).map((a) => [a.kind, a.item.name]), [["low", "Beans"]]);
+  assert.equal(P.needs(p, S.normalizeSettings({}))[0].priority, "high");
+});
+
+test("something nobody has taken yet is only called waste once there has been time to take it", () => {
+  const corn = item({ lots: [{ expires: ago(-20), quantity: 40 }] });
+  const other = (d) => tx("distribute", -1, d, { itemId: "x" });
+  const early = plan([corn], [tx("receive", 40, 8), other(1), other(8)]);
+  assert.equal(early.atRisk.units, 0);
+  const later = plan([corn], [tx("receive", 40, 30), other(1), other(8), other(15), other(22), other(29)]);
+  assert.equal(later.atRisk.units, 40);
+});
+
+test("a slow item that is out is still on the list", () => {
+  const formula = item({ name: "Infant formula", quantity: 0, par: 20 });
+  const history = [tx("receive", 4, 57), ...[50, 36, 22, 8].map((d) => tx("distribute", -1, d))];
+  const list = P.actions(plan([formula], history), NOW, S.normalizeSettings({}));
+  assert.deepEqual(list.map((a) => a.kind), ["low"]);
+});
+
+test("weeks when the only stock was past its use-by date say nothing about demand", () => {
+  const milk = { ...item({ name: "Milk", dateType: "use-by", quantity: 0 }) };
+  const dated = (type, delta, d, expires) => tx(type, delta, d, { lots: [{ expires, delta }] });
+  const old = ago(15); // the last cartons went out of date 15 days ago and were thrown out yesterday
+  const history = [
+    dated("receive", 76, 60, old),
+    ...[58, 51, 44, 37, 30, 23, 16].map((d) => dated("distribute", -10, d, old)),
+    dated("discard", -6, 1, old),
+    ...[2, 9].map((d) => tx("distribute", -5, d, { itemId: "x" })), // the pantry was open, for other things
+  ];
+  const [r] = plan([milk], history).rows;
+  assert.deepEqual(r.forecast.series.slice(-2), [null, null]);
+  near(r.forecast.perWeek, 10, 0.01);
+});
+

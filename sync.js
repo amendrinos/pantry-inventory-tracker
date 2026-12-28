@@ -20,7 +20,9 @@
 })(typeof self !== "undefined" ? self : this, function (L, G, S) {
   "use strict";
 
-  const PATCH_VERSION = 1;
+  // 2: items can carry nutrition label numbers, and settings the weeks to plan for (app version 3.0.0).
+  // A phone that only knows an older version asks for a reload, so nothing is quietly dropped.
+  const PATCH_VERSION = 2;
   const FIELDS = ["name", "category", "unit", "par", "dateType", "location", "notes", "lbsPerUnit", "barcodes", "countedAt", "uncounted", "nutrition"];
   // lastBackupAt stays on each device: a backup saved on one phone isn't on the others.
   const SHARED_SETTINGS = ["pantryName", "contactName", "contactInfo", "soonDays", "watchDays", "lowStockRatio", "coverWeeks"];
@@ -174,7 +176,7 @@
    * `by` is the account the storage service says it came from, never what the patch claims.
    */
   function cleanPatch(raw, by) {
-    if (!raw || typeof raw !== "object" || raw.v !== PATCH_VERSION || !isStamp(raw.at)) return null;
+    if (!raw || typeof raw !== "object" || !(raw.v >= 1 && raw.v <= PATCH_VERSION) || !isStamp(raw.at)) return null;
     const entries = (o) => Object.entries(o && typeof o === "object" && !Array.isArray(o) ? o : {}).filter(([k, v]) => k.length <= 40 && k !== "__proto__" && v !== undefined);
     const p = { v: PATCH_VERSION, at: raw.at, items: {}, tx: [], txDel: [], txBack: [], bags: {}, settings: {}, by: String(by || "") };
     if (raw.start) p.start = 1;

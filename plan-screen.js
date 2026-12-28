@@ -72,6 +72,11 @@
       }
     });
     $("#order-print").addEventListener("click", () => {
+      // The whole list goes on paper, whatever is folded away on the screen.
+      const was = showAll;
+      showAll = true;
+      renderOrder(ctx.plan());
+      root.addEventListener("afterprint", () => ((showAll = was), renderOrder(ctx.plan())), { once: true });
       document.body.dataset.print = "order";
       root.print();
     });
