@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <!-- No outside scripts. The page can only talk to the three Google addresses team sharing uses, and does so
-       only after someone signs in. With team-config.js empty, connect-src has to be 'none'. -->
+  <!-- No outside scripts. The page can only talk to Claude's address, and only after someone pastes their own key,
+       and to the three Google addresses team sharing uses, and only after someone signs in. -->
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+        content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src https://api.anthropic.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="description" content="Free, private inventory tracker for small food pantries.">
   <meta name="theme-color" content="#0f3526">
@@ -37,6 +37,7 @@
     <symbol id="i-mail" viewBox="0 0 24 24"><path d="M4 6h16v12H4zM4 7l8 6 8-6"/></symbol>
     <symbol id="i-team" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M15.5 4.9a3.5 3.5 0 0 1 0 6.2M18 14.6c2.2.8 3.5 2.8 3.5 5.4"/></symbol>
     <symbol id="i-plan" viewBox="0 0 24 24"><path d="M4 19 10 12l4 3.5L20 7M15.5 7H20v4.5"/></symbol>
+    <symbol id="i-ask" viewBox="0 0 24 24"><path d="M4 5h16v11h-8l-5 4v-4H4zM8 9h8M8 12h5"/></symbol>
     <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.6v.2"/></symbol>
     <symbol id="i-lock" viewBox="0 0 24 24"><path d="M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3"/></symbol>
     <symbol id="i-bag" viewBox="0 0 24 24"><path d="M5 9h14l-1.4 11H6.4L5 9ZM8 9l2-5M16 9l-2-5M10 13v3M14 13v3"/></symbol>
@@ -46,6 +47,7 @@
   <a class="skip" href="#main">Skip to content</a>
   <header class="topbar">
     <div class="brandline">
+      <img class="mark-img" src="icons/icon-192.png" alt="" width="44" height="44">
       <h1 id="pantry-title">Pantry Inventory Tracker</h1>
       <a id="team-chip" class="teamchip" href="#team" hidden></a>
     </div>
@@ -56,6 +58,7 @@
       <a class="tab" data-tab="inventory" href="#inventory"><svg class="icon" aria-hidden="true"><use href="#i-shelf"/></svg>Inventory</a>
       <a class="tab wide-only" data-tab="reports" href="#reports"><svg class="icon" aria-hidden="true"><use href="#i-chart"/></svg>Reports</a>
       <a class="tab wide-only" data-tab="donations" href="#donations"><svg class="icon" aria-hidden="true"><use href="#i-mail"/></svg>Ask for donations</a>
+      <a class="tab wide-only" data-tab="assistant" href="#assistant"><svg class="icon" aria-hidden="true"><use href="#i-ask"/></svg>Ask Claude</a>
       <a class="tab wide-only" data-tab="team" href="#team" hidden><svg class="icon" aria-hidden="true"><use href="#i-team"/></svg>Team</a>
       <a class="tab wide-only" data-tab="settings" href="#settings"><svg class="icon" aria-hidden="true"><use href="#i-gear"/></svg>Settings</a>
       <a class="tab wide-only" data-tab="how" href="#how"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg>How it works</a>
@@ -114,9 +117,7 @@
             <button type="button" class="link more-btn" id="todo-more" hidden></button>
           </div>
           <div class="tiles side" id="figures"></div>
-        </div>
-        <div class="grid2" id="home-charts">
-          <div class="box">
+          <div class="box" id="flow-box">
             <h2>Food in and out, by week</h2>
             <p class="hint" id="flow-say"></p>
             <div id="flow-chart"></div>
@@ -125,10 +126,10 @@
             <div class="toolbar"><h2>What runs out first</h2><a href="#plan">Open the plan</a></div>
             <div id="lasting-list"></div>
           </div>
-        </div>
-        <div class="box" id="recent-box">
-          <div class="toolbar"><h2>Latest activity</h2><a href="#reports" id="see-history">See all</a></div>
-          <ul class="history" id="recent-list"></ul>
+          <div class="box" id="recent-box">
+            <div class="toolbar"><h2>Latest activity</h2><a href="#reports" id="see-history">See all</a></div>
+            <ul class="history" id="recent-list"></ul>
+          </div>
         </div>
       </div>
     </section>
@@ -180,15 +181,12 @@
         <div class="box" id="waste-box">
           <h2>What won't be used in time</h2>
           <p id="waste-say" class="say"></p>
-          <div id="waste-detail">
+          <div id="waste-detail" class="beside">
             <div id="waste-chart"></div>
-            <details>
-              <summary>Show each item</summary>
-              <table class="stack">
-                <thead><tr><th scope="col">Item</th><th scope="col">Date</th><th scope="col">With that date</th><th scope="col">Likely left</th></tr></thead>
-                <tbody id="waste-body"></tbody>
-              </table>
-            </details>
+            <table>
+              <thead><tr><th scope="col">Item</th><th scope="col">Date</th><th scope="col">Likely left</th></tr></thead>
+              <tbody id="waste-body"></tbody>
+            </table>
           </div>
         </div>
         <div class="grid2">
@@ -390,14 +388,15 @@
         <div class="actions">
           <button id="regen" type="button">Rebuild draft</button>
           <button id="copy-draft" type="button" class="primary">Copy draft</button>
+          <button id="ai-letter" type="button" hidden>Rewrite with Claude</button>
           <button id="copy-prompt" type="button">Copy "polish with Claude" prompt</button>
           <span id="copy-status" role="status" aria-live="polite" class="hint"></span>
         </div>
         <details>
           <summary>How the AI step works</summary>
-          <p>The draft above is written by a fixed template, so it works offline. To make it warmer or tailor it,
-            copy the prompt and paste it into Claude. The prompt contains only shortfalls and the pantry's public
-            details. It never includes anything about the people the pantry serves. Always read the result before sending.</p>
+          <p>The draft above is written by a fixed template, so it works offline. To make it warmer,
+            <a href="#assistant">connect Claude</a> and it is rewritten here, or copy the prompt and paste it into Claude yourself.
+            Either way Claude gets only the shortfalls and the pantry's public details. Always read the result before sending.</p>
         </details>
       </div>
     </section>
@@ -502,6 +501,65 @@
       <div id="team-more"></div>
     </section>
 
+    <!-- ASK CLAUDE -->
+    <section id="assistant" class="panel" aria-labelledby="ai-h" hidden>
+      <div class="pagehead">
+        <div><h2 id="ai-h">Ask Claude</h2><p class="hint">Optional. The rest of the tracker works without it.</p></div>
+      </div>
+      <div id="ai-connect">
+        <div class="box">
+          <ul class="points three">
+            <li><svg class="icon" aria-hidden="true"><use href="#i-ask"/></svg><h3>Ask in plain words</h3><p>“What should we give out first?” Claude looks it up in your shelves and history, and shows where it looked.</p></li>
+            <li><svg class="icon" aria-hidden="true"><use href="#i-scan"/></svg><h3>Read a delivery</h3><p>Photograph the slip or the shelf, or paste the email. You get a list to check before anything is saved.</p></li>
+            <li><svg class="icon" aria-hidden="true"><use href="#i-mail"/></svg><h3>Write a warmer request</h3><p>It rewrites your donation letter from the real numbers, and points out any it left out.</p></li>
+          </ul>
+        </div>
+        <div class="box">
+          <h2>Connect your Claude account</h2>
+          <form id="ai-key-form" autocomplete="off">
+            <label class="block">Claude API key
+              <input id="ai-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="300" placeholder="sk-ant-…">
+            </label>
+            <p id="ai-key-status" class="status" role="status"></p>
+            <div class="actions"><button type="submit" class="primary" id="ai-connect-btn">Connect</button><a href="https://platform.claude.com/settings/keys" rel="noopener noreferrer" target="_blank">Get a key in the Claude Console</a></div>
+          </form>
+          <p class="hint gap">The key is kept only until this page is closed or reloaded. It is never saved, shared with your team or put in a backup. Anthropic bills your account for each answer, and the cost is shown under it. Set a spending limit in the Console before you start.</p>
+        </div>
+      </div>
+      <div id="ai-on" hidden>
+        <div class="box">
+          <ul id="ai-chat" class="chat"></ul>
+          <div id="ai-examples" class="chips"></div>
+          <form id="ai-ask-form" autocomplete="off">
+            <label class="block">Your question
+              <textarea id="ai-question" rows="2" maxlength="2000"></textarea>
+            </label>
+            <div class="actions"><button type="submit" class="primary" id="ai-ask">Ask</button><span id="ai-status" class="status" role="status"></span></div>
+          </form>
+        </div>
+        <div class="box">
+          <h2>Read a delivery</h2>
+          <form id="ai-delivery-form" autocomplete="off">
+            <div class="actions"><label class="filebtn">Choose or take a photo<input type="file" id="ai-photo" accept="image/*"></label><span id="ai-photo-name" class="hint"></span></div>
+            <label class="block">Or paste the list or email
+              <textarea id="ai-delivery" rows="4" maxlength="20000"></textarea>
+            </label>
+            <div class="actions"><button type="submit" class="primary" id="ai-read">Read it</button><span id="ai-delivery-status" class="status" role="status"></span></div>
+          </form>
+        </div>
+        <div class="actions"><button type="button" id="ai-forget">Forget my key</button></div>
+      </div>
+      <details class="gap">
+        <summary>What Claude sees, and what it can do</summary>
+        <ul>
+          <li>It sees your question and what it looks up to answer it: item names, amounts, dates, shelves and totals. It sees the photo or list you give it.</li>
+          <li>It doesn't see your notes or your team's names. The tracker has no names of the people you serve, so there are none to send. Please don't type any.</li>
+          <li>It can't change anything. It has four ways to look things up and none to edit. A delivery it reads goes on the Food in list, and nothing is saved until you press Save.</li>
+          <li>It goes straight from this page to Anthropic, which keeps it for 30 days. No other server is involved.</li>
+        </ul>
+      </details>
+    </section>
+
     <!-- HOW IT WORKS -->
     <section id="how" class="panel" aria-labelledby="how-h" hidden>
       <article class="article">
@@ -524,6 +582,9 @@
         <h3>How food is ranked</h3>
         <p>The ranks follow the <a href="https://healthyeatingresearch.org/research/healthy-eating-research-nutrition-guidelines-for-the-charitable-food-system/" rel="noopener noreferrer">Healthy Eating Research Nutrition Guidelines for the Charitable Food System</a> (2020), which Feeding America adopted. A food is “choose often”, “choose sometimes” or “choose rarely”, going by the worst of its saturated fat, sodium and sugar per serving. Grains need a whole grain first to be “choose often”, and desserts are always “choose rarely”. Nothing is ranked until someone copies the numbers from its label. Plant-based milks aren't covered here yet.</p>
 
+        <h3>What Claude does here</h3>
+        <p>The forecasts, plans and ranks are ordinary code, and work the same with no AI at all. <a href="#assistant">Ask Claude</a> is a separate, optional layer on top. Claude gets four tools that read the inventory and none that change it, is told to take every number from them, and lists what it looked at under each answer. It can still be wrong, so check anything that matters.</p>
+
         <h3>How it protects people</h3>
         <ul>
           <li><strong>It doesn't collect who they are.</strong> There is no field for a client's name, address or anything else about them. A visit is a date, some food and, if you want, the size of the household.</li>
@@ -543,7 +604,7 @@
         <ul>
           <li>Schwartz M, Levi R, Lott M, Arm K, Seligman H. <em>Healthy Eating Research Nutrition Guidelines for the Charitable Food System.</em> Healthy Eating Research, 2020.</li>
           <li>Teunter RH, Syntetos AA, Babai MZ. Intermittent demand: linking forecasting to inventory obsolescence. <em>European Journal of Operational Research</em> 214(3), 2011.</li>
-          <li>Feeding America. <a href="https://www.feedingamerica.org/ways-to-give/faq/about-our-claims" rel="noopener noreferrer">How we got the map data and our claims</a>: 1.2 pounds of food is one meal.</li>
+          <li>Feeding America. <a href="https://www.feedingamerica.org/ways-to-give/faq/about-our-claims" rel="noopener noreferrer">About our claims</a>: 1.2 pounds of food is one meal.</li>
           <li>USDA. <a href="https://www.myplate.gov/" rel="noopener noreferrer">MyPlate</a>, for the starting mix of a bag.</li>
         </ul>
         <p><a href="https://github.com/amendrinos/pantry-inventory-tracker" rel="noopener noreferrer">Read the code and the design decisions on GitHub</a>.</p>
@@ -554,6 +615,7 @@
     <section id="more" class="panel" aria-labelledby="more-h" hidden>
       <h2 id="more-h">More</h2>
       <div class="box menu">
+        <a href="#assistant"><svg class="icon" aria-hidden="true"><use href="#i-ask"/></svg><span><strong>Ask Claude</strong><small>Questions in plain words, and deliveries from a photo</small></span></a>
         <a href="#reports"><svg class="icon" aria-hidden="true"><use href="#i-chart"/></svg><span><strong>Reports</strong><small>Meals, households, waste and nutrition for any period</small></span></a>
         <a class="team-link" href="#team" hidden><svg class="icon" aria-hidden="true"><use href="#i-team"/></svg><span><strong>Share with your team</strong><small>Everyone's phone, one inventory</small></span></a>
         <a href="#donations"><svg class="icon" aria-hidden="true"><use href="#i-mail"/></svg><span><strong>Ask for donations</strong><small>A request written from what you're short on</small></span></a>
@@ -672,6 +734,8 @@
   <script src="log-screen.js?v=3.0.0"></script>
   <script src="setup-screen.js?v=3.0.0"></script>
   <script src="team-screen.js?v=3.0.0"></script>
+  <script src="assistant.js?v=3.0.0"></script>
+  <script src="assistant-screen.js?v=3.0.0"></script>
   <script src="home-screen.js?v=3.0.0"></script>
   <script src="plan-screen.js?v=3.0.0"></script>
   <script src="reports-screen.js?v=3.0.0"></script>

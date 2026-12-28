@@ -20,7 +20,7 @@ const TYPES = {
 const ALLOWED = new Set([
   "/index.html", "/styles.css", "/manifest.webmanifest", "/sw.js",
   "/nutrition.js", "/logic.js", "/ledger.js", "/forecast.js", "/plan.js", "/storage.js", "/catalog.js", "/quicklog.js", "/sample-data.js",
-  "/setup.js", "/sync.js", "/vault.js", "/auth.js", "/cloud.js", "/team-config.js", "/team.js", "/ui.js", "/charts.js", "/scan.js", "/log-screen.js", "/setup-screen.js", "/team-screen.js", "/home-screen.js", "/plan-screen.js", "/reports-screen.js", "/app.js", "/vendor/zxing.min.js",
+  "/setup.js", "/sync.js", "/vault.js", "/auth.js", "/cloud.js", "/team-config.js", "/team.js", "/ui.js", "/charts.js", "/scan.js", "/log-screen.js", "/setup-screen.js", "/team-screen.js", "/assistant.js", "/assistant-screen.js", "/home-screen.js", "/plan-screen.js", "/reports-screen.js", "/app.js", "/vendor/zxing.min.js", "/vendor/anthropic-sdk.min.js",
   "/fonts/bricolage-grotesque.woff2", "/fonts/figtree.woff2",
   "/icons/icon-180.png", "/icons/icon-192.png", "/icons/icon-512.png",
   "/docs/screenshot-phone.png", "/docs/screenshot-inventory.png", "/docs/screenshot-reports.png",

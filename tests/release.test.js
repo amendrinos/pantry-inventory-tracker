@@ -28,7 +28,7 @@ test("no script uses a regular expression that older iPhones can't load", () => 
   for (const [, file] of read("index.html").matchAll(/src="([\w-]+\.js)/g)) assert.doesNotMatch(read(file), /\(\?<[=!]/, file);
 });
 
-test("with sharing off the page can't talk to anything, and with it on only to Google's three addresses", () => {
+test("the page can only talk to Claude, and to Google's three addresses if sharing is on", () => {
   const config = {};
   require("node:vm").runInNewContext(read("team-config.js"), { self: config });
   const { projectId, apiKey } = config.PantryTeamConfig;
@@ -37,5 +37,5 @@ test("with sharing off the page can't talk to anything, and with it on only to G
   const allowed = csp.match(/connect-src ([^;]*);/)[1];
   const { ACCOUNTS, TOKENS } = require("../auth.js");
   const { HOST } = require("../cloud.js");
-  assert.equal(allowed, projectId ? [HOST, ACCOUNTS, TOKENS].join(" ") : "'none'");
+  assert.equal(allowed, ["https://api.anthropic.com", ...(projectId ? [HOST, ACCOUNTS, TOKENS] : [])].join(" "));
 });

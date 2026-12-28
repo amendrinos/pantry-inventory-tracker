@@ -107,7 +107,7 @@
         ? "Nothing on the shelves fits a bag yet."
         : [
             `About ${fmtNum(Math.round(bags.lbsEach))} lbs in each bag.`,
-            bags.atRisk ? `This uses ${fmtNum(bags.saved)} of the ${fmtNum(bags.atRisk)} items that would otherwise pass their date.` : "",
+            bags.atRisk ? `${fmtNum(bags.saved)} of the items in them would otherwise pass their date.` : "",
             bags.filled < n ? `There's food for only ${fmtNum(bags.filled)} of ${fmtNum(n)} bags.` : "",
           ].filter(Boolean).join(" ");
       $("#bag-say").textContent = summary;
@@ -125,7 +125,7 @@
               null,
               ...v.lines.map((l) => {
                 const r = risk.get(l.item.id);
-                return el("li", null, el("b", { text: fmtNum(l.quantity) }), el("span", { text: l.item.name }), r ? el("span", { class: "badge soon", text: `dates ${H.shortDate(r.expires)}` }) : null);
+                return el("li", null, el("b", { text: fmtNum(l.quantity) }), el("span", { text: l.item.name }), r ? el("span", { class: "badge soon", text: `by ${H.shortDate(r.expires)}` }) : null);
               })
             ),
             Object.keys(v.short).length ? el("p", { class: "short", text: `Short of ${Object.entries(v.short).map(([g, q]) => `${q} ${groupName[g]}`).join(", ")}` }) : null
@@ -164,7 +164,7 @@
       fill($("#waste-chart"), rows.length ? H.wasteChart(plan) : null);
       fill(
         $("#waste-body"),
-        rows.map(({ r, l }) => el("tr", null, el("th", { scope: "row", text: r.item.name }), el("td", { "data-label": "Date", text: H.shortDate(l.expires) }), el("td", { "data-label": "With that date", text: `${fmtNum(l.quantity)} ${r.item.unit}` }), el("td", { "data-label": "Likely left", text: `${fmtNum(Math.round(l.left))}` })))
+        rows.map(({ r, l }) => el("tr", null, el("th", { scope: "row" }, el("button", { type: "button", class: "namelink", text: r.item.name, onclick: () => ctx.openItem(r.item.id) })), el("td", { text: H.shortDate(l.expires) }), el("td", null, el("b", { text: fmtNum(Math.max(1, Math.round(l.left))) }), ` of ${fmtNum(l.quantity)} ${r.item.unit}`)))
       );
     }
 

@@ -30,8 +30,8 @@
         return {
           icon: "out",
           tone: "warn",
-          title: `Give out ${count(Math.ceil(a.extra), item.unit)} more ${item.name} by ${shortDate(a.lot.expires)}`,
-          why: `${fmtNum(a.lot.quantity)} ${a.lot.quantity === 1 ? "has" : "have"} that date, and only ${fmtNum(Math.round(a.lot.quantity - a.extra))} will go by then at ${per(rate)} a week.`,
+          title: `Give out ${fmtNum(Math.ceil(a.extra))} more ${item.unit} of ${item.name} by ${shortDate(a.lot.expires)}`,
+          why: `Of the ${count(a.lot.quantity, item.unit)} with that date, only about ${fmtNum(Math.round(a.lot.quantity - a.extra))} will go by then. ${per(rate)[0].toUpperCase()}${per(rate).slice(1)} a week go out.`,
           save: item.lbsPerUnit && item.category !== "Hygiene & household" ? P.meals(a.extra * item.lbsPerUnit) : 0,
         };
       case "ask":
@@ -56,8 +56,7 @@
       "li",
       { class: `todo-item t-${d.tone}`, "data-kind": a.kind },
       el("span", { class: "todo-icon" }, icon(d.icon)),
-      el("div", { class: "todo-text" }, button?.name ? el("button", { type: "button", class: "namelink", text: d.title, onclick: button.name }) : el("strong", { text: d.title }), el("p", { text: d.why })),
-      d.save >= 2 ? el("span", { class: "save", text: `${fmtNum(d.save)} meals` }) : null,
+      el("div", { class: "todo-text" }, button?.name ? el("button", { type: "button", class: "namelink", text: d.title, onclick: button.name }) : el("strong", { text: d.title }), el("p", null, d.why, d.save >= 2 ? el("span", { class: "save", text: `Worth ${fmtNum(d.save)} meals` }) : null)),
       button?.act || null
     );
   }
@@ -137,8 +136,9 @@
       const list = P.actions(plan, now, data.settings);
 
       $("#today-date").textContent = now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
-      const urgent = list.filter((a) => ["remove", "push", "ask", "check"].includes(a.kind)).length;
-      $("#home-h").textContent = urgent ? `${plural(urgent, "thing")} need${urgent === 1 ? "s" : ""} attention` : "Everything is in good shape";
+      // What can't wait a week. The rest is on the list, but it isn't news.
+      const urgent = list.filter((a) => ["remove", "check"].includes(a.kind) || (["push", "ask", "use"].includes(a.kind) && a.days <= 7) || (a.kind === "low" && a.row.usable <= 0)).length;
+      $("#home-h").textContent = urgent ? `${plural(urgent, "thing")} to do this week` : list.length ? "Nothing urgent this week" : "Everything is in good shape";
 
       fill(
         $("#todo-list"),
@@ -181,9 +181,10 @@
         history ? null : el("p", { class: "hint", text: "Log hand-outs for three weeks and this page starts telling you what will run out and what won't be used in time." })
       );
 
-      const charts = $("#home-charts");
-      charts.hidden = !data.transactions.some((t) => t.type === "receive" || t.type === "distribute");
-      if (!charts.hidden) {
+      const moved = data.transactions.some((t) => t.type === "receive" || t.type === "distribute");
+      $("#flow-box").hidden = !moved;
+      $("#lasting").hidden = true;
+      if (moved) {
         const came = sum(-4, undefined, "in");
         const went = sum(-4, undefined, "out");
         const gap = went ? (came - went) / went : 0;
@@ -200,7 +201,7 @@
         );
       }
       $("#recent-box").hidden = !data.transactions.length;
-      fill($("#recent-list"), root.PantryLedger.groupHistory(data.transactions).slice(0, 4).map(ctx.historyRow));
+      fill($("#recent-list"), root.PantryLedger.groupHistory(data.transactions).slice(0, 2).map(ctx.historyRow));
     }
     return { render };
   }

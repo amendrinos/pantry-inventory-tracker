@@ -223,7 +223,7 @@
   const dateWords = (item, expires) => `${item.dateType === "use-by" ? "use by" : "best by"} ${fmtDate(expires)}`;
 
   // ---------- screens ----------
-  const PANELS = ["home", "plan", "log", "inventory", "reports", "donations", "settings", "setup", "team", "how", "more"];
+  const PANELS = ["home", "plan", "log", "inventory", "reports", "donations", "settings", "setup", "team", "assistant", "how", "more"];
   const LOG_MODES = ["receive", "handout", "count", "discard"];
   // Links from before the Log screen existed still work.
   const OLD_NAMES = { dashboard: "home", stock: "receive" };
@@ -242,13 +242,14 @@
     const mode = LOG_MODES.includes(name) ? name : name === "log" ? log.mode() : "";
     current = mode ? "log" : PANELS.includes(name) ? name : "home";
     document.querySelectorAll(".panel").forEach((p) => (p.hidden = p.id !== current));
-    const underMore = ["reports", "donations", "settings", "setup", "team", "how"].includes(current);
+    const underMore = ["reports", "donations", "settings", "setup", "team", "assistant", "how"].includes(current);
     document.querySelectorAll(".tab").forEach((t) => {
       const on = t.dataset.tab === current;
       if (on) t.setAttribute("aria-current", "page");
       else t.removeAttribute("aria-current");
       t.classList.toggle("parent", t.dataset.tab === "more" && underMore);
     });
+    dress();
     if (current === "donations") renderDonations(true);
     if (mode) log.show(mode);
     else render();
@@ -257,6 +258,8 @@
       $("#main").focus({ preventScroll: true });
     }
   }
+  /** Someone new gets a front page across the whole window, with the menu along the top. */
+  const dress = () => document.body.classList.toggle("fresh", current === "home" && !state.data.items.length);
   /** Go to a screen, and optionally to one part of it. */
   function go(name, part) {
     if (location.hash === "#" + name) show(name, true);
@@ -367,7 +370,7 @@
   }
 
   // ---------- history ----------
-  const HISTORY_PAGE = 20;
+  const HISTORY_PAGE = 10;
   let historyLimit = HISTORY_PAGE;
   const EVENT = {
     receive: { title: "Food in", icon: "in", cls: "m-receive" },
@@ -492,6 +495,7 @@
       return (by === "location" ? a.location.localeCompare(b.location, undefined, { numeric: true }) : 0) || a.name.localeCompare(b.name);
     });
 
+    const lasts = new Map(plan().rows.filter((r) => r.basis === "use" && r.forecast.weeks >= 3 && r.usable > 0 && r.days < 120).map((r) => [r.item.id, r.days]));
     const out = [];
     let list = null;
     let group = null;
@@ -517,11 +521,13 @@
               el("strong", { text: i.name }),
               " ",
               ...badges(i),
+              window.PantryPlanScreen.rankBadge(i),
               el("span", {
                 class: "meta",
                 text: [by === "location" ? i.category : i.location, i.expires ? dateWords(i, i.expires) + (extra > 0 ? ` and ${plural(extra, "other date")}` : "") : "", i.notes].filter(Boolean).join(" · "),
               })
             ),
+            lasts.has(i.id) ? el("span", { class: `itemrow-lasts${lasts.get(i.id) <= 7 ? " stop" : lasts.get(i.id) <= 14 ? " warn" : ""}` }, "Lasts ", el("b", { text: lasts.get(i.id) < 1 ? "under a day" : lasts.get(i.id) < 21 ? plural(Math.floor(lasts.get(i.id)), "day") : plural(Math.floor(lasts.get(i.id) / 7), "week") })) : null,
             el("span", { class: "itemrow-qty" }, el("b", { text: fmtNum(i.quantity) }), el("small", { text: i.unit })),
             icon("chevron")
           )
@@ -865,6 +871,13 @@
   const home = window.PantryHomeScreen.create(screenTools);
   const planScreen = window.PantryPlanScreen.create(screenTools);
   const reports = window.PantryReportsScreen.create(screenTools);
+  const assistant = window.PantryAssistantScreen.create({
+    ...screenTools,
+    fillDelivery(lines, dropped) {
+      log.fill("receive", lines, dropped);
+      go("receive");
+    },
+  });
 
   // ---------- donations ----------
   $("#audience-select").replaceChildren(...Object.entries(L.AUDIENCES).map(([k, a]) => el("option", { value: k, text: a.label })));
@@ -897,6 +910,8 @@
       ],
       "Nothing is running short right now."
     );
+    $("#ai-letter").hidden = !assistant.on();
+    $("#copy-prompt").hidden = assistant.on();
     if (rebuildDraft) $("#draft").value = L.draftDonationRequest(needs, draftOptions());
   }
   donationForm.addEventListener("change", () => renderDonations(true));
@@ -914,6 +929,23 @@
     setTimeout(() => (status.textContent = ""), 5000);
   }
   $("#copy-draft").addEventListener("click", () => copy($("#draft").value, "Draft"));
+  $("#ai-letter").addEventListener("click", async () => {
+    const box = $("#draft");
+    const button = $("#ai-letter");
+    const draft = box.value;
+    button.disabled = true;
+    flash($("#copy-status"), "Rewriting…");
+    try {
+      const r = await assistant.letter(L.buildClaudePrompt(currentNeeds(), draft, draftOptions()), draft);
+      // Someone may have kept typing while they waited. Their words win.
+      if (box.value === draft) box.value = r.text;
+      flash($("#copy-status"), box.value === r.text ? r.note : "You changed the draft while waiting, so it was left as it is.");
+    } catch (e) {
+      flash($("#copy-status"), e.message, "error");
+    } finally {
+      button.disabled = false;
+    }
+  });
   $("#copy-prompt").addEventListener("click", () => copy(L.buildClaudePrompt(currentNeeds(), $("#draft").value, draftOptions()), "Claude prompt"));
 
   // ---------- settings & data ----------
@@ -1141,8 +1173,10 @@
   // ---------- drawing ----------
   /** Redraw the screen that is showing. The others are drawn when they are opened. */
   function render() {
+    dress();
     if (current === "home") home.render();
     else if (current === "plan") planScreen.render();
+    else if (current === "assistant") assistant.render();
     else if (current === "log") log.render();
     else if (current === "inventory") renderInventory();
     else if (current === "reports") {

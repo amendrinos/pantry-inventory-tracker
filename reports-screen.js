@@ -12,7 +12,7 @@
   const H = root.PantryHomeScreen;
   const { $, el, fill, fmtNum, plural, fmtDate, download } = root.PantryUI;
 
-  const pct = (v) => (v > 0 && v < 0.01 ? "under 1%" : `${Math.round(v * 100)}%`);
+  const pct = (v) => (v > 0 && v < 0.01 ? "Under 1%" : `${Math.round(v * 100)}%`);
   const DAY = 86400000;
 
   function create(ctx) {
@@ -119,7 +119,7 @@
     function delta(now, was) {
       if (was == null || !was) return "";
       const c = Math.round(((now - was) / was) * 100);
-      return c === 0 ? "same as the period before" : `${c > 0 ? "up" : "down"} ${Math.abs(c)}% on the period before`;
+      return c === 0 ? "Same as the period before" : `${c > 0 ? "Up" : "Down"} ${Math.abs(c)}% on the period before`;
     }
 
     function drawFlow(transactions, r) {
@@ -157,8 +157,9 @@
       const lbs = rows.some((x) => x.lbs);
       const val = (x) => (lbs ? x.lbs : x.quantity);
       const list = [...rows].sort((a, b) => val(b) - val(a)).filter((x) => val(x) > 0);
-      const shown = list.slice(0, 7).map((x) => ({ name: x.key, value: val(x), text: `${fmtNum(Math.round(val(x)))}${lbs ? " lbs" : ""}`, cls }));
-      const rest = list.slice(7).reduce((n, x) => n + val(x), 0);
+      const top = list.length <= 11 ? 11 : 10;
+      const shown = list.slice(0, top).map((x) => ({ name: x.key, value: val(x), text: `${fmtNum(Math.round(val(x)))}${lbs ? " lbs" : ""}`, cls }));
+      const rest = list.slice(top).reduce((n, x) => n + val(x), 0);
       if (rest) shown.push({ name: "Everything else", value: rest, text: `${fmtNum(Math.round(rest))}${lbs ? " lbs" : ""}`, cls: "s-quiet" });
       fill(host, shown.length ? C.bars(shown) : el("p", { class: "hint", text: emptyText }));
     }
@@ -190,15 +191,14 @@
       $("#hero-num").textContent = fmtNum(lbs ? P.meals(lbs) : r.distributed.quantity);
       $("#hero-what").textContent = lbs ? "meals' worth of food handed out" : "items handed out";
       fill($("#hero-say"), takeaways(r, prev, ranks).map((t) => el("li", { text: t })));
-      const card = (num, label, note) => el("div", { class: "card tile" }, el("div", { class: "lbl tile-label", text: label }), el("div", { class: "num tile-value" }, el("b", { text: num })), note ? el("div", { class: "tile-note", text: note }) : null);
+      const card = (num, label, note) => el("div", { class: "card tile" }, el("div", { class: "lbl tile-label", text: label }), el("div", { class: "num tile-value" }, el("b", { text: num })), ...note.filter(Boolean).map((t) => el("div", { class: "tile-note", text: t })));
       const weight = (x) => (x.lbs ? `${fmtNum(Math.round(x.lbs))} lbs` : "");
-      const notes = (...x) => x.filter(Boolean).join(", ");
       fill(
         $("#report-cards"),
-        card(fmtNum(r.distributed.visits), "Household visits", notes(r.distributed.people ? `${fmtNum(r.distributed.people)} people${r.distributed.visitsWithSize < r.distributed.visits ? " where given" : ""}` : "", delta(r.distributed.visits, prev?.distributed.visits))),
-        card(fmtNum(r.distributed.quantity), "Items handed out", notes(weight(r.distributed), delta(r.distributed.quantity, prev?.distributed.quantity))),
-        card(fmtNum(r.received.quantity), "Items received", notes(weight(r.received), delta(r.received.quantity, prev?.received.quantity))),
-        card(fmtNum(r.discarded.quantity), "Items thrown out", notes(weight(r.discarded), delta(r.discarded.quantity, prev?.discarded.quantity)))
+        card(fmtNum(r.distributed.visits), "Household visits", [r.distributed.people ? `${r.distributed.visitsWithSize < r.distributed.visits ? "At least " : ""}${fmtNum(r.distributed.people)} people` : "", delta(r.distributed.visits, prev?.distributed.visits)]),
+        card(fmtNum(r.distributed.quantity), "Items handed out", [weight(r.distributed), delta(r.distributed.quantity, prev?.distributed.quantity)]),
+        card(fmtNum(r.received.quantity), "Items received", [weight(r.received), delta(r.received.quantity, prev?.received.quantity)]),
+        card(fmtNum(r.discarded.quantity), "Items thrown out", [weight(r.discarded), delta(r.discarded.quantity, prev?.discarded.quantity)])
       );
       drawFlow(transactions, span);
       const n = (x) => fmtNum(x);
