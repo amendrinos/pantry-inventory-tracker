@@ -20,10 +20,12 @@
 })(typeof self !== "undefined" ? self : this, function (L, G, S) {
   "use strict";
 
-  const PATCH_VERSION = 1;
-  const FIELDS = ["name", "category", "unit", "par", "dateType", "location", "notes", "lbsPerUnit", "barcodes", "countedAt", "uncounted"];
+  // 2: items can carry nutrition label numbers, and settings the weeks to plan for (app version 3.0.0).
+  // A phone that only knows an older version asks for a reload, so nothing is quietly dropped.
+  const PATCH_VERSION = 2;
+  const FIELDS = ["name", "category", "unit", "par", "dateType", "location", "notes", "lbsPerUnit", "barcodes", "countedAt", "uncounted", "nutrition"];
   // lastBackupAt stays on each device: a backup saved on one phone isn't on the others.
-  const SHARED_SETTINGS = ["pantryName", "contactName", "contactInfo", "soonDays", "watchDays", "lowStockRatio"];
+  const SHARED_SETTINGS = ["pantryName", "contactName", "contactInfo", "soonDays", "watchDays", "lowStockRatio", "coverWeeks"];
   const STAMP = /^[0-9a-z]{9}-[0-9a-z]{3}-[0-9a-z]{6}$/;
   const LAST_MS = 4102444800000; // the year 2100: later than this is a broken clock
   const isStamp = (s) => typeof s === "string" && STAMP.test(s) && parseInt(s.slice(0, 9), 36) <= LAST_MS;
@@ -111,11 +113,11 @@
       if (!was) {
         e.add = 1;
         e.set = {};
-        for (const f of FIELDS) e.set[f] = item[f];
+        for (const f of FIELDS) if (item[f] !== undefined) e.set[f] = item[f];
         e.count = pairs(L.lotsOf(item));
       } else if (was !== item) {
         const set = {};
-        for (const f of FIELDS) if (!same(was[f], item[f])) set[f] = item[f];
+        for (const f of FIELDS) if (!same(was[f], item[f])) set[f] = item[f] ?? null; // null clears it on the other devices too
         if (Object.keys(set).length) e.set = set;
         const lots = new Map(pairs(L.lotsOf(item)));
         const wasLots = new Map(pairs(L.lotsOf(was)));
@@ -174,7 +176,7 @@
    * `by` is the account the storage service says it came from, never what the patch claims.
    */
   function cleanPatch(raw, by) {
-    if (!raw || typeof raw !== "object" || raw.v !== PATCH_VERSION || !isStamp(raw.at)) return null;
+    if (!raw || typeof raw !== "object" || !(raw.v >= 1 && raw.v <= PATCH_VERSION) || !isStamp(raw.at)) return null;
     const entries = (o) => Object.entries(o && typeof o === "object" && !Array.isArray(o) ? o : {}).filter(([k, v]) => k.length <= 40 && k !== "__proto__" && v !== undefined);
     const p = { v: PATCH_VERSION, at: raw.at, items: {}, tx: [], txDel: [], txBack: [], bags: {}, settings: {}, by: String(by || "") };
     if (raw.start) p.start = 1;

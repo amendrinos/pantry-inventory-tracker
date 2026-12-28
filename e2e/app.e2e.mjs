@@ -12,6 +12,8 @@ import { barcodeVideo } from "./barcode-video.mjs";
 const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
 const LAPTOP = { viewport: { width: 1200, height: 900 } };
 
+const SAMPLE = 44; // items in the sample pantry
+
 let server;
 let browser;
 let base;
@@ -97,7 +99,7 @@ describe("app", { concurrency: 3 }, () => {
     const { items } = await saved(page);
     assert.deepEqual(items.map((i) => [i.quantity, i.uncounted, i.lbsPerUnit]), [[24, false, 0.94], [0, false, 1]]);
     await open(page, "home");
-    assert.match(await page.textContent("#low-list"), /Peanut butter.*Out/);
+    assert.match(await page.textContent("#todo-list"), /Peanut butter \(16 oz\) is out/);
     assert.deepEqual(problems, []);
     await context.close();
   });
@@ -143,7 +145,7 @@ describe("app", { concurrency: 3 }, () => {
     const sent = await page.evaluate(() => navigator.clipboard.readText());
     assert.match(sent, /Pantry: Hope Pantry/);
     assert.match(sent, /A usual bag: 2 Canned corn/);
-    assert.equal((await saved(page)).items.length, 15, "nothing changes until the last button");
+    assert.equal((await saved(page)).items.length, SAMPLE, "nothing changes until the last button");
 
     await nextStep();
     assert.equal(await page.textContent("#setup-h"), "You're set up");
@@ -159,7 +161,7 @@ describe("app", { concurrency: 3 }, () => {
     assert.equal(await page.locator("main img").count(), 0);
 
     await page.click("#toast-undo");
-    assert.equal((await saved(page)).items.length, 15);
+    assert.equal((await saved(page)).items.length, SAMPLE);
     assert.equal(await page.textContent("#pantry-title"), "Sample Community Pantry");
     assert.equal(await page.textContent("#setup-h"), "Check your answers");
     await nextStep();
@@ -176,7 +178,7 @@ describe("app", { concurrency: 3 }, () => {
     await open(page, "settings");
     await page.click("#load-sample");
     await page.waitForSelector("#leave-sample");
-    assert.equal((await saved(page)).items.length, 16);
+    assert.equal((await saved(page)).items.length, SAMPLE + 1);
     await page.click("#leave-sample");
     const { items, transactions, bags } = await saved(page);
     assert.deepEqual(items.map((i) => i.name), ["Rice"]);
@@ -184,7 +186,7 @@ describe("app", { concurrency: 3 }, () => {
     assert.equal(bags.length, 0);
     assert.equal(await page.locator("#leave-sample").count(), 0);
     await page.click("#toast-undo");
-    assert.equal((await saved(page)).items.length, 16);
+    assert.equal((await saved(page)).items.length, SAMPLE + 1);
     assert.deepEqual(problems, []);
     await context.close();
   });
@@ -238,7 +240,7 @@ describe("app", { concurrency: 3 }, () => {
     // Report.
     await open(page, "reports");
     const cards = await page.locator("#report-cards .card").allTextContents();
-    for (const want of [/^1Household visits/, /^4People/, /^5Items handed out · 4\.\d+ lbs/, /^17Items received/, /^1Items thrown out · 2 lbs/]) {
+    for (const want of [/^Household visits1 ?4 people/, /^Items handed out5 ?\d lbs/, /^Items received17/, /^Items thrown out1 ?2 lbs/]) {
       assert.ok(cards.some((c) => want.test(c)), `${want} in ${cards.join("|")}`);
     }
     assert.match(await page.textContent("#by-source"), /Food drive/);
@@ -285,9 +287,9 @@ describe("app", { concurrency: 3 }, () => {
 
     // The home screen offers to throw out just the expired ones, and it can be undone.
     await open(page, "home");
-    const alert = page.locator("#expiry-list li", { hasText: "Milk" });
-    assert.match(await alert.textContent(), /Past use-by.*2 cartons/);
-    await alert.getByRole("button", { name: /Throw out 2 cartons/ }).click();
+    const alert = page.locator("#todo-list li", { hasText: "Milk" }).first();
+    assert.match(await alert.textContent(), /Take 2 cartons of Milk off the shelf/);
+    await alert.getByRole("button", { name: "Throw out: Milk" }).click();
     assert.deepEqual(await lotsOf(page, "Milk"), [`9@${later}`]);
     await page.click("#toast-undo");
     assert.deepEqual(await lotsOf(page, "Milk"), [`2@${old}`, `9@${later}`]);
@@ -430,7 +432,7 @@ describe("app", { concurrency: 3 }, () => {
     await open(page, "handout");
     await page.locator("#log-rows .stepper button:last-child").first().click();
     await page.click("#log-save");
-    for (const s of ["home", "receive", "handout", "count", "discard", "inventory", "reports", "donations", "settings"]) {
+    for (const s of ["home", "plan", "receive", "handout", "count", "discard", "inventory", "reports", "donations", "settings"]) {
       await open(page, s);
       assert.equal(await page.locator("main img, main b[onclick]").count(), 0, s);
     }
@@ -499,7 +501,7 @@ describe("app", { concurrency: 3 }, () => {
     await page.waitForSelector("#confirm-restore");
     assert.equal((await saved(page)).items.length, 0, "nothing restored before confirming");
     await page.click("#confirm-restore");
-    assert.match(await page.textContent("#backup-status"), /Restored 15 items/);
+    assert.match(await page.textContent("#backup-status"), new RegExp(`Restored ${SAMPLE} items`));
     const now = await saved(page);
     for (const k of ["items", "transactions", "bags"]) assert.deepEqual(now[k], before[k], k);
 
@@ -586,7 +588,6 @@ describe("app", { concurrency: 3 }, () => {
   for (const colorScheme of ["light", "dark"]) {
     test(`phone layout: no sideways scrolling, clipped boxes or tiny buttons (${colorScheme})`, async () => {
       const { page, context, problems } = await freshPage({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true, colorScheme });
-      await page.click("#gs-sample");
       const audit = () =>
         page.evaluate(() => {
           const root = document.querySelector("dialog[open]") || document;
@@ -600,7 +601,10 @@ describe("app", { concurrency: 3 }, () => {
           };
         });
       const clean = { overflow: false, clipped: [], small: [] };
-      for (const s of ["home", "receive", "handout", "count", "discard", "inventory", "reports", "donations", "settings", "more"]) {
+      await page.waitForSelector("#preview-body svg");
+      assert.deepEqual(await audit(), clean, "front page");
+      await page.click("#gs-sample");
+      for (const s of ["home", "plan", "receive", "handout", "count", "discard", "inventory", "reports", "donations", "settings", "assistant", "how", "more"]) {
         await open(page, s);
         assert.equal(await page.evaluate(() => window.scrollY), 0, `${s} opens at the top`);
         assert.deepEqual(await audit(), clean, s);
@@ -630,15 +634,18 @@ describe("app", { concurrency: 3 }, () => {
   }
 
   test("text contrast meets WCAG AA in light and dark", async () => {
-    const { page, context } = await freshPage(PHONE);
-    await page.click("#gs-sample");
     for (const colorScheme of ["light", "dark"]) {
-      await page.emulateMedia({ colorScheme });
+      const { page, context } = await freshPage({ ...(colorScheme === "light" ? LAPTOP : PHONE), colorScheme });
       const bad = [];
-      for (const s of ["home", "receive", "handout", "count", "discard", "inventory", "reports", "donations", "settings", "setup", "next", "next", "next", "next", "next"]) {
+      for (const s of ["front", "home", "plan", "receive", "handout", "count", "discard", "inventory", "item", "reports", "donations", "settings", "assistant", "how", "more", "setup", "next", "next", "next", "next", "next"]) {
         if (await page.isVisible("#setup-usual")) await page.click("#setup-usual");
-        if (s === "next") await page.click("#setup-next");
-        else await open(page, s);
+        if (s === "front") await page.waitForSelector("#preview-body svg");
+        else if (s === "next") await page.click("#setup-next");
+        else if (s === "item") await page.locator(".itemrow", { hasText: "Applesauce" }).click();
+        else {
+          if (s === "home") await page.click("#gs-sample");
+          await open(page, s);
+        }
         while (s === "setup" && (await page.isVisible("#setup-back"))) await page.click("#setup-back");
         if (s === "setup") await page.fill("#setup [name=pantryName]", "Hope Pantry");
         if (["receive", "count"].includes(s)) await page.locator("#log-rows .stepper button:last-child").nth(1).click();
@@ -673,18 +680,21 @@ describe("app", { concurrency: 3 }, () => {
         );
       }
       assert.deepEqual(bad, []);
+      await context.close();
     }
-    await context.close();
   });
 
   test("the donation request is built from what's short", async () => {
     const { page, context, problems } = await freshPage();
     await page.click("#gs-sample");
-    await page.click("#low-actions a");
+    await page.locator("#todo-list li[data-kind=ask] button", { hasText: "Ask for it" }).first().click();
     await page.waitForSelector("#donations:not([hidden])");
     const draft = await page.inputValue("#draft");
     assert.match(draft, /Subject: Donation request from Sample Community Pantry/);
     assert.match(draft, /\(urgent\)/);
+    assert.match(draft, /\(about [\d,]+ \w+\)/, "says how many");
+    await page.uncheck("#donation-form [name=amounts]");
+    assert.doesNotMatch(await page.inputValue("#draft"), /\(about/);
     assert.deepEqual(problems, []);
     await context.close();
   });
@@ -766,6 +776,228 @@ describe("app", { concurrency: 3 }, () => {
     await context.close();
   });
 
+  test("someone new sees it working before they type anything", async () => {
+    const { page, context, problems } = await freshPage();
+    await page.waitForSelector("#preview-body svg");
+    assert.equal(await page.locator("#preview-body .todo-item").count(), 3);
+    assert.equal(await page.isVisible("#today"), false);
+    assert.equal(await page.evaluate(() => localStorage.getItem("pantry.data.v2")), null, "the preview saves nothing");
+    await page.locator("nav").getByRole("link", { name: "How it works" }).click();
+    assert.match(await page.textContent("#how"), /How it forecasts/);
+    await page.goBack();
+    await page.click("#gs-setup");
+    await page.waitForSelector("#setup:not([hidden])");
+    assert.deepEqual(problems, []);
+    await context.close();
+  });
+
+  test("the plan turns history into amounts, bags and targets that can be used", async () => {
+    const { page, context, problems } = await freshPage({ permissions: ["clipboard-read", "clipboard-write"] });
+    await page.click("#gs-sample");
+    // From a warning on Home to the bags that solve it.
+    await page.locator("#todo-list li[data-kind=push] button", { hasText: "Put in bags" }).first().click();
+    await page.waitForSelector("#plan:not([hidden])");
+    const orders = () => page.locator("#order-body tr .ask b").allTextContents();
+    const four = await orders();
+    await page.selectOption("#plan-weeks", "2");
+    const two = await orders();
+    assert.notDeepEqual(two, four);
+    await page.reload();
+    await open(page, "plan");
+    assert.equal(await page.inputValue("#plan-weeks"), "2", "the choice is kept");
+    assert.deepEqual(await orders(), two);
+
+    await page.click("#order-copy");
+    assert.match(await page.evaluate(() => navigator.clipboard.readText()), /^.+: [\d,]+ \w+(\n.+: [\d,]+ \w+)+$/);
+
+    // Paper gets the whole list, not just what's unfolded on the screen.
+    const all = Number((await page.textContent("#order-say")).match(/^\d+/)[0]);
+    const printed = await page.evaluate(() => {
+      window.print = () => (window.onPaper = document.querySelectorAll("#order-body tr").length);
+      document.querySelector("#order-print").click();
+      window.dispatchEvent(new Event("afterprint"));
+      return [window.onPaper, document.querySelectorAll("#order-body tr").length];
+    });
+    assert.ok(all > 8);
+    assert.deepEqual(printed, [all, 8]);
+
+    // More households than food: it says so instead of promising bags that can't be filled.
+    await page.fill("#bag-households", "400");
+    assert.match(await page.textContent("#bag-say"), /food for only \d+ of 400 bags/);
+    await page.fill("#bag-households", "10");
+    await page.locator("#bag-list .bag button").first().click();
+    await open(page, "handout");
+    const bag = page.locator("#log .quickbags button", { hasText: /^Plan / });
+    await bag.click();
+    assert.ok((await page.locator("#log-rows .row.on").count()) >= 5, "the bag fills the hand-out list");
+    await page.reload();
+
+    await open(page, "plan");
+    const odd = page.locator("#targets-list li").first();
+    const name = await odd.locator("strong").textContent();
+    const to = Number((await odd.locator("button").textContent()).replace(/\D/g, ""));
+    await odd.locator("button").click();
+    assert.equal((await saved(page)).items.find((i) => i.name === name).par, to);
+    assert.deepEqual(problems, []);
+    await context.close();
+  });
+
+  test("an item shows how fast it goes, and gets a nutrition rank from its label", async () => {
+    const { page, context, problems } = await freshPage();
+    await page.click("#gs-sample");
+    await open(page, "inventory");
+    await page.locator(".itemrow", { hasText: "Applesauce" }).click();
+    await page.waitForSelector("#item-dialog .movement svg .band");
+    assert.match(await page.textContent("#item-dialog .movement"), /Usually \d+ to \d+ a week.*should last until/);
+    await page.keyboard.press("Escape");
+
+    await addItem(page, { name: "Refried beans", quantity: 4, category: "Beans & legumes" });
+    await page.locator(".itemrow", { hasText: "Refried beans" }).click();
+    await page.click("#edit-item");
+    await page.click("#item-label summary");
+    await page.fill("[name=satFat]", "1");
+    await page.fill("[name=sodium]", "300");
+    assert.match(await page.textContent("#label-rank"), /all three numbers/);
+    await page.fill("[name=sugar]", "0");
+    assert.match(await page.textContent("#label-rank"), /Choose sometimes.*sodium/i);
+    await page.click("#save-btn");
+    assert.deepEqual((await saved(page)).items.find((i) => i.name === "Refried beans").nutrition, { kind: "", satFat: 1, sodium: 300, sugar: 0, sugarIs: "added", whole: false });
+    assert.deepEqual(problems, []);
+    await context.close();
+  });
+
+  test("a report covers the period asked for, and its charts work from the keyboard", async () => {
+    const { page, context, problems } = await freshPage();
+    await page.click("#gs-sample");
+    await open(page, "reports");
+    const meals = async () => Number((await page.textContent("#hero-num")).replace(/,/g, ""));
+    const month = await meals();
+    await page.selectOption("#report-preset", "last-90");
+    const quarter = await meals();
+    assert.ok(quarter > month * 2, `${quarter} meals in 90 days, ${month} in 30`);
+    await page.click("#metric [data-metric=visits]");
+    await page.locator("#weekly-chart .slot").last().focus();
+    assert.match(await page.textContent("#weekly-chart .viz-tip"), /to .*\d+ household visits/);
+    // The chart adds up to the same total as the figures above it, even when the period isn't whole weeks.
+    await page.selectOption("#report-preset", "last-30");
+    const visits = (await page.locator("#weekly-chart .slot").evaluateAll((all) => all.map((g) => Number(g.getAttribute("aria-label").match(/: (\d+) household/)[1])))).reduce((n, v) => n + v, 0);
+    assert.equal(visits, Number((await page.locator("#report-cards .num").first().textContent()).replace(/,/g, "")));
+    await page.selectOption("#report-preset", "custom");
+    await page.fill("#report-form [name=from]", "2001-01-01");
+    await page.fill("#report-form [name=to]", "2001-01-31");
+    assert.equal(await meals(), 0);
+    assert.match(await page.textContent("#weekly-chart"), /Nothing was recorded/);
+    assert.deepEqual(problems, []);
+    await context.close();
+  });
+
+  test("the Claude assistant asks before it can do anything, and only ever fills in drafts", async () => {
+    // A stand-in for Claude. No key, no network and no cost.
+    const { page, context, problems } = await freshPage({ serviceWorkers: "block" });
+    const sent = [];
+    let hold = Promise.resolve(); // lets a test keep an answer waiting
+    const KEY = "sk-ant-test-0123456789";
+    const reply = (content, stop_reason = "end_turn") => ({ id: "msg_1", type: "message", role: "assistant", model: "claude-opus-5-6", content, stop_reason, stop_sequence: null, usage: { input_tokens: 2000, output_tokens: 200 } });
+    await context.route("https://api.anthropic.com/**", async (route) => {
+      const req = route.request();
+      const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "*" };
+      if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: { ...cors, "access-control-allow-headers": req.headers()["access-control-request-headers"] || "*" } });
+      const send = (status, body) => route.fulfill({ status, headers: cors, contentType: "application/json", body: JSON.stringify(body) });
+      if ((await req.headerValue("authorization")) !== `Bearer ${KEY}`) return send(401, { type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } });
+      if (req.method() === "GET") return send(200, { id: "claude-opus-5-6", type: "model", display_name: "Claude Opus 5.6" });
+      const body = req.postDataJSON();
+      sent.push(body);
+      await hold;
+      if (body.output_config.format) {
+        const corn = body.messages[0].content.at(-1).text.match(/(\S+)\tCanned corn\t/)[1];
+        const lines = [
+          { seen: "2 cs corn", item_id: corn, name: "Canned corn", quantity: 48, unit: "cans", category: "Canned vegetables", expires: "2030-05-01", sure: true },
+          { seen: "tahini", item_id: "", name: "Tahini (16 oz)", quantity: 6, unit: "jars", category: "Other", expires: "", sure: true },
+        ];
+        return send(200, reply([{ type: "text", text: JSON.stringify({ lines, unreadable: [] }) }]));
+      }
+      if (!body.tools) return send(200, reply([{ type: "text", text: "Dear friends, could you help?" }]));
+      if (body.messages.at(-1).content[0]?.type === "tool_result") return send(200, reply([{ type: "text", text: "Give out the <b>apples</b> first." }]));
+      return send(200, reply([{ type: "tool_use", id: "toolu_1", name: "look_up_items", input: { words: "", filter: "wont_be_used_in_time" } }], "tool_use"));
+    });
+
+    await page.click("#gs-sample");
+    await open(page, "donations");
+    assert.equal(await page.isVisible("#ai-letter"), false, "not offered until a key is given");
+    await open(page, "assistant");
+    assert.equal(await page.evaluate(() => "PantryAnthropic" in window), false, "its code isn't loaded until it's wanted");
+    await page.fill("#ai-key", "my password");
+    await page.click("#ai-connect-btn");
+    assert.match(await page.textContent("#ai-key-status"), /start with sk-ant-/);
+    await page.fill("#ai-key", "sk-ant-wrong-0123456789");
+    await page.click("#ai-connect-btn");
+    await page.waitForFunction(() => /wasn't accepted/.test(document.querySelector("#ai-key-status").textContent));
+    await page.fill("#ai-key", KEY);
+    await page.click("#ai-connect-btn");
+    await page.waitForSelector("#ai-on:not([hidden])");
+    assert.equal(sent.length, 0, "connecting sends nothing about the pantry");
+
+    const before = await saved(page);
+    await page.locator("#ai-examples button").first().click();
+    await page.waitForSelector("#ai-chat li");
+    assert.match(await page.textContent("#ai-chat"), /Give out the <b>apples<\/b> first\..*Looking through the shelves\. Cost about 2¢/s);
+    assert.deepEqual(await saved(page), before, "a question changes nothing");
+    assert.match(sent[1].messages.at(-1).content[0].content, /"name":"Apples"/);
+
+    // A delivery becomes a list. Nothing is saved until a person saves it.
+    await page.setInputFiles("#ai-photo", "icons/icon-512.png");
+    await page.fill("#ai-delivery", "2 cs corn, tahini");
+    await page.click("#ai-read");
+    await page.waitForSelector("#log[data-mode=receive]:not([hidden])");
+    assert.equal(sent.at(-1).messages[0].content[0].source.media_type, "image/jpeg");
+    assert.deepEqual(await saved(page), before, "reading a delivery changes nothing");
+    assert.match(await page.textContent("#log-notes"), /Tahini \(16 oz\)” is new/);
+    assert.equal(await qty(page, "Canned corn").inputValue(), "48");
+    await page.click("#log-save");
+    const corn = (d) => d.items.find((i) => i.name === "Canned corn").quantity;
+    assert.equal(corn(await saved(page)), corn(before) + 48);
+
+    await open(page, "donations");
+    await page.click("#ai-letter");
+    await page.waitForFunction(() => /Rewritten/.test(document.querySelector("#copy-status").textContent));
+    assert.equal(await page.inputValue("#draft"), "Dear friends, could you help?");
+    assert.match(await page.textContent("#copy-status"), /in your draft but not in this version/);
+
+    // An answer that arrives late doesn't take anything away from someone who has moved on.
+    let release;
+    hold = new Promise((ok) => (release = ok));
+    await open(page, "assistant");
+    await page.fill("#ai-question", "First question");
+    await page.click("#ai-ask");
+    await page.fill("#ai-question", "My next question");
+    release();
+    await page.waitForFunction(() => document.querySelectorAll("#ai-chat li").length === 2);
+    assert.equal(await page.inputValue("#ai-question"), "My next question");
+    hold = new Promise((ok) => (release = ok));
+    await page.fill("#ai-delivery", "2 cs corn, tahini");
+    await page.click("#ai-read");
+    await open(page, "handout");
+    await qty(page, "Canned corn").fill("2");
+    release();
+    await page.waitForSelector("#ai-ready:not([hidden])", { state: "attached" });
+    assert.equal(await page.isVisible("#log[data-mode=handout]"), true, "still handing out");
+    assert.equal(await qty(page, "Canned corn").inputValue(), "2");
+    await open(page, "assistant");
+    await page.click("#ai-ready");
+    await page.waitForSelector("#log[data-mode=receive]:not([hidden])");
+    assert.equal(await qty(page, "Canned corn").inputValue(), "48");
+
+    // The key is in the page's memory and nowhere else.
+    const kept = await page.evaluate(async () => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, document.cookie, (await indexedDB.databases()).length, document.documentElement.outerHTML.includes("0123456789")]));
+    assert.doesNotMatch(kept, /sk-ant/);
+    assert.match(kept, /false\]$/);
+    await open(page, "assistant");
+    await page.click("#ai-forget");
+    assert.equal(await page.isVisible("#ai-connect"), true);
+    assert.deepEqual(problems.filter((x) => !/401/.test(x)), []);
+    await context.close();
+  });
+
   test("a large inventory stays quick", async () => {
     const { page, context, problems } = await freshPage(PHONE);
     await page.evaluate(() => {
@@ -774,7 +1006,7 @@ describe("app", { concurrency: 3 }, () => {
       localStorage.setItem("pantry.data.v2", JSON.stringify({ schemaVersion: 3, items, transactions, settings: {}, bags: [] }));
     });
     await page.reload();
-    for (const s of ["home", "receive", "handout", "count", "inventory", "reports"]) {
+    for (const s of ["home", "plan", "receive", "handout", "count", "inventory", "reports"]) {
       const t = Date.now();
       await open(page, s);
       const ms = Date.now() - t;

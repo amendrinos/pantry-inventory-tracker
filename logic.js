@@ -7,11 +7,11 @@
  */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) {
-    module.exports = factory();
+    module.exports = factory(require("./nutrition.js"));
   } else {
-    root.PantryLogic = factory();
+    root.PantryLogic = factory(root.PantryNutrition);
   }
-})(typeof self !== "undefined" ? self : this, function () {
+})(typeof self !== "undefined" ? self : this, function (Nutrition) {
   "use strict";
 
   const DAY_MS = 24 * 60 * 60 * 1000;
@@ -258,6 +258,9 @@
       // Added from the setup list and not counted yet, so "out of stock" would be a guess.
       uncounted: raw.uncounted === true && lots.length === 0,
     };
+    // Numbers from the Nutrition Facts label, only when someone has entered them.
+    const nutrition = Nutrition.clean(raw.nutrition);
+    if (nutrition) item.nutrition = nutrition;
     return { item, errors };
   }
 
@@ -430,6 +433,7 @@
       audience: "grocery",
       maxItemsPerCategory: 3,
       maxCategories: 6,
+      amounts: false, // say how many of each
       ...options,
     };
     const aud = AUDIENCES[o.audience] || AUDIENCES.grocery;
@@ -453,7 +457,7 @@
         .slice()
         .sort((a, b) => b.short - a.short)
         .slice(0, o.maxItemsPerCategory)
-        .map((i) => i.name)
+        .map((i) => (o.amounts ? `${i.name} (about ${Math.ceil(i.short).toLocaleString()} ${i.unit})` : i.name))
         .join(", ");
       const flag = need.priority === "high" ? " (urgent)" : "";
       lines.push(`- ${need.category}${flag}: ${top}`);

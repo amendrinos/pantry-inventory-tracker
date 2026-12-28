@@ -584,6 +584,11 @@
         const box = $("#log-text");
         const { lines, dropped } = Q.parseList(box.value, [...ctx.data().items, ...Object.values(cart().newItems)], ctx.now());
         if (!lines.length) return showNotes(["Couldn't find any items in that. Try something like “12 peanut butter, 6 milk”."]);
+        box.value = addLines(lines, dropped).join("\n");
+      }
+
+      /** Put lines that were typed or read on this list, and say what needs a second look. Returns what wasn't found. */
+      function addLines(lines, dropped) {
         const notes = [];
         const missed = [];
         const started = new Set();
@@ -609,7 +614,6 @@
         }
         if (missed.length) notes.push(`Not found in stock, so left off: ${missed.join(", ")}.`);
         if (dropped.length) notes.push(`Couldn't read: ${dropped.join(", ")}.`);
-        box.value = missed.length ? missed.join("\n") : "";
         toggleTypebox(false);
         picked = true;
         query = "";
@@ -618,6 +622,7 @@
         showNotes(notes);
         announce(`${plural(lines.length - missed.length, "line")} added. Check the list, then save.`);
         $("#log-form").scrollIntoView({ block: "start" });
+        return missed;
       }
 
       function toggleTypebox(open) {
@@ -952,6 +957,11 @@
             flash($("#log-status"), "");
           }
           render();
+        },
+        /** Lines read from a delivery slip or a photo, for someone to check and save. */
+        fill(next, lines, dropped) {
+          this.show(next);
+          addLines(lines, dropped);
         },
         /** Jump here with one item already found. */
         focusItem(next, item) {

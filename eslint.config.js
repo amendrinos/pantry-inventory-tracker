@@ -5,7 +5,7 @@ module.exports = [
   { ignores: ["node_modules/**", "vendor/**"] },
   js.configs.recommended,
   {
-    files: ["*.js", "tests/**/*.js"],
+    files: ["*.js", "tests/**/*.js", "scripts/**/*.js"],
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: "script",

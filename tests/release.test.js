@@ -28,7 +28,7 @@ test("no script uses a regular expression that older iPhones can't load", () => 
   for (const [, file] of read("index.html").matchAll(/src="([\w-]+\.js)/g)) assert.doesNotMatch(read(file), /\(\?<[=!]/, file);
 });
 
-test("with sharing off the page can't talk to anything, and with it on only to Google's three addresses", () => {
+test("the page can only talk to Claude, and to Google's three addresses if sharing is on", () => {
   const config = {};
   require("node:vm").runInNewContext(read("team-config.js"), { self: config });
   const { projectId, apiKey } = config.PantryTeamConfig;
@@ -37,5 +37,19 @@ test("with sharing off the page can't talk to anything, and with it on only to G
   const allowed = csp.match(/connect-src ([^;]*);/)[1];
   const { ACCOUNTS, TOKENS } = require("../auth.js");
   const { HOST } = require("../cloud.js");
-  assert.equal(allowed, projectId ? [HOST, ACCOUNTS, TOKENS].join(" ") : "'none'");
+  assert.equal(allowed, ["https://api.anthropic.com", ...(projectId ? [HOST, ACCOUNTS, TOKENS] : [])].join(" "));
+});
+
+test("the code from other people is exactly what was checked in", () => {
+  // Anyone can rebuild these files from the versions named in DECISIONS.md and compare.
+  const sums = {
+    "vendor/anthropic-sdk.min.js": "e419944d1b57065cded54bd16b26c533e1f870e2c11bfe3d308f15c7b3002d66",
+    "vendor/zxing.min.js": "d7cc8f69dd70bdcf3ac00c9ae572bf2acb9f4132ba379c72df842e4db918652d",
+  };
+  const { createHash } = require("node:crypto");
+  for (const [file, sum] of Object.entries(sums)) {
+    const body = readFileSync(join(__dirname, "..", file));
+    assert.equal(createHash("sha256").update(body).digest("hex"), sum, file);
+    assert.doesNotMatch(body.toString("utf8"), /\beval\(|new Function\(/, `${file} runs under the page's security policy`);
+  }
 });

@@ -11,6 +11,7 @@ const TYPES = {
   ".js": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".png": "image/png",
+  ".woff2": "font/woff2",
   ".csv": "text/csv; charset=utf-8",
   ".json": "application/json",
   ".webmanifest": "application/manifest+json",
@@ -18,10 +19,10 @@ const TYPES = {
 // Only the files the app needs are served (no package.json, tests, .git).
 const ALLOWED = new Set([
   "/index.html", "/styles.css", "/manifest.webmanifest", "/sw.js",
-  "/logic.js", "/ledger.js", "/storage.js", "/catalog.js", "/quicklog.js", "/sample-data.js",
-  "/setup.js", "/sync.js", "/vault.js", "/auth.js", "/cloud.js", "/team-config.js", "/team.js", "/ui.js", "/scan.js", "/log-screen.js", "/setup-screen.js", "/team-screen.js", "/app.js", "/vendor/zxing.min.js",
+  "/nutrition.js", "/logic.js", "/ledger.js", "/forecast.js", "/plan.js", "/storage.js", "/catalog.js", "/quicklog.js", "/sample-data.js",
+  "/setup.js", "/sync.js", "/vault.js", "/auth.js", "/cloud.js", "/team-config.js", "/team.js", "/ui.js", "/charts.js", "/scan.js", "/log-screen.js", "/setup-screen.js", "/team-screen.js", "/assistant.js", "/assistant-screen.js", "/home-screen.js", "/plan-screen.js", "/reports-screen.js", "/app.js", "/vendor/zxing.min.js", "/vendor/anthropic-sdk.min.js",
+  "/fonts/bricolage-grotesque.woff2", "/fonts/figtree.woff2",
   "/icons/icon-180.png", "/icons/icon-192.png", "/icons/icon-512.png",
-  "/docs/screenshot-phone.png", "/docs/screenshot-inventory.png", "/docs/screenshot-reports.png",
   "/sample-data/sample-inventory.csv",
 ]);
 
