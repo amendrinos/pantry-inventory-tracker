@@ -13,7 +13,7 @@ Living tracker so any session can pick up the work. Update it as tasks move. Dec
 - R8 Reliable data: backups, migrations, validation — **done**
 - R10 Fast to log on a phone: lists saved once, typed or spoken lists, barcodes, standard bags, several package dates, undo — **done (v2.0)**
 - R11 Onboarding questionnaire that sets up the tracker and can be sent to a helper — **done (v2.1)**
-- R12 Several people share one pantry's inventory from their own devices, with logins, locked data and removal — **built and tested (v2.2), waiting for a Firebase project**
+- R12 Several people share one pantry's inventory from their own devices, with logins, locked data and removal — **done (v2.2), waiting for a try on two real phones**
 - R9 README with "How I used AI" — **done** (update after pilot)
 
 ## Milestones
@@ -30,10 +30,10 @@ Living tracker so any session can pick up the work. Update it as tasks move. Dec
 | M8 | PROJECT_REPORT.md, README update, push | done |
 | M9 | v2.0: Log screen, lots (schema 3), typed lists, barcodes, bags, phone layout, dark mode, offline | done |
 | M10 | v2.1: setup questions, one-tap way out of the sample data | done |
-| M11 | v2.2: team sharing (sign-in, encryption, sync, roles, offline), off until configured | done |
+| M11 | v2.2: team sharing (sign-in, encryption, sync, roles, offline), connected to Firebase | done |
 
 ## Outstanding tasks (priority order)
-- P1 Create the Firebase project and run scripts/firebase-setup.sh in Cloud Shell (human, docs/SHARING_SETUP.md), fill in team-config.js and the CSP, check on the live site
+- P1 Try team sharing on two real phones on the live site: create the coordinator's account, confirm the email, start sharing, join from the second phone (human)
 - P1 Pilot with a real pantry (ODU Monarch Pantry emailed 2026-12-23, no reply yet)
 - P1 Try the camera scanner and home-screen install on a real iPhone and a real Android phone (human)
 - P2 Sharing: let a new device start from a recent summary instead of the whole history, before any pantry reaches about 15,000 changes
@@ -49,7 +49,8 @@ Living tracker so any session can pick up the work. Update it as tasks move. Dec
 - v0.1: 13/13 unit; CI green on PR #1.
 - v1.0 (2026-12-17): lint clean; 40/40 unit; 11/11 e2e (Chromium); npm audit 0 vulnerabilities.
 - v2.1 (2026-12-23): lint clean; 79/79 unit; 23/23 e2e (Chromium); npm audit 0 vulnerabilities.
-- v2.2 (2026-12-23): lint clean; 102/102 unit; 24/24 e2e (Chromium); 37/37 sharing tests against the Firebase emulators, including two real browsers. Not yet run against a real Firebase project.
+- v2.2 (2026-12-23): lint clean; 102/102 unit; 24/24 e2e (Chromium); 37/37 sharing tests against the Firebase emulators, including two real browsers. 
+- v2.2 on the real Firebase project (2026-12-27): 14/14 checks with a throwaway account: sign-up, sign-in, the 10-character rule, and every refusal for someone who isn't approved. Signing in also works through the real page. Starting and joining a pantry there needs an approved, confirmed email, so it still has to be tried by hand.
 - v2.0 (2026-12-23): lint clean; 74/74 unit; 21/21 e2e (Chromium); npm audit 0 vulnerabilities; data saved by the real v1.0 page loads with the same totals.
 
 ## Known limitations

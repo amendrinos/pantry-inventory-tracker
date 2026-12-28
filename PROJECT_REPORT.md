@@ -6,7 +6,7 @@ _23 December 2026. Replaces the v1.0 report of 17 December 2026 (in the git hist
 
 The Pantry Inventory Tracker is a free, static web app that lets a small food pantry log deliveries, household visits, shelf counts and throw-outs, catch expiring food, report pounds and households served, and draft donation requests. It keeps no data about the people served. One person can use it entirely in the browser with no account. A team can share one inventory between devices, with a sign-in for each person and the data encrypted before it leaves the device.
 
-Version 2.0 is a redesign for faster logging on a phone, and 2.1 adds setup questions that build a pantry's item list, targets and standard bag from its answers. Version 2.2 adds team sharing, which stays switched off until the site is connected to a Firebase project. Everything saved in v1.0 carries over. All core workflows are covered by 102 unit tests, 24 browser tests and 37 sharing tests that run against Google's own emulators. No pantry has used it yet, and it hasn't been tried on real phones (see [Not tested](#not-tested)).
+Version 2.0 is a redesign for faster logging on a phone, and 2.1 adds setup questions that build a pantry's item list, targets and standard bag from its answers. Version 2.2 adds team sharing through a Firebase project. Everything saved in v1.0 carries over. All core workflows are covered by 102 unit tests, 24 browser tests and 37 sharing tests that run against Google's own emulators. No pantry has used it yet, and it hasn't been tried on real phones (see [Not tested](#not-tested)).
 
 ## What was slow in v1.0, and what changed
 
@@ -40,7 +40,7 @@ Version 2.0 is a redesign for faster logging on a phone, and 2.1 adds setup ques
 | Backup/restore, CSV import/export, upgrade from schema 1 and 2 | Completed, verified | unit + e2e |
 | Offline use | Completed, verified in Chromium | e2e |
 | Phone layout, dark mode, keyboard use, text contrast | Completed, verified (every screen at 360 px, WCAG AA contrast in light and dark) | e2e |
-| Team sharing: sign-in, roles, invites, removal, encryption, offline and simultaneous changes | Completed, verified against the Firebase emulators with two real browsers. **Off on the live site, and not yet run against a real Firebase project** | `tests/sync.test.js`, `tests/vault.test.js`, `emulator/` |
+| Team sharing: sign-in, roles, invites, removal, encryption, offline and simultaneous changes | Completed, verified against the Firebase emulators with two real browsers. On the real project, sign-in and the access rules' refusals are verified. **Starting and joining a pantry there is not yet tried** | `tests/sync.test.js`, `tests/vault.test.js`, `emulator/` |
 | A server of our own | **Not built, by decision** (DECISIONS.md D16) | |
 | GitHub Pages | Live at https://amendrinos.github.io/pantry-inventory-tracker/ | |
 | Real-pantry pilot | **Not started**: one pantry emailed 23 December 2026 | |
@@ -92,7 +92,7 @@ D1 to D9 are from v1.0. New in v2.0: D10 lots, D11 one Log screen, D12 lists rea
 ## Not tested
 
 - A real phone, a real camera, real barcodes on real packages, or a USB scanner. The scanner test uses generated video.
-- Team sharing against a real Firebase project: real confirmation emails, real delays, and the free plan's limits.
+- Starting, joining and syncing a pantry on the real Firebase project, on two real phones: real confirmation emails, real delays, and the free plan's limits.
 - Safari and Firefox. The automated tests run in Chromium only.
 - Screen readers. Labels, focus and announcements are in place but nobody has used the app with one.
 - Printed pages.
@@ -132,5 +132,5 @@ Method: threat review against OWASP Top 10 categories that apply to a client-onl
 
 1. Try the scanner and home screen install on one iPhone and one Android phone before showing it to a pantry.
 2. Recruit a pilot pantry and time a real delivery being logged.
-3. Connect team sharing to a real Firebase project and try it on two real phones. Get an independent security review before a pantry relies on it.
+3. Try team sharing on two real phones. Get an independent security review before a pantry relies on it.
 4. Add a Spanish translation if the pilot needs it.

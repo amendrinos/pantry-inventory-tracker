@@ -1,6 +1,6 @@
 # Turning on team sharing
 
-Sharing lets everyone at a pantry use one inventory from their own phones and computers. It is off until someone connects this copy of the tracker to a free Google Firebase project. One project serves every pantry that uses the site, and each pantry's data is separate and locked with its own key.
+Sharing lets everyone at a pantry use one inventory from their own phones and computers. The [live site](https://amendrinos.github.io/pantry-inventory-tracker/) is already connected. If you run your own copy, connect it to your own free Google Firebase project with these steps. One project serves every pantry that uses the site, and each pantry's data is separate and locked with its own key.
 
 You need a Google account. The free Spark plan is enough for several small pantries, and it never asks for a card. If a daily limit is reached, sharing pauses until the next day and every phone keeps working on its own copy.
 

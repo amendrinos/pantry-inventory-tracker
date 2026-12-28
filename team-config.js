@@ -7,6 +7,6 @@
  * who can read or write anything.
  */
 (typeof self !== "undefined" ? self : globalThis).PantryTeamConfig = {
-  projectId: "",
-  apiKey: "",
+  projectId: "pantry-tracker-eb8da",
+  apiKey: "AIzaSyD_kkWH4-uSpVuorJeqR6eOA-upkqQFMPA",
 };

@@ -31,7 +31,7 @@
   }
 
   const WRONG = {
-    EMAIL_EXISTS: "There is already an account for that email. Choose “I have an account” and sign in.",
+    EMAIL_EXISTS: "There is already an account for that email. Tap “Sign in” below instead.",
     INVALID_EMAIL: "That doesn't look like an email address.",
     MISSING_EMAIL: "Enter your email address.",
     MISSING_PASSWORD: "Enter your password.",

@@ -8,7 +8,7 @@ There's nothing to install, and it never stores anything about the people a pant
 
 ![Four phone screens: home, typing a delivery as a list, checking it before saving, and handing out a standard bag](docs/screenshot-phone.png)
 
-> **Status:** v2.2 (December 2026). Team sharing is built and tested, and is switched off on the live site until its online storage is connected. No pantry has used it yet. The next step is a pilot with a local pantry in Norfolk, VA, so that the features follow what volunteers actually need. See [docs/pilot-plan.md](docs/pilot-plan.md) and [PROJECT_REPORT.md](PROJECT_REPORT.md).
+> **Status:** v2.2 (December 2026). Team sharing is on, and only coordinators the site's owner has approved can start it. No pantry has used it yet. The next step is a pilot with a local pantry in Norfolk, VA, so that the features follow what volunteers actually need. See [docs/pilot-plan.md](docs/pilot-plan.md) and [PROJECT_REPORT.md](PROJECT_REPORT.md).
 
 ## Why
 
@@ -137,7 +137,7 @@ The JSON backup holds `items`, `transactions`, `bags` and `settings` with a `sch
 The tool is designed to hold as little sensitive data as possible. The full assessment is in [PROJECT_REPORT.md](PROJECT_REPORT.md#security-assessment).
 
 - **No client data, by design.** There are no fields for the names, addresses, phone numbers or IDs of the people served. A visit stores only the date, the items and an optional head count. Note fields say "no personal information".
-- **Data stays local unless a team shares it.** Everything is in the browser's `localStorage`. With sharing switched off, a Content Security Policy with `connect-src 'none'` blocks the page's scripts from sending anything over the network, and an end-to-end test checks it. With it on, the policy allows Google's three service addresses and nothing else.
+- **Data stays local unless a team shares it.** Everything is in the browser's `localStorage`. A Content Security Policy lets the page's scripts talk only to the three Google addresses sharing uses, and they do so only after someone signs in. In a copy with sharing switched off, the policy is `connect-src 'none'`, which blocks everything.
 - **Shared data is end-to-end encrypted.** Each pantry has a random 128-bit secret that travels only in the part of the invite link after `#`, which browsers don't send to servers. An AES-256-GCM key is derived from it on each device. Item names, quantities, history, settings and people's names are encrypted before they leave.
 - **Getting in takes three things:** the key, a sign-in, and an invite that is still open (7 days, or until the coordinator cancels it). The [access rules](firestore.rules) are enforced by Google's servers. Removing someone blocks them at once and cancels open invites. The tests run the real rules against Google's emulator, including attempts to join without an invite, use someone else's email, edit or back-date a change, and log under another name.
 - **What isn't hidden when sharing:** each person's email address, and when each account made changes. Volunteers can't see each other's emails, only the coordinator can. The owner of the Firebase project can too.
