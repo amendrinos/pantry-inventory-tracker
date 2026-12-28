@@ -4,7 +4,10 @@
  * today so the dashboard and reports always show a realistic mix.
  * Contains no real people or organizations.
  */
-(function (root) {
+(function (root, factory) {
+  if (typeof module === "object" && module.exports) module.exports = factory(require("./logic.js"), require("./ledger.js"));
+  else root.PantrySampleData = factory(root.PantryLogic, root.PantryLedger);
+})(typeof self !== "undefined" ? self : this, function (L, G) {
   "use strict";
 
   function offset(now, days) {
@@ -45,9 +48,7 @@
   }
 
   /** Returns { items, transactions, bags } built with the real ledger rules. */
-  root.PantrySampleData = function (now) {
-    const L = root.PantryLogic;
-    const G = root.PantryLedger;
+  return function sampleData(now) {
     now = now || new Date();
     const rand = rng(20270101);
     let items = baseItems(now).map((r) => L.normalizeItem(r).item);
@@ -111,4 +112,4 @@
     ].map((b) => ({ ...b, lines: b.lines.map(([itemId, quantity]) => ({ itemId, quantity })) }));
     return { items, transactions, bags };
   };
-})(typeof self !== "undefined" ? self : this);
+});

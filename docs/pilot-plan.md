@@ -2,6 +2,10 @@
 
 The goal is for a real pantry to use the tracker and shape it. This page is the plan for the first conversations and the pilot.
 
+## Before the first meeting
+
+Send the pantry the setup questions: https://amendrinos.github.io/pantry-inventory-tracker/#setup. Ask them to open it on the device they'll use for the tracker, and to send back a copy of their answers from the last step. That covers most of questions 1, 5, 6, 7 and 8 below, so the meeting can go to the rest.
+
 ## First meeting (about 20 minutes)
 
 Questions to ask the pantry coordinator:

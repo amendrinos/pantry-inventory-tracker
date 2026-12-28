@@ -47,6 +47,33 @@
     return d ? d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "";
   }
 
+  /** Minus, a number box and plus. `get` returns the text to show, `set` takes what was typed. */
+  function stepper({ label, get, set, step, max, placeholder }) {
+    const input = el("input", {
+      type: "number",
+      min: "0",
+      max: max == null ? null : String(max),
+      step: "any",
+      inputmode: "decimal",
+      "aria-label": `${label}, quantity`,
+      placeholder: placeholder ?? "0",
+      onfocus: (e) => e.target.select(),
+      oninput: (e) => set(e.target.value),
+    });
+    const less = el("button", { type: "button", "aria-label": `One fewer ${label}`, onclick: () => step(-1) }, icon("minus"));
+    const more = el("button", { type: "button", "aria-label": `One more ${label}`, onclick: () => step(1) }, icon("plus"));
+    return {
+      node: el("div", { class: "stepper" }, less, input, more),
+      input,
+      refresh() {
+        const v = get();
+        if (document.activeElement !== input && input.value !== v) input.value = v;
+        less.disabled = Number(v === "" ? placeholder || 0 : v) <= 0;
+        more.disabled = max != null && Number(v) >= max;
+      },
+    };
+  }
+
   function flash(node, text, tone) {
     node.textContent = text;
     node.dataset.tone = tone || "ok";
@@ -137,5 +164,5 @@
     if (!dlg.open) dlg.showModal();
   }
 
-  root.PantryUI = { $, el, fill, svg, icon, fmtNum, plural, fmtDate, flash, announce, showBanner, toast, clearToast, armed, download, openDialog };
+  root.PantryUI = { $, el, fill, svg, icon, fmtNum, plural, fmtDate, flash, announce, showBanner, toast, clearToast, armed, download, openDialog, stepper };
 })(window);

@@ -12,6 +12,7 @@ Living tracker so any session can pick up the work. Update it as tasks move. Dec
 - R7 Reports a pantry can give its food bank or donors (pounds/items in and out, households served, waste) — **done**
 - R8 Reliable data: backups, migrations, validation — **done**
 - R10 Fast to log on a phone: lists saved once, typed or spoken lists, barcodes, standard bags, several package dates, undo — **done (v2.0)**
+- R11 Onboarding questionnaire that sets up the tracker and can be sent to a helper — **done (v2.1)**
 - R9 README with "How I used AI" — **done** (update after pilot)
 
 ## Milestones
@@ -27,6 +28,7 @@ Living tracker so any session can pick up the work. Update it as tasks move. Dec
 | M7 | Independent code/security review and fixes | done |
 | M8 | PROJECT_REPORT.md, README update, push | done |
 | M9 | v2.0: Log screen, lots (schema 3), typed lists, barcodes, bags, phone layout, dark mode, offline | done |
+| M10 | v2.1: setup questions, one-tap way out of the sample data | done |
 
 ## Outstanding tasks (priority order)
 - P1 Pilot with a real pantry (ODU Monarch Pantry emailed 2026-12-23, no reply yet)
@@ -42,6 +44,7 @@ Living tracker so any session can pick up the work. Update it as tasks move. Dec
 ## Test results
 - v0.1: 13/13 unit; CI green on PR #1.
 - v1.0 (2026-12-17): lint clean; 40/40 unit; 11/11 e2e (Chromium); npm audit 0 vulnerabilities.
+- v2.1 (2026-12-23): lint clean; 79/79 unit; 23/23 e2e (Chromium); npm audit 0 vulnerabilities.
 - v2.0 (2026-12-23): lint clean; 74/74 unit; 21/21 e2e (Chromium); npm audit 0 vulnerabilities; data saved by the real v1.0 page loads with the same totals.
 
 ## Known limitations

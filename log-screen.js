@@ -12,7 +12,7 @@
   const G = root.PantryLedger;
   const S = root.PantryStorage;
   const Q = root.PantryQuickLog;
-  const { $, el, fill, icon, fmtNum, plural, fmtDate, flash, toast, clearToast, announce } = root.PantryUI;
+  const { $, el, fill, icon, fmtNum, plural, fmtDate, flash, toast, clearToast, announce, stepper } = root.PantryUI;
 
   const PAGE = 60; // rows drawn at once, so a big inventory stays quick on an old phone
   const MODES = {
@@ -129,32 +129,6 @@
         // Nothing contains the words as typed, so allow for spelling.
         const close = new Set(Q.findMatches(q, [...new Set(rows.map((r) => r.item))], 6).filter((m) => m.score >= 0.6).map((m) => m.item.id));
         return rows.filter((r) => close.has(r.item.id));
-      }
-
-      function stepper({ label, get, set, step, max, placeholder }) {
-        const input = el("input", {
-          type: "number",
-          min: "0",
-          max: max == null ? null : String(max),
-          step: "any",
-          inputmode: "decimal",
-          "aria-label": `${label}, quantity`,
-          placeholder: placeholder ?? "0",
-          onfocus: (e) => e.target.select(),
-          oninput: (e) => set(e.target.value),
-        });
-        const less = el("button", { type: "button", "aria-label": `One fewer ${label}`, onclick: () => step(-1) }, icon("minus"));
-        const more = el("button", { type: "button", "aria-label": `One more ${label}`, onclick: () => step(1) }, icon("plus"));
-        return {
-          node: el("div", { class: "stepper" }, less, input, more),
-          input,
-          refresh() {
-            const v = get();
-            if (document.activeElement !== input && input.value !== v) input.value = v;
-            less.disabled = Number(v === "" ? placeholder || 0 : v) <= 0;
-            more.disabled = max != null && Number(v) >= max;
-          },
-        };
       }
 
       function metaText(r) {

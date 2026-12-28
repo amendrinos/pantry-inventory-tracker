@@ -102,6 +102,93 @@ describe("app", { concurrency: 3 }, () => {
     await context.close();
   });
 
+  test("the setup questions replace the sample data with a pantry's own items, targets and bag", async () => {
+    const { page, context, problems } = await freshPage({ ...PHONE, permissions: ["clipboard-read", "clipboard-write"] });
+    const form = page.locator("#setup");
+    const nextStep = () => page.click("#setup-next");
+    await page.click("#gs-sample");
+    await open(page, "setup");
+    await form.getByLabel("Pantry name").fill("Hope Pantry");
+    await nextStep();
+    await form.getByLabel("On paper").check();
+    await form.getByLabel("One person").check();
+    assert.equal(await page.isVisible(".choices .setup-tip"), false);
+    await form.getByLabel("Whoever is on shift").check();
+    assert.match(await page.textContent(".choices .setup-tip"), /Pick one that everyone shares/);
+    await nextStep();
+    await form.getByLabel("Canned corn (15 oz)").check();
+    await form.getByLabel("Peanut butter (16 oz)").check();
+    await page.fill("#setup-other", "masa harina\n<img src=x onerror=alert(1)>");
+    await nextStep();
+
+    // Leaving partway keeps every answer, and Home says where to pick up.
+    await page.reload();
+    await open(page, "home");
+    assert.match(await page.textContent("#nudges"), /stopped at step 4 of 6/);
+    await page.locator("#nudges a", { hasText: "Continue" }).click();
+    const corn = page.locator("#setup-body .row", { hasText: "Canned corn" });
+    await corn.locator("button").last().click();
+    await corn.locator("button").last().click();
+    await nextStep();
+    await page.fill("#setup-households", "30");
+    assert.equal(await corn.locator("input").inputValue(), "120", "2 a bag, 30 households, 2 weeks");
+    await form.getByLabel("Peanut butter (16 oz), how many to keep").fill("40");
+    await page.selectOption("#setup-weeks", "1");
+    assert.equal(await corn.locator("input").inputValue(), "60");
+    assert.equal(await form.getByLabel("Peanut butter (16 oz), how many to keep").inputValue(), "40", "their own number stays");
+    await nextStep();
+    assert.match(await page.textContent("#setup-body"), /sample data will be cleared/);
+    await page.click("#setup-copy");
+    await page.waitForFunction(() => /Copied/.test(document.querySelector("#setup-send .status").textContent));
+    const sent = await page.evaluate(() => navigator.clipboard.readText());
+    assert.match(sent, /Pantry: Hope Pantry/);
+    assert.match(sent, /A usual bag: 2 Canned corn/);
+    assert.equal((await saved(page)).items.length, 15, "nothing changes until the last button");
+
+    await nextStep();
+    assert.equal(await page.textContent("#setup-h"), "You're set up");
+    const { items, transactions, bags, settings } = await saved(page);
+    assert.deepEqual(items.map((i) => [i.name, i.par, i.uncounted]).sort(), [
+      ["<img src=x onerror=alert(1)>", 0, true],
+      ["Canned corn (15 oz)", 60, true],
+      ["Masa harina", 0, true],
+      ["Peanut butter (16 oz)", 40, true],
+    ]);
+    assert.deepEqual([transactions.length, bags.length, bags[0].name, settings.pantryName], [0, 1, "Standard bag", "Hope Pantry"]);
+    assert.equal(await page.textContent("#pantry-title"), "Hope Pantry");
+    assert.equal(await page.locator("main img").count(), 0);
+
+    await page.click("#toast-undo");
+    assert.equal((await saved(page)).items.length, 15);
+    assert.equal(await page.textContent("#pantry-title"), "Sample Community Pantry");
+    assert.equal(await page.textContent("#setup-h"), "Check your answers");
+    await nextStep();
+    await page.locator("#setup-body a", { hasText: "Count shelves" }).click();
+    await page.waitForSelector("#log[data-mode=count]");
+    assert.equal(await page.locator("#log-rows .row").count(), 4);
+    assert.deepEqual(problems, []);
+    await context.close();
+  });
+
+  test("sample data clears in one tap, without touching a pantry's own items", async () => {
+    const { page, context, problems } = await freshPage();
+    await addItem(page, { name: "Rice", quantity: 5 });
+    await open(page, "settings");
+    await page.click("#load-sample");
+    await page.waitForSelector("#leave-sample");
+    assert.equal((await saved(page)).items.length, 16);
+    await page.click("#leave-sample");
+    const { items, transactions, bags } = await saved(page);
+    assert.deepEqual(items.map((i) => i.name), ["Rice"]);
+    assert.ok(transactions.every((t) => t.itemId === items[0].id));
+    assert.equal(bags.length, 0);
+    assert.equal(await page.locator("#leave-sample").count(), 0);
+    await page.click("#toast-undo");
+    assert.equal((await saved(page)).items.length, 16);
+    assert.deepEqual(problems, []);
+    await context.close();
+  });
+
   test("full workflow: typed delivery, hand out, throw out, report, undo", async () => {
     const { page, context, problems } = await freshPage();
     await addItem(page, { name: "Rice", quantity: 10, par: 20, unit: "bags", lbsPerUnit: 2, category: "Grains & pasta" });
@@ -387,7 +474,7 @@ describe("app", { concurrency: 3 }, () => {
     assert.deepEqual(await lotsOf(page, "Rice"), ["7@none"]);
     assert.equal(await page.evaluate(() => new Promise((ok) => {
       const s = document.createElement("script");
-      s.src = "vendor/zxing.min.js?v=2.0.0";
+      s.src = "vendor/zxing.min.js" + new URL(document.querySelector("script[src^=app]").src).search;
       s.onload = () => ok(true);
       s.onerror = () => ok(false);
       document.head.append(s);
@@ -507,7 +594,7 @@ describe("app", { concurrency: 3 }, () => {
           return {
             overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
             clipped: [...root.querySelectorAll(".box, .row, .items, .savebar, table")].filter((b) => seen(b) && b.scrollWidth > b.clientWidth + 1).map((b) => b.className || b.id),
-            small: [...root.querySelectorAll("button:not(.namelink), a.button, a.big, a.mode, a.tab, select, input:not([type=checkbox]):not([type=file])")]
+            small: [...root.querySelectorAll("button:not(.namelink), a.button, a.big, a.mode, a.tab, select, input:not([type=checkbox]):not([type=radio]):not([type=file]), #setup-body .ticks label")]
               .filter((b) => seen(b) && Math.min(b.getBoundingClientRect().height, b.getBoundingClientRect().width) < 37)
               .map((b) => b.outerHTML.slice(0, 90)),
           };
@@ -523,6 +610,15 @@ describe("app", { concurrency: 3 }, () => {
           assert.deepEqual(await audit(), clean, `${s} with an item`);
         }
       }
+      await open(page, "setup");
+      for (let step = 1; step <= 6; step++) {
+        assert.equal(await page.evaluate(() => window.scrollY), 0, `setup step ${step} opens at the top`);
+        assert.deepEqual(await audit(), clean, `setup step ${step}`);
+        if (step === 3) await page.click("#setup-usual");
+        await page.click("#setup-next");
+      }
+      assert.deepEqual(await audit(), clean, "setup finished");
+      await page.click("#toast-undo");
       await open(page, "inventory");
       await page.locator(".itemrow").first().click();
       assert.deepEqual(await audit(), clean, "item");
@@ -539,8 +635,12 @@ describe("app", { concurrency: 3 }, () => {
     for (const colorScheme of ["light", "dark"]) {
       await page.emulateMedia({ colorScheme });
       const bad = [];
-      for (const s of ["home", "receive", "handout", "count", "discard", "inventory", "reports", "donations", "settings"]) {
-        await open(page, s);
+      for (const s of ["home", "receive", "handout", "count", "discard", "inventory", "reports", "donations", "settings", "setup", "next", "next", "next", "next", "next"]) {
+        if (await page.isVisible("#setup-usual")) await page.click("#setup-usual");
+        if (s === "next") await page.click("#setup-next");
+        else await open(page, s);
+        while (s === "setup" && (await page.isVisible("#setup-back"))) await page.click("#setup-back");
+        if (s === "setup") await page.fill("#setup [name=pantryName]", "Hope Pantry");
         if (["receive", "count"].includes(s)) await page.locator("#log-rows .stepper button:last-child").nth(1).click();
         bad.push(
           ...(await page.evaluate((where) => {
