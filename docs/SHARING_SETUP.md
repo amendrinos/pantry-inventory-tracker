@@ -31,7 +31,7 @@ The database goes in Northern Virginia, which can't be changed later. For anothe
 
 ## 3. Connect the tracker
 1. Put `projectId` and `apiKey` in `team-config.js`.
-2. In `index.html`, change `connect-src 'none'` to:
+2. In `index.html`, check that `connect-src` includes these (it does, unless you took them out):
    ```
    connect-src https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com
    ```

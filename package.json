@@ -10,6 +10,7 @@
     "test:e2e": "node --test --test-concurrency=1 e2e/*.e2e.mjs",
     "lint": "eslint .",
     "test:cloud": "npx --yes firebase-tools@15.40.0 emulators:exec --project demo-pantry --only auth,firestore \"node --test emulator/*.test.mjs\"",
+    "measure": "node scripts/measure-forecast.js",
     "check": "npm run lint && npm test && npm run test:e2e"
   },
   "engines": {

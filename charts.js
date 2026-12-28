@@ -147,8 +147,7 @@
         else node.append(svg("text", { x: mid(i), y: y(0) - 6, "text-anchor": "middle" }, "out"));
       });
       node.append(svg("text", { x: pad.l, y: H - 8 }, `${o.past.length} weeks ago`));
-      node.append(svg("text", { x: x0, y: H - 8, "text-anchor": "middle" }, "now"));
-      node.append(svg("text", { x: W - pad.r, y: H - 8, "text-anchor": "end" }, `in ${o.weeks} weeks`));
+      node.append(svg("text", { x: W - pad.r, y: H - 8, "text-anchor": "end" }, `next ${o.weeks} weeks`));
       host.replaceChildren(node);
     });
   }

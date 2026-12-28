@@ -13,7 +13,7 @@ Consequential architecture decisions and assumptions, newest last. Each one is r
 **Why:** Data minimization. Data the app never collects cannot leak, and it keeps the tool clear of the privacy rules that apply to client intake systems.
 **Consequence:** Reports count visits (households served), not unique households. Pantries that need unique-household reporting keep using their food bank's intake system for that.
 
-## D3. AI is a copy-paste prompt, not an API call — 2026-12-17
+## D3. AI is a copy-paste prompt, not an API call — 2026-12-17 (D22 adds an optional second way)
 **Decision:** Donation requests are drafted by a deterministic template. A button builds a prompt to paste into Claude for polishing.
 **Why:** A browser app calling an LLM API would have to hold an API key in the page, where anyone can take it. Copy-paste also keeps a person reviewing every message that goes out, and the prompt carries only shortfalls and the pantry's public details.
 
@@ -84,3 +84,51 @@ Proposed shape: Node.js + SQLite (or a managed Postgres), session-cookie auth wi
 **Decision:** Each number typed in a count remembers when it was typed. Food received, handed out or thrown out after that moment is added to or taken from the number when the count is saved, and the message says so.
 **Why:** With several people working at once, a visit logged halfway through a count would otherwise be wiped out by it.
 **Limit:** A hand-out logged on a phone without signal during the count, and sent after the count is saved, is treated as already included.
+
+## D18. Forecasts from simple methods that are scored on the pantry's own past — 2026-12-28
+**Context:** Alexandros showed v2.2 to a professor, who called it very remedial. It recorded what happened and flagged it, but left every decision to the coordinator. v3.0 is about the decisions: what to use, what to ask for, what to pack.
+**Decision:** `forecast.js` cuts the history into weeks counted back from today and forecasts each item's weekly use. Four methods run side by side (8-week average, 4-week average, exponential smoothing, and Teunter, Syntetos and Babai's method for items taken now and then). Each past week is forecast from only the weeks before it, and the method with the least error so far is used.
+- **Empty shelves hide demand.** The stock is walked back day by day. Weeks with none on the shelf (or only food past a use-by date) are unknown, not zero, and weeks with some empty open days are scaled up.
+- **The range** comes from the errors of that replay, widened because only a few weeks are known, and grows with the number of weeks added together.
+- A pantry that logs no hand-outs gets no forecast, and everything works from its targets.
+**Why not something cleverer:** a pantry has weeks of history, not years, and dozens of slow items. There isn't enough data to fit seasons or a learned model, and a coordinator should be able to check the number by hand. An AI model isn't used because it would give a different answer each time and couldn't be scored this way.
+**Evidence:** `npm run measure`. On steady made-up demand the 80% range holds the real four-week total 80% of the time.
+**Known weakness:** when demand climbs 6% every week, the range holds the real total only 37% of the time, and the forecast is slightly worse than repeating last week. Tried on 2026-12-28, in a run where it started at 35%: a damped trend method (45%), widening the range when errors lean one way (47%), and both (50%). None fixed it and the trend method made steady items slightly worse, so neither was added. The site says it runs behind.
+**Source:** Teunter RH, Syntetos AA, Babai MZ. Intermittent demand: linking forecasting to inventory obsolescence. European Journal of Operational Research 214(3):606–615, 2011.
+
+## D19. Waste and order amounts come from the same simulation — 2026-12-28
+**Decision:** `plan.js` uses up each item's stock oldest date first at the forecast rate. What is left when a date comes is "at risk". The amount to ask for is expected use for the chosen weeks plus the forecast's margin, less stock that will still be good. Food that keeps for less time than that is planned one delivery at a time, judged from the dates on past deliveries. Donation letters list only what will run out within three weeks.
+**Why:** v2.2 compared stock with a target typed in once. Targets go stale, and a full shelf of bread that dates on Friday isn't a full shelf.
+**Trade-off:** It assumes the oldest food really goes out first. The app suggests that order but can't enforce it.
+
+## D20. Bags are built by a quick rule, not an optimizer — 2026-12-28
+**Decision:** Bags are filled group by group (starting from MyPlate's proportions, which can be changed). Within a group, food that would otherwise pass its date goes first, then better nutrition ranks, then what there is plenty of. When something runs out, the next bags change.
+**Why:** It runs instantly, and a volunteer can see why each item is there. An exact optimizer would need a library and would be hard to explain.
+**Trade-off:** It isn't proven to be the best packing. The page says so.
+
+## D21. Nutrition ranks from the label, never guessed — 2026-12-28
+**Decision:** Ranks follow the Healthy Eating Research Nutrition Guidelines for the Charitable Food System (2020). A volunteer copies saturated fat, sodium and sugar from the label. The food takes the rank of its worst number. Without all three it stays unranked, except fresh produce, which carries no label. Barcodes are still not looked up online (D13).
+**Limit:** Plant-based milks, which the guidelines treat separately, aren't covered.
+
+## D22. An optional Claude assistant that can look but not touch — 2026-12-28 (adds to D3)
+**Decision:** A coordinator can connect their own Claude API key to ask questions, read a delivery slip or photo, and rewrite a donation letter. Without a key nothing changes: the forecasts don't use AI, and the copy-and-paste prompt from D3 stays.
+- **Read-only.** Claude gets four look-up tools and none that write. A delivery becomes lines on the Food in list, which a person checks and saves. Hidden instructions on a slip or in an item name can spoil a draft but not the inventory.
+- **The key** stays in the page's memory until it is closed or reloaded. It isn't stored, because anything saved in the browser could be read by a script that got into the page. The cost is pasting it again each visit.
+- **What is sent:** the question, item names, amounts, dates, shelves and totals. No notes and no volunteers' names. A letter also includes the pantry's public contact details. Anthropic keeps prompts and answers for 30 days for this model.
+- **The page's security policy** now also allows `https://api.anthropic.com`. This is a real cost: until now a page that didn't share could reach nothing at all.
+- **The SDK** is Anthropic's official one, version 1.25.0, bundled into `vendor/anthropic-sdk.min.js` so that the page still loads no outside code. It is fetched only when someone connects. To rebuild it, install `@anthropic-ai/sdk@1.25.0` and `esbuild@0.28.2` in an empty folder, save this as `entry.js`:
+  ```js
+  export { default as Anthropic } from "@anthropic-ai/sdk";
+  export { betaTool } from "@anthropic-ai/sdk/helpers/beta/json-schema";
+  ```
+  and run `npx esbuild entry.js --bundle --minify --format=iife --global-name=PantryAnthropic --platform=browser --target=safari15 --legal-comments=none --outfile=out.js`. The checked-in file adds a license notice at the top. A unit test checks its SHA-256 so that it can't change unnoticed.
+**Alternatives:** *A shared key on a server* would mean hosting, a bill for whoever runs the site, and pantry data passing through it. *A shared key in the page* would be stolen.
+**Trade-offs:** Few pantry volunteers have an API key, so most will use the copy-and-paste prompt. `npm audit` doesn't cover vendored files, so check for new releases by hand.
+
+## D23. New look, and a front page that shows the real thing — 2026-12-28
+**Decision:** A front page for first-time visitors runs the actual planner on made-up data, not a picture. Home is a list of things to do, with reasons. Desktop gets a side menu, phones keep the bottom one. Two open fonts (Bricolage Grotesque and Figtree, SIL OFL 1.1) are kept in `fonts/`, so no font service sees who visits.
+**Checked:** text contrast in light and dark, and chart colors for color-blind readers.
+**Trade-off:** 65 KB more on the first visit.
+
+## D24. Team changes are version 2 — 2026-12-28 (adds to D16)
+**Decision:** Items can now carry nutrition numbers, and settings the weeks to plan for. A phone still running v2.2 would silently drop both, so changes are now marked version 2. An older page asks its user to reload. Version 1 changes are still read.
