@@ -86,7 +86,7 @@ Proposed shape: Node.js + SQLite (or a managed Postgres), session-cookie auth wi
 **Limit:** A hand-out logged on a phone without signal during the count, and sent after the count is saved, is treated as already included.
 
 ## D18. Forecasts from simple methods that are scored on the pantry's own past — 2026-12-28
-**Context:** Alexandros showed v2.2 to a professor, who called it very remedial. It recorded what happened and flagged it, but left every decision to the coordinator. v3.0 is about the decisions: what to use, what to ask for, what to pack.
+**Context:** Alexandros showed v2.2 to a professor, who found it too basic. It recorded what happened and flagged it, but left every decision to the coordinator. v3.0 is about the decisions: what to use, what to ask for, what to pack.
 **Decision:** `forecast.js` cuts the history into weeks counted back from today and forecasts each item's weekly use. Four methods run side by side (8-week average, 4-week average, exponential smoothing, and Teunter, Syntetos and Babai's method for items taken now and then). Each past week is forecast from only the weeks before it, and the method with the least error so far is used.
 - **Empty shelves hide demand.** The stock is walked back day by day. Weeks with none on the shelf (or only food past a use-by date) are unknown, not zero, and weeks with some empty open days are scaled up.
 - **The range** comes from the errors of that replay, widened because only a few weeks are known, and grows with the number of weeks added together.

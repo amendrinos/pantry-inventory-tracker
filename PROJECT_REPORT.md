@@ -6,7 +6,7 @@ _28 December 2026. Replaces the v2.2 report of 23 December 2026 (in the git hist
 
 The Pantry Inventory Tracker is a free, static web app for small food pantries. Volunteers log deliveries, household visits, shelf counts and throw-outs on a phone. From that log it forecasts how fast each item goes, says what to ask donors for and how much, warns about food that won't be handed out before its date, plans the bags, and reports meals, pounds and households. It keeps no data about the people served. One person can use it entirely in the browser with no account. A team can share one inventory between devices, with a sign-in for each person and the data encrypted before it leaves the device.
 
-Version 3.0 answers a professor's criticism that v2.2 was very remedial. It recorded and flagged, but left every decision to the coordinator. Everything saved in earlier versions carries over. The tracker is covered by 149 unit tests, 29 browser tests and 37 sharing tests that run against Google's own emulators. No pantry has used it yet, and it hasn't been tried on real phones (see [Not tested](#not-tested)).
+Version 3.0 answers feedback from a professor that v2.2 was too basic. It recorded and flagged, but left every decision to the coordinator. Everything saved in earlier versions carries over. The tracker is covered by 149 unit tests, 29 browser tests and 37 sharing tests that run against Google's own emulators. No pantry has used it yet, and it hasn't been tried on real phones (see [Not tested](#not-tested)).
 
 ## What v3.0 adds
 
