@@ -6,7 +6,7 @@ Consequential architecture decisions and assumptions, newest last. Each one is r
 **Decision:** The app is plain HTML/CSS/JavaScript with no build step and no backend. Data lives in the browser's `localStorage`.
 **Why:** The target users are small volunteer-run pantries. A static page is free to host (GitHub Pages), has nothing to install, no server to patch, and no central database that could be breached. A pantry can adopt it without an IT review.
 **Trade-off:** No shared data across devices and no logins. Clearing browser data deletes the inventory, so the app offers JSON and CSV backups and asks the browser for persistent storage.
-**Revisit when:** the pilot pantry needs several volunteers on different devices at once. Then see D6.
+**Changed on 2026-12-23 by D16:** a team can now share one inventory between devices. The app still has no server of its own, and still works alone on one device with no account.
 
 ## D2. No personal data about the people served — 2026-12-17
 **Decision:** The app has no fields for names, addresses, phone numbers, IDs or any other identifying information about pantry clients. A household visit records only the date, the items handed out and an optional *count* of people in the household (common in food bank reporting).
@@ -26,7 +26,7 @@ Consequential architecture decisions and assumptions, newest last. Each one is r
 **Why:** Reports (pounds received, pounds distributed, waste) need history, and an audit trail makes mistakes traceable. Transactions copy the item's name, category and unit so history stays readable after an item is deleted.
 
 ## D6. If a server is ever added — 2026-12-17 (not implemented)
-Proposed shape: Node.js + SQLite (or a managed Postgres), session-cookie auth with Argon2id password hashes, roles `admin` / `coordinator` / `volunteer`, server-side validation reusing `logic.js` and `ledger.js`, and the same no-client-PII rule. Held until a real pantry asks for multi-user access, because it adds hosting cost and an attack surface. Alexandros confirmed on 2026-12-17: stay serverless for the pilot.
+Proposed shape: Node.js + SQLite (or a managed Postgres), session-cookie auth with Argon2id password hashes, roles `admin` / `coordinator` / `volunteer`, server-side validation reusing `logic.js` and `ledger.js`, and the same no-client-PII rule. Held until a real pantry asks for multi-user access, because it adds hosting cost and an attack surface. Alexandros confirmed on 2026-12-17: stay serverless for the pilot. **Replaced on 2026-12-23 by D16.**
 
 ## D7. Versioned storage schema with migration — 2026-12-17
 **Decision:** All app data is stored under one key, `pantry.data.v2`, with a `schemaVersion` field. On load, data from the v1 keys (`pantry.items.v1`, `pantry.settings.v1`) is migrated automatically and the old keys are removed only after the new data is saved.
@@ -67,3 +67,20 @@ Proposed shape: Node.js + SQLite (or a managed Postgres), session-cookie auth wi
 **Decision:** Setup questions live at `#setup` and turn into items, targets and a standard bag. Suggested targets are the usual bag, times households a week, times weeks to keep, and every number can be changed. Answers stay on the device (`pantry.setup.v1`). The pantry can share or copy them as text for whoever is helping, and nothing is sent automatically.
 **Why:** A separate form (Google Forms, for example) would collect the same answers in another company's system and someone would still have to type them in. It also keeps the promise that data stays on the device.
 **Trade-off:** Whoever is helping sees the answers only if the pantry sends them.
+
+## D16. Team sharing: a sign-in for each person, and data locked end to end — 2026-12-23 (replaces D1's single device and D6)
+**Decision:** A pantry's inventory can be shared between devices. Alexandros decided that a pantry shouldn't depend on one device, and chose per-person logins together with encrypted data over a shared link alone.
+- **Storage and sign-in:** Google Cloud Firestore and Firebase Authentication (email and password), called over plain HTTPS. No SDK, no server of our own, no build step.
+- **Encryption:** each pantry has a random secret, carried after the `#` in the invite link. HKDF-SHA256 turns it into a storage address and an AES-256-GCM key. The storage sees only locked bytes, account ids, emails and times.
+- **Access:** `firestore.rules` decides who can do what. Roles are coordinator and volunteer. Joining needs an open invite. Changes can only be added, never edited, and the server stamps the author and time. A coordinator must be on a hand-kept `approved` list to start a pantry, so strangers can't use up the free plan.
+- **Combining changes:** every save becomes a small change that all devices apply. Movements add up, a shelf count is the truth at its moment, and for everything else the latest edit wins. Every device ends with the same result in any order (tested with random changes on three devices). Each device works offline and sends later.
+**Alternatives:**
+- *Link only, no logins:* simpler, but no way to remove one person or say who logged what.
+- *Our own server (D6):* hosting cost, patches, and a database of readable data to protect.
+- *Supabase:* its free projects pause after a week without activity, which is a bad fit for a pantry that opens twice a month.
+**Trade-offs:** A lost key can't be recovered, so backups matter. The person who runs the site holds volunteers' email addresses. Reports can't be made on the server. Firestore's free limits are shared by every pantry on the site. A new device reads the whole change history once, which will need a summary to start from after a year or so of heavy use.
+
+## D17. A shelf count allows for food logged while counting — 2026-12-23
+**Decision:** Each number typed in a count remembers when it was typed. Food received, handed out or thrown out after that moment is added to or taken from the number when the count is saved, and the message says so.
+**Why:** With several people working at once, a visit logged halfway through a count would otherwise be wiped out by it.
+**Limit:** A hand-out logged on a phone without signal during the count, and sent after the count is saved, is treated as already included.

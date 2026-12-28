@@ -27,3 +27,15 @@ test("no script uses a regular expression that older iPhones can't load", () => 
   // Before iOS 16.4 a lookbehind is a syntax error, which would stop the whole file.
   for (const [, file] of read("index.html").matchAll(/src="([\w-]+\.js)/g)) assert.doesNotMatch(read(file), /\(\?<[=!]/, file);
 });
+
+test("with sharing off the page can't talk to anything, and with it on only to Google's three addresses", () => {
+  const config = {};
+  require("node:vm").runInNewContext(read("team-config.js"), { self: config });
+  const { projectId, apiKey } = config.PantryTeamConfig;
+  assert.equal(!projectId, !apiKey, "both filled in, or neither");
+  const csp = read("index.html").match(/content="(default-src [^"]*)"/)[1];
+  const allowed = csp.match(/connect-src ([^;]*);/)[1];
+  const { ACCOUNTS, TOKENS } = require("../auth.js");
+  const { HOST } = require("../cloud.js");
+  assert.equal(allowed, projectId ? [HOST, ACCOUNTS, TOKENS].join(" ") : "'none'");
+});

@@ -2,13 +2,13 @@
 
 A free, private inventory tracker for small food pantries, made to be used on a phone while standing at the shelf. It logs deliveries, household visits, shelf counts and throw-outs, flags food that is expiring or running low, produces the reports a food bank or donor asks for, and drafts donation requests from the actual shortfalls.
 
-There's no account, no server and nothing to install. The data stays on the device it's entered on, and it never stores anything about the people a pantry serves.
+There's nothing to install, and it never stores anything about the people a pantry serves. One person can use it with no account, and the data stays on their device. A team can share one inventory from their own phones, with a sign-in for each person and the data locked so that only the team can read it.
 
 **Try it:** https://amendrinos.github.io/pantry-inventory-tracker/ (tap **Load sample data**)
 
 ![Four phone screens: home, typing a delivery as a list, checking it before saving, and handing out a standard bag](docs/screenshot-phone.png)
 
-> **Status:** v2.1 (December 2026). No pantry has used it yet. The next step is a pilot with a local pantry in Norfolk, VA, so that the features follow what volunteers actually need. See [docs/pilot-plan.md](docs/pilot-plan.md) and [PROJECT_REPORT.md](PROJECT_REPORT.md).
+> **Status:** v2.2 (December 2026). Team sharing is on, and only coordinators the site's owner has approved can start it. No pantry has used it yet. The next step is a pilot with a local pantry in Norfolk, VA, so that the features follow what volunteers actually need. See [docs/pilot-plan.md](docs/pilot-plan.md) and [PROJECT_REPORT.md](PROJECT_REPORT.md).
 
 ## Why
 
@@ -30,6 +30,13 @@ Many small pantries track stock on paper, in a spreadsheet, or by eye. A 2025 lo
 - **Undo** right after saving, or later from the history. An unfinished list is still there after the page closes.
 
 **Setup questions.** Six short steps ask what a pantry carries, what goes in a usual bag, how many households come in a week and how much to keep on hand. The answers become the item list, the targets and a standard bag. A pantry can also send a copy of its answers to whoever is helping it. Link straight to it: https://amendrinos.github.io/pantry-inventory-tracker/#setup
+
+**Share with a team.** A coordinator invites people with a link or a QR code. Everyone then works on the same inventory from their own phone or computer, and changes show up for the others within about 15 seconds.
+
+- Each person has their own sign-in. The history shows who logged what, and the coordinator can remove someone at any time.
+- It keeps working without a connection and catches up later. Two people logging at once both count.
+- The inventory is locked on the device before it's sent (end-to-end encryption), so neither Google, which stores it, nor whoever runs the site can read it.
+- To turn it on for your own copy, see [docs/SHARING_SETUP.md](docs/SHARING_SETUP.md).
 
 **Everything else**
 
@@ -57,7 +64,7 @@ To run your own copy, download or clone this repository and open `index.html`, o
 
 ### Put it online for free (GitHub Pages)
 
-Settings → Pages → Source: *Deploy from a branch* → `main` / `(root)` → Save. The app is then at `https://<user>.github.io/pantry-inventory-tracker/`. Each browser that opens it keeps its own data.
+Settings → Pages → Source: *Deploy from a branch* → `main` / `(root)` → Save. The app is then at `https://<user>.github.io/pantry-inventory-tracker/`. Each browser that opens it keeps its own data unless you [turn on team sharing](docs/SHARING_SETUP.md).
 
 ## For developers
 
@@ -67,13 +74,14 @@ No framework and no build step. One library is bundled, [ZXing](https://github.c
 npm ci                              # install dev tools
 npx playwright install chromium     # once, for end-to-end tests
 npm run lint                        # ESLint (includes rules that ban innerHTML)
-npm test                            # 79 unit tests (Node's built-in runner)
-npm run test:e2e                    # 23 browser tests in headless Chromium
+npm test                            # 102 unit tests (Node's built-in runner)
+npm run test:e2e                    # 24 browser tests in headless Chromium
 npm run check                       # all of the above
+npm run test:cloud                  # 37 sharing tests against Google's Firebase emulators (needs Java 21)
 npm start                           # local server on port 8000 (or PORT)
 ```
 
-GitHub Actions runs lint, unit tests, end-to-end tests and `npm audit` on every push.
+GitHub Actions runs lint, unit tests, end-to-end tests, sharing tests and `npm audit` on every push.
 
 ```
 index.html        page structure
@@ -86,6 +94,14 @@ catalog.js        common pantry foods with category, unit and weight
 log-screen.js     the Log screen
 setup.js          turns the setup answers into items, targets and a bag
 setup-screen.js   the setup questions
+sync.js           combines changes made on several devices
+vault.js          locks and unlocks what is shared
+auth.js           signing in (Firebase Authentication)
+cloud.js          the online storage (Cloud Firestore)
+team.js           ties those together: join, sync, leave
+team-screen.js    the "Share with your team" screen
+team-config.js    which Firebase project to use (empty: sharing is off)
+firestore.rules   who may read and write what
 scan.js           camera and USB barcode scanning
 app.js            the other screens
 ui.js             small page helpers (elements, messages, dialogs)
@@ -93,7 +109,8 @@ sw.js             offline copy of the app (never any pantry data)
 sample-data.js    fictional demo data built with the real ledger rules
 vendor/           the bundled barcode library and its license
 scripts/serve.mjs tiny static server for development and tests
-tests/            unit tests;  e2e/  browser tests
+scripts/firebase-setup.sh  sets up the Firebase project behind team sharing
+tests/            unit tests;  e2e/  browser tests;  emulator/  sharing tests
 TASKS.md          progress tracker;  DECISIONS.md  architecture decisions
 ```
 
@@ -120,15 +137,18 @@ The JSON backup holds `items`, `transactions`, `bags` and `settings` with a `sch
 The tool is designed to hold as little sensitive data as possible. The full assessment is in [PROJECT_REPORT.md](PROJECT_REPORT.md#security-assessment).
 
 - **No client data, by design.** There are no fields for the names, addresses, phone numbers or IDs of the people served. A visit stores only the date, the items and an optional head count. Note fields say "no personal information".
-- **Data stays local.** Everything is in the browser's `localStorage`. A Content Security Policy with `connect-src 'none'` blocks the page's scripts from sending data over the network, and an end-to-end test checks it.
+- **Data stays local unless a team shares it.** Everything is in the browser's `localStorage`. A Content Security Policy lets the page's scripts talk only to the three Google addresses sharing uses, and they do so only after someone signs in. In a copy with sharing switched off, the policy is `connect-src 'none'`, which blocks everything.
+- **Shared data is end-to-end encrypted.** Each pantry has a random 128-bit secret that travels only in the part of the invite link after `#`, which browsers don't send to servers. An AES-256-GCM key is derived from it on each device. Item names, quantities, history, settings and people's names are encrypted before they leave.
+- **Getting in takes three things:** the key, a sign-in, and an invite that is still open (7 days, or until the coordinator cancels it). The [access rules](firestore.rules) are enforced by Google's servers. Removing someone blocks them at once and cancels open invites. The tests run the real rules against Google's emulator, including attempts to join without an invite, use someone else's email, edit or back-date a change, and log under another name.
+- **What isn't hidden when sharing:** each person's email address, and when each account made changes. Volunteers can't see each other's emails, only the coordinator can. The owner of the Firebase project can too.
 - **The camera stays private.** Barcode frames are read on the device and thrown away. Barcodes are not looked up online, which is why the app asks for a name the first time.
-- **No secrets anywhere.** No API keys, no accounts, nothing in `.env` (see `.env.example`). The AI step is copy-and-paste, so there is no key in the page to steal.
+- **No secrets in the code.** The Firebase settings in `team-config.js` are public by design, passwords go straight to Google and are never stored by the app, and there is nothing in `.env` (see `.env.example`). The AI step is copy-and-paste, so there is no key in the page to steal.
 - **XSS-safe rendering.** All text is added with `textContent`. ESLint fails the build on `innerHTML`, `outerHTML`, `insertAdjacentHTML` or `document.write`. A test adds an item named `<img src=x onerror=alert(1)>` and checks that it shows as text.
 - **Untrusted files are validated.** CSV imports and backups go through the same validators as the forms: types, ranges, lengths, dates, allowed values, sizes (2 MB CSV, 10 MB backup, 5,000 items), and sign checks on history entries.
 - **CSV injection defense.** Exported cells starting with `=`, `+`, `-` or `@` are prefixed so Excel and Sheets won't run them as formulas.
 - **Integrity.** Every stock change is a ledger entry. Restores and replace-imports need a second click. A change saved in another tab is never silently overwritten, and unreadable saved data is set aside rather than overwritten.
 - **Framing.** The app refuses to run inside another site's frame (clickjacking).
-- **Trade-offs to know about:** anyone who can use the device can use the app (no logins), and clearing browser data deletes it, so export backups. A multi-user version would need a server, accounts and roles; see [DECISIONS.md](DECISIONS.md) D6.
+- **Trade-offs to know about:** anyone who can unlock the device can use the app, because it stays signed in. Clearing browser data deletes that device's copy. Nobody can recover a lost key, so a team should keep a backup file, which is not encrypted. A removed person's phone is cleared the next time it connects, but no app can take back what someone already saw or copied. See [DECISIONS.md](DECISIONS.md) D16.
 
 ## How I used AI
 
@@ -136,11 +156,12 @@ Claude (Anthropic) wrote this tool from my briefs, and the tool itself uses AI i
 
 **Building it**
 - I chose the project (a pantry tracker that flags expiring stock and drafts donation requests) and wrote the brief for v1.0, which asked for security, privacy, testing and documentation.
-- Claude proposed the design: a single-page app with no server, no data about the people served, and the rules in testable modules. I was given the choice of adding a server with logins and decided to stay serverless for the pilot. The design decisions are written down in [DECISIONS.md](DECISIONS.md).
+- Claude proposed the design: a single-page app with no server, no data about the people served, and the rules in testable modules. I was given the choice of adding a server with logins and decided to stay serverless for v1.0. The design decisions are written down in [DECISIONS.md](DECISIONS.md).
 - Claude wrote the code, the unit tests and the browser tests, and ran them, including a check that a script-injection item name shows as plain text.
 - For v1.0, a separate Claude agent acted as code and security reviewer. It found real bugs: an undo that could wipe the history when given a hand-crafted backup, a spreadsheet import that could empty the inventory, and an edit form that could silently undo a hand-out. Each one was fixed along with a test that reproduces it.
 - For v2.0, I asked for the site to be much easier to use for logging inventory. Claude worked out what was slow (one form per item, one date per item, typing every name), then designed, built and tested the Log screen, typed lists, barcode scanning and the phone layout.
 - For v2.1, I asked for an onboarding questionnaire for pantries. Claude chose the questions and built it into the tracker, so the answers do the setup.
+- For v2.2, I decided that a pantry shouldn't be tied to one device, and chose separate sign-ins plus locked data over a simple shared link. Claude proposed the options, then designed, built and tested the sharing.
 - Claude also proposed treating use-by and best-by dates differently. Treating every passed date as "throw it out" would waste good food.
 
 **In the tool**
@@ -154,7 +175,6 @@ Claude (Anthropic) wrote this tool from my briefs, and the tool itself uses AI i
 
 Driven by the pilot pantry's feedback. Ideas so far:
 
-- Optional shared data for pantries with several volunteers on different devices (needs the server design in DECISIONS.md D6)
 - Spanish translation
 
 ## License

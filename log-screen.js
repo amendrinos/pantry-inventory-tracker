@@ -72,6 +72,7 @@
           cart().lines.push(l);
         }
         l.quantity = v;
+        if (mode === "count") l.at = ctx.now().toISOString();
         // Keep a date someone already chose while they retype the number.
         if (v === "" && !l.expires && !l.lbs && linesFor(itemId).length === 1) cart().lines = cart().lines.filter((x) => x !== l);
         saveSoon();
@@ -777,6 +778,14 @@
         if (data.items.length + fresh.length > S.MAX_ITEMS) return setStatus(`The tracker holds at most ${fmtNum(S.MAX_ITEMS)} items.`, "error");
         const items = [...data.items, ...fresh];
         const date = c.date || today();
+        // A count can take a while. Food logged since a shelf was counted, here or
+        // by someone else on the team, has already changed what is on it.
+        let moved = 0;
+        const counted = (l) => {
+          const since = l.at ? data.transactions.filter((t) => t.itemId === l.itemId && t.type !== "adjust" && t.recordedAt > l.at).reduce((n, t) => n + t.delta, 0) : 0;
+          if (since) moved += 1;
+          return since ? Math.max(0, L.round2(Number(l.quantity) + since)) : l.quantity;
+        };
         const r =
           mode === "handout"
             ? G.recordVisit(items, { lines: list, householdSize: c.people.trim(), note: c.note, date }, ctx.now())
@@ -784,7 +793,7 @@
                 items,
                 {
                   type: mode === "count" ? "adjust" : mode,
-                  lines: list.map((l) => (mode === "count" ? { itemId: l.itemId, quantity: l.quantity } : { itemId: l.itemId, quantity: l.quantity, expires: l.expires, lbs: l.lbs })),
+                  lines: list.map((l) => (mode === "count" ? { itemId: l.itemId, quantity: counted(l) } : { itemId: l.itemId, quantity: l.quantity, expires: l.expires, lbs: l.lbs })),
                   source: c.source || G.SOURCES[0],
                   reason: c.reason || G.DISCARD_REASONS[0],
                   note: c.note || (mode === "count" ? "Shelf count" : ""),
@@ -800,7 +809,7 @@
           receive: `Delivery saved: ${plural(things, "item")} added.`,
           discard: `Saved: ${plural(things, "item")} thrown out.`,
           count: r.transactions.length ? `Count saved: ${fmtNum(r.transactions.length)} corrected, ${fmtNum(r.unchanged)} already right.` : `Count saved: all ${fmtNum(things)} matched.`,
-        }[mode];
+        }[mode] + (moved ? ` ${plural(moved, "number")} allowed for food logged since you counted.` : "");
         const at = mode;
         const saved = c;
         // The list is emptied before the page redraws, and comes back if the save is undone.

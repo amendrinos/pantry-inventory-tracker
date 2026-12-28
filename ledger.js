@@ -402,9 +402,10 @@
     const rows = transactions
       .filter((t) => inRange(t, from, to))
       .sort((a, b) => a.date.localeCompare(b.date) || a.recordedAt.localeCompare(b.recordedAt));
-    const lines = [TX_COLUMNS.join(",")];
+    const columns = rows.some((t) => t.by) ? [...TX_COLUMNS, "by"] : TX_COLUMNS;
+    const lines = [columns.map((c) => (c === "by" ? "loggedBy" : c)).join(",")];
     for (const t of rows) {
-      lines.push(TX_COLUMNS.map((c) => L.csvEscape(c === "type" ? TYPES[t.type]?.label || t.type : t[c])).join(","));
+      lines.push(columns.map((c) => L.csvEscape(c === "type" ? TYPES[t.type]?.label || t.type : t[c])).join(","));
     }
     return lines.join("\r\n") + "\r\n";
   }
@@ -449,6 +450,7 @@
       groupId: str(raw.groupId, 40),
       householdSize: Number.isInteger(size) && size >= 0 && size <= MAX_HOUSEHOLD ? size : 0,
       note: str(raw.note, MAX_NOTE),
+      ...(raw.by ? { by: str(raw.by, 40) } : {}), // who logged it, when a team shares the inventory
     };
   }
 

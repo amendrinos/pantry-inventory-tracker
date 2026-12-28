@@ -19,13 +19,14 @@ const TYPES = {
 const ALLOWED = new Set([
   "/index.html", "/styles.css", "/manifest.webmanifest", "/sw.js",
   "/logic.js", "/ledger.js", "/storage.js", "/catalog.js", "/quicklog.js", "/sample-data.js",
-  "/setup.js", "/ui.js", "/scan.js", "/log-screen.js", "/setup-screen.js", "/app.js", "/vendor/zxing.min.js",
+  "/setup.js", "/sync.js", "/vault.js", "/auth.js", "/cloud.js", "/team-config.js", "/team.js", "/ui.js", "/scan.js", "/log-screen.js", "/setup-screen.js", "/team-screen.js", "/app.js", "/vendor/zxing.min.js",
   "/icons/icon-180.png", "/icons/icon-192.png", "/icons/icon-512.png",
   "/docs/screenshot-phone.png", "/docs/screenshot-inventory.png", "/docs/screenshot-reports.png",
   "/sample-data/sample-inventory.csv",
 ]);
 
-export function startServer(port = 0) {
+/** `change(path, text)` can alter a file on its way out, which the team tests use to point the app at the emulators. */
+export function startServer(port = 0, change = null) {
   const server = createServer(async (req, res) => {
     try {
       let path = decodeURIComponent(new URL(req.url, "http://x").pathname);
@@ -35,7 +36,8 @@ export function startServer(port = 0) {
         res.writeHead(404, { "content-type": "text/plain" }).end("Not found");
         return;
       }
-      const body = await readFile(file);
+      let body = await readFile(file);
+      if (change && [".html", ".js"].includes(extname(file))) body = change(path, body.toString("utf8"));
       res.writeHead(200, {
         "content-type": TYPES[extname(file)] || "application/octet-stream",
         "x-content-type-options": "nosniff",

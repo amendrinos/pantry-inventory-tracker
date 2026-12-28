@@ -271,6 +271,7 @@
     return [
       el("p", { class: "setup-tip" }, icon("check"), "Your tracker is set up. Next, count what's on your shelves."),
       el("div", { class: "actions" }, el("a", { class: "button primary", href: "#count", text: "Count shelves" }), el("button", { type: "button", id: "setup-again", text: "Change my answers", onclick: () => ((a.done = false), goTo(0)) })),
+      ctx.canShare() ? el("p", { class: "hint" }, "More than one person? ", el("a", { href: "#team", text: "Share it with your team" }), " so everyone can log from their own phone.") : null,
       sendBox(),
     ];
   }
@@ -326,7 +327,7 @@
 
   root.PantrySetupScreen = {
     foodTicks,
-    /** ctx: data(), store, act(mutate, message, onUndo), refresh() after the pantry's details change */
+    /** ctx: data(), store, act(mutate, message, onUndo), refresh() after the pantry's details change, canShare() */
     create(context) {
       ctx = context;
       a = Setup.normalizeAnswers(ctx.store.loadSetup());

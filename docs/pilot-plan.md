@@ -17,7 +17,7 @@ Questions to ask the pantry coordinator:
 5. Do you follow your food bank's guidance on best-by dates? Anything you never distribute past date (formula, dairy, meat)?
 6. What device would volunteers use: a phone, a shared laptop, a tablet?
 7. Do you report anything to the Foodbank (pounds, households)? What would make that easier?
-8. Would one person keep the inventory, or several volunteers on different devices?
+8. Would one person keep the inventory, or several volunteers on their own phones? If several, who should be the coordinator (they invite and remove people)? Is everyone comfortable signing in with an email?
 
 Ground rule to state up front: the tool never stores anything about the people the pantry serves.
 

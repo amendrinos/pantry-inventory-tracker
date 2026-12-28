@@ -19,6 +19,7 @@
   const S = window.PantryStorage;
   const Q = window.PantryQuickLog;
   const Setup = window.PantrySetup;
+  const Team = window.PantryTeam;
   const CATALOG = window.PantryCatalog;
   const { $, el, fill, svg, icon, fmtNum, plural, fmtDate, flash, showBanner, toast, clearToast, armed, download, openDialog } = window.PantryUI;
 
@@ -42,13 +43,15 @@
   }
   const store = S.createStore(backend);
 
-  const state = { data: S.emptyData(), readOnly: false, lastRaw: null };
+  // `shared` is what the team module needs to combine changes, or null when this device is on its own.
+  const state = { data: S.emptyData(), shared: null, readOnly: false, lastRaw: null };
   const now = () => new Date();
   const todayStr = () => L.formatDate(now());
 
   function loadState() {
     const r = store.load();
     state.data = r.data;
+    state.shared = Team.cleanShared(r.shared);
     state.readOnly = !!r.readOnly;
     state.lastRaw = r.raw ?? null;
     const msgs = [storageWarning, ...r.warnings].filter(Boolean);
@@ -64,7 +67,7 @@
       showBanner("Changes are paused because the saved data couldn't be opened safely. Reload the page, or restore a backup under Settings.", "error");
       return false;
     }
-    const r = store.save(state.data);
+    const r = store.save(state.data, state.shared);
     if (!r.ok) {
       showBanner(r.error, "error");
       return false;
@@ -89,12 +92,22 @@
     }
     $("#confirm-restore")?.remove();
     $("#confirm-import")?.remove();
-    const before = state.data;
-    state.data = { ...state.data };
-    mutator(state.data);
+    const next = { ...state.data };
+    mutator(next);
+    return keep(team.on() ? team.record(next) : { data: next, shared: null });
+  }
+
+  let edits = 0; // changes made here, not counting ones that arrive from the team
+  /** Save new data, or put the old data back if it can't be saved. */
+  function keep({ data, shared }) {
+    const before = [state.data, state.shared];
+    state.data = data;
+    state.shared = shared;
     const ok = persist();
-    if (!ok) state.data = before;
+    if (ok) edits += 1;
+    else [state.data, state.shared] = before;
     render();
+    if (ok) teamScreen.saved();
     return ok;
   }
 
@@ -103,22 +116,77 @@
     const before = state.data;
     if (!commit(mutator)) return false;
     const after = state.data;
+    const mine = edits;
+    const together = team.on();
     toast(message, {
       undo: () => {
-        if (state.data !== after) return toast("Something else was saved since then. Use History under Reports to undo it.", { tone: "error" });
+        // On a team, other people's changes may have arrived since. Undo leaves those alone.
+        const ok = together && team.on() ? edits === mine : state.data === after;
+        if (!ok) return toast("Something else was saved since then. Use History under Reports to undo it.", { tone: "error" });
         if (onUndo) onUndo();
-        if (commit((d) => Object.assign(d, before))) toast("Undone.");
+        if (together ? keep(team.recordUndo(before, after)) : commit((d) => Object.assign(d, before))) toast("Undone.");
       },
     });
     return true;
   }
 
+  // ---------- the team ----------
+  let lastTouch = 0;
+  let lastTyped = 0;
+  for (const type of ["pointerdown", "wheel", "touchmove"]) window.addEventListener(type, () => (lastTouch = Date.now()), { capture: true, passive: true });
+  window.addEventListener("input", () => (lastTyped = Date.now()), { capture: true, passive: true });
+  /** True while redrawing would get in someone's way: mid-tap, mid-word, or with a form open. */
+  function busy() {
+    if ($("#confirm-restore") || $("#confirm-import")) return true;
+    if ([...document.querySelectorAll("dialog[open]")].some((d) => d !== $("#item-dialog") || editing)) return true;
+    const typing = document.activeElement?.matches?.("input:not([type=checkbox]):not([type=radio]), textarea, select");
+    return Date.now() - lastTouch < 1500 || (typing && Date.now() - lastTyped < 15000);
+  }
+  const team = Team.create({
+    config: window.PantryTeamConfig,
+    store,
+    host: {
+      data: () => state.data,
+      shared: () => state.shared,
+      save(data, shared, how) {
+        const before = [state.data, state.shared];
+        state.data = data;
+        state.shared = shared;
+        if (!persist()) {
+          [state.data, state.shared] = before;
+          return false;
+        }
+        if (how === "quiet") return true;
+        if (JSON.stringify(before[0].settings) !== JSON.stringify(data.settings)) fillSettings();
+        render();
+        return true;
+      },
+      reload() {
+        if (store.peek() !== state.lastRaw) loadState();
+      },
+      replaced() {
+        clearToast();
+        log.reset();
+        setup.reset();
+        fillSettings();
+        render();
+      },
+      waiting: busy,
+      changed: () => teamScreen?.changed(),
+      told: (message, tone) => showBanner(message, tone),
+    },
+  });
+  let teamScreen = null;
+
   // Another tab changed the data: reload so tabs don't overwrite each other.
   window.addEventListener("storage", (e) => {
+    if (e.key === S.TEAM_KEY) return team.reread();
     if (e.key !== S.KEY && e.key !== null) return;
+    if (e.key === null) team.reread();
     loadState();
     fillSettings();
     render();
+    if (team.on()) return teamScreen.changed(); // changes from the team arrive all the time
     showBanner("Data was updated in another tab or window. This page now shows the latest.", "info");
   });
 
@@ -152,18 +220,26 @@
   const dateWords = (item, expires) => `${item.dateType === "use-by" ? "use by" : "best by"} ${fmtDate(expires)}`;
 
   // ---------- screens ----------
-  const PANELS = ["home", "log", "inventory", "reports", "donations", "settings", "setup", "more"];
+  const PANELS = ["home", "log", "inventory", "reports", "donations", "settings", "setup", "team", "more"];
   const LOG_MODES = ["receive", "handout", "count", "discard"];
   // Links from before the Log screen existed still work.
   const OLD_NAMES = { dashboard: "home", stock: "receive" };
   let current = "home";
 
   function show(name, focus) {
+    // An invite link. The key in it is taken out of the address bar and the history right away.
+    if (name.startsWith("join=")) {
+      const good = team.openLink("#" + name);
+      history.replaceState(null, "", good || team.available ? "#team" : "#home");
+      if (!good) showBanner(team.available ? "That invite link is incomplete. Ask for it again, and open the whole link." : team.tooOld ? "This browser is too old to share an inventory. Update it, then open the link again. On an iPhone you need iOS 16.4 or later." : "This copy of the tracker can't open invite links.", "error");
+      name = location.hash.slice(1);
+    }
     name = OLD_NAMES[name] || name;
+    if (name === "team" && !team.available) name = "home";
     const mode = LOG_MODES.includes(name) ? name : name === "log" ? log.mode() : "";
     current = mode ? "log" : PANELS.includes(name) ? name : "home";
     document.querySelectorAll(".panel").forEach((p) => (p.hidden = p.id !== current));
-    const underMore = ["donations", "settings", "setup"].includes(current);
+    const underMore = ["donations", "settings", "setup", "team"].includes(current);
     document.querySelectorAll(".tab").forEach((t) => {
       const on = t.dataset.tab === current;
       if (on) t.setAttribute("aria-current", "page");
@@ -207,7 +283,14 @@
     openItem: (id) => openItem(id),
   });
 
-  const setup = window.PantrySetupScreen.create({ data: () => state.data, store, act, refresh: () => fillSettings() });
+  const setup = window.PantrySetupScreen.create({ data: () => state.data, store, act, refresh: () => fillSettings(), canShare: () => team.available && !team.on() });
+  teamScreen = window.PantryTeamScreen.create({
+    team,
+    data: () => state.data,
+    idleFor: () => Date.now() - Math.max(lastTouch, lastTyped),
+    visible: () => current === "team",
+    backup: () => exportBackup(),
+  });
 
   // ---------- home ----------
   const HOME_ROWS = 6;
@@ -344,12 +427,14 @@
     }
     const uncounted = items.filter((i) => i.uncounted).length;
     if (uncounted) out.push(nudge(`${plural(uncounted, "item")} still ${uncounted === 1 ? "needs" : "need"} a first count.`, el("a", { class: "button primary", href: "#count", text: "Count shelves" })));
-    // Only this browser holds the data, so ask once there is a week of work to lose.
+    // Often only this browser holds the data, so ask once there is a week of work to lose.
+    // On a team, the coordinator keeps the backups.
+    const keepsBackups = !team.on() || team.who().role === "lead";
     const last = settings.lastBackupAt ? new Date(settings.lastBackupAt) : null;
     const real = Setup.withoutSample(state.data).transactions; // sample data isn't worth a reminder
     const since = last ? real.filter((t) => t.recordedAt > settings.lastBackupAt).length : real.length;
     const days = last ? Math.floor((now() - last) / 86400000) : Infinity;
-    if (since >= 10 && days >= 7) {
+    if (keepsBackups && since >= 10 && days >= 7) {
       out.push(nudge(last ? `Your last backup was ${plural(days, "day")} ago.` : "Your inventory isn't backed up yet.", el("button", { type: "button", text: "Save a backup", onclick: exportBackup })));
     }
     $("#nudges").replaceChildren(...out.slice(0, 3));
@@ -400,7 +485,7 @@
         "div",
         { class: "event" },
         el("div", null, el("strong", { text: kind.title }), ` ${what}`),
-        el("div", { class: "meta", text: [fmtDate(ev.date), why, ev.lbs ? `${fmtNum(ev.lbs)} lbs` : "", t.note].filter(Boolean).join(" · ") }),
+        el("div", { class: "meta", text: [fmtDate(ev.date), why, ev.lbs ? `${fmtNum(ev.lbs)} lbs` : "", t.note, team.nameOf(t.by) && `by ${team.nameOf(t.by)}`].filter(Boolean).join(" · ") }),
         one ? null : el("details", null, el("summary", { text: "Show items" }), el("ul", { class: "plainlist" }, ...ev.entries.map((x) => el("li", { text: `${x.itemName}: ${signed(x)}` }))))
       ),
       undo
@@ -921,7 +1006,7 @@
   });
   $("#export-history").addEventListener("click", () => {
     const range = currentRange();
-    download(`pantry-history-${range.from || "start"}-to-${range.to || todayStr()}.csv`, G.transactionsToCSV(state.data.transactions, range), "text/csv");
+    download(`pantry-history-${range.from || "start"}-to-${range.to || todayStr()}.csv`, G.transactionsToCSV(team.named(state.data.transactions), range), "text/csv");
   });
 
   // ---------- donations ----------
@@ -1007,6 +1092,8 @@
     toast("Settings saved.");
   });
 
+  /** What goes in a backup: people's names rather than account ids, and never the team's key. */
+  const backupData = () => ({ ...state.data, transactions: team.named(state.data.transactions) });
   const backupName = () => `pantry-backup-${todayStr()}.json`;
   const backupDone = (text) => {
     commit((d) => (d.settings = { ...d.settings, lastBackupAt: now().toISOString() }));
@@ -1015,12 +1102,12 @@
     toast(text);
   };
   function exportBackup() {
-    download(backupName(), S.makeBackup(state.data, now()), "application/json");
+    download(backupName(), S.makeBackup(backupData(), now()), "application/json");
     backupDone("Backup saved to your downloads. Keep a copy somewhere safe, like a shared drive.");
   }
   $("#export-backup").addEventListener("click", exportBackup);
   // Phones can hand the file straight to Messages, Mail, AirDrop or Files.
-  const backupFile = () => new File([S.makeBackup(state.data, now())], backupName(), { type: "application/json" });
+  const backupFile = () => new File([S.makeBackup(backupData(), now())], backupName(), { type: "application/json" });
   try {
     $("#share-backup").hidden = !(navigator.canShare && navigator.canShare({ files: [backupFile()] }));
   } catch {
@@ -1043,10 +1130,11 @@
     if (file.size > S.MAX_BACKUP_BYTES) return flash(status, "That file is too large to be a backup from this app.", "error");
     const r = S.readBackup(await file.text());
     if (r.error) return flash(status, r.error, "error");
+    if (team.on() && team.who().role !== "lead") return flash(status, "Restoring would replace the inventory for your whole team, so only a coordinator can do it.", "error");
     // Restoring replaces everything, so it takes a second, explicit click.
     flash(
       status,
-      `"${file.name}" has ${plural(r.data.items.length, "item")} and ${plural(r.data.transactions.length, "history entry", "history entries")}. Restoring replaces everything in this browser.`
+      `"${file.name}" has ${plural(r.data.items.length, "item")} and ${plural(r.data.transactions.length, "history entry", "history entries")}. Restoring replaces everything ${team.on() ? "for your whole team" : "in this browser"}.`
     );
     $("#confirm-restore")?.remove();
     setTimeout(() => $("#confirm-restore")?.remove(), 120000);
@@ -1058,12 +1146,8 @@
         id: "confirm-restore",
         text: "Replace my data",
         onclick: () => {
-          const before = state.data;
-          state.data = r.data;
-          if (!persist(true)) {
-            state.data = before;
-            return;
-          }
+          if (!team.on()) state.readOnly = false; // a backup is the way out of unreadable data
+          if (!keep(team.on() ? team.record(r.data) : { data: r.data, shared: null })) return;
           fillSettings();
           log.reset();
           render();
@@ -1160,6 +1244,7 @@
   }
 
   function loadSample() {
+    if (team.on()) return;
     const sample = window.PantrySampleData(now());
     const ids = new Set(sample.items.map((i) => i.id));
     const bagIds = new Set(sample.bags.map((b) => b.id));
@@ -1179,8 +1264,9 @@
   $("#gs-sample").addEventListener("click", loadSample);
 
   $("#clear-all").addEventListener("click", (ev) => {
-    if (!armed(ev.currentTarget, "Press again to delete everything")) return;
+    if (team.on() || !armed(ev.currentTarget, "Press again to delete everything")) return;
     state.data = S.emptyData();
+    state.shared = null;
     if (persist(true)) {
       log.reset();
       setup.reset();
@@ -1205,6 +1291,7 @@
     } else if (current === "donations") renderDonations(false);
     else if (current === "settings") renderBagList();
     else if (current === "setup") setup.render();
+    else if (current === "team") teamScreen.render();
     $("#location-list").replaceChildren(...[...new Set(state.data.items.map((i) => i.location).filter(Boolean))].sort().map((x) => el("option", { value: x })));
     renderItem();
   }
@@ -1212,6 +1299,7 @@
   // ---------- start ----------
   loadState();
   fillSettings();
+  teamScreen.start();
   // The browser would otherwise come back to the old scroll position before the page is drawn.
   if (location.hash) show(location.hash.slice(1));
   else show("home");

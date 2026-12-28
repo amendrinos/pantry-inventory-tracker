@@ -22,6 +22,7 @@
   const KEY = "pantry.data.v2";
   const DRAFT_KEY = "pantry.draft.v1"; // an unfinished list on the Log screen
   const SETUP_KEY = "pantry.setup.v1"; // answers to the setup questionnaire
+  const TEAM_KEY = "pantry.team.v1"; // sign-in and key for a shared inventory
   const LEGACY_ITEMS = "pantry.items.v1";
   const LEGACY_SETTINGS = "pantry.settings.v1";
   const MAX_ITEMS = 5000;
@@ -102,6 +103,7 @@
             quantity: str(l.quantity, 12),
             expires: l.expires === "" || L.parseDate(l.expires) ? str(l.expires, 10) : "",
             lbs: str(l.lbs, 12),
+            ...(typeof l.at === "string" && l.at ? { at: str(l.at, 24) } : {}), // when this shelf was counted
           })),
         newItems,
         date: L.parseDate(c.date) ? str(c.date, 10) : "",
@@ -196,7 +198,7 @@
             raw,
           };
         }
-        return { ...normalizeData(current), migrated: false, readOnly: false, raw };
+        return { ...normalizeData(current), shared: current.shared || null, migrated: false, readOnly: false, raw };
       }
       const legacyItems = parseJSON(backend.getItem(LEGACY_ITEMS));
       const legacySettings = parseJSON(backend.getItem(LEGACY_SETTINGS));
@@ -212,10 +214,14 @@
       return { data: emptyData(), warnings: [], migrated: false, readOnly: false, raw: null };
     }
 
-    /** Save. Returns { ok, error } instead of throwing (e.g. storage full). */
-    function save(data) {
+    /**
+     * Save. Returns { ok, error } instead of throwing (e.g. storage full).
+     * `shared` is what team.js keeps to combine changes with other devices. It is
+     * saved in the same write as the data, so the two can never disagree.
+     */
+    function save(data, shared) {
       try {
-        const raw = JSON.stringify({ ...data, schemaVersion: SCHEMA_VERSION });
+        const raw = JSON.stringify({ ...data, schemaVersion: SCHEMA_VERSION, ...(shared ? { shared } : {}) });
         backend.setItem(KEY, raw);
         return { ok: true, error: "", raw };
       } catch (e) {
@@ -256,7 +262,13 @@
         return false;
       }
     }
-    return { load, save, peek, loadDraft, saveDraft, loadSetup, saveSetup, KEY };
+    /** This device's sign-in and key. Never part of a backup. */
+    const loadTeam = () => parseJSON(backend.getItem(TEAM_KEY));
+    function saveTeam(team) {
+      if (team) backend.setItem(TEAM_KEY, JSON.stringify(team));
+      else backend.removeItem(TEAM_KEY);
+    }
+    return { load, save, peek, loadDraft, saveDraft, loadSetup, saveSetup, loadTeam, saveTeam, KEY };
   }
 
   function makeBackup(data, now) {
@@ -298,6 +310,7 @@
     KEY,
     DRAFT_KEY,
     SETUP_KEY,
+    TEAM_KEY,
     MAX_BAGS,
     normalizeBags,
     normalizeDraft,
