@@ -36,6 +36,7 @@
     contactName: "",
     contactInfo: "",
     lastBackupAt: "",
+    coverWeeks: 4, // weeks of food the plan tries to keep on hand
     ...L.DEFAULT_SETTINGS,
   };
 
@@ -55,6 +56,7 @@
       contactInfo: str(r.contactInfo, 120),
       soonDays,
       watchDays: Math.max(soonDays, clampInt(r.watchDays, 1, 365, DEFAULT_SETTINGS.watchDays)),
+      coverWeeks: clampInt(r.coverWeeks ?? undefined, 1, 12, DEFAULT_SETTINGS.coverWeeks),
       lowStockRatio: Number.isFinite(ratio) && ratio >= 0.05 && ratio <= 1 ? ratio : DEFAULT_SETTINGS.lowStockRatio,
       lastBackupAt: /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(String(r.lastBackupAt || "")) ? r.lastBackupAt : "",
     };

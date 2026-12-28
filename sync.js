@@ -21,9 +21,9 @@
   "use strict";
 
   const PATCH_VERSION = 1;
-  const FIELDS = ["name", "category", "unit", "par", "dateType", "location", "notes", "lbsPerUnit", "barcodes", "countedAt", "uncounted"];
+  const FIELDS = ["name", "category", "unit", "par", "dateType", "location", "notes", "lbsPerUnit", "barcodes", "countedAt", "uncounted", "nutrition"];
   // lastBackupAt stays on each device: a backup saved on one phone isn't on the others.
-  const SHARED_SETTINGS = ["pantryName", "contactName", "contactInfo", "soonDays", "watchDays", "lowStockRatio"];
+  const SHARED_SETTINGS = ["pantryName", "contactName", "contactInfo", "soonDays", "watchDays", "lowStockRatio", "coverWeeks"];
   const STAMP = /^[0-9a-z]{9}-[0-9a-z]{3}-[0-9a-z]{6}$/;
   const LAST_MS = 4102444800000; // the year 2100: later than this is a broken clock
   const isStamp = (s) => typeof s === "string" && STAMP.test(s) && parseInt(s.slice(0, 9), 36) <= LAST_MS;
@@ -111,11 +111,11 @@
       if (!was) {
         e.add = 1;
         e.set = {};
-        for (const f of FIELDS) e.set[f] = item[f];
+        for (const f of FIELDS) if (item[f] !== undefined) e.set[f] = item[f];
         e.count = pairs(L.lotsOf(item));
       } else if (was !== item) {
         const set = {};
-        for (const f of FIELDS) if (!same(was[f], item[f])) set[f] = item[f];
+        for (const f of FIELDS) if (!same(was[f], item[f])) set[f] = item[f] ?? null; // null clears it on the other devices too
         if (Object.keys(set).length) e.set = set;
         const lots = new Map(pairs(L.lotsOf(item)));
         const wasLots = new Map(pairs(L.lotsOf(was)));

@@ -86,7 +86,7 @@
   /** True for an untouched item from the sample data. A pantry's own items never match. */
   function isSample(item) {
     if (!/^s\d+$/.test(item.id)) return false;
-    sampleNames ??= new Map(sampleData(new Date()).items.map((i) => [i.id, i.name]));
+    sampleNames ??= new Map(sampleData.items(new Date()).map((i) => [i.id, i.name]));
     return sampleNames.get(item.id) === item.name;
   }
   const hasSample = (data) => data.items.some(isSample);

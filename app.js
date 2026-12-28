@@ -21,7 +21,10 @@
   const Setup = window.PantrySetup;
   const Team = window.PantryTeam;
   const CATALOG = window.PantryCatalog;
-  const { $, el, fill, svg, icon, fmtNum, plural, fmtDate, flash, showBanner, toast, clearToast, armed, download, openDialog } = window.PantryUI;
+  const P = window.PantryPlan;
+  const N = window.PantryNutrition;
+  const C = window.PantryCharts;
+  const { $, el, fill, icon, fmtNum, plural, fmtDate, flash, showBanner, toast, clearToast, armed, download, openDialog } = window.PantryUI;
 
   // ---------- storage ----------
   function memoryBackend() {
@@ -220,7 +223,7 @@
   const dateWords = (item, expires) => `${item.dateType === "use-by" ? "use by" : "best by"} ${fmtDate(expires)}`;
 
   // ---------- screens ----------
-  const PANELS = ["home", "log", "inventory", "reports", "donations", "settings", "setup", "team", "more"];
+  const PANELS = ["home", "plan", "log", "inventory", "reports", "donations", "settings", "setup", "team", "how", "more"];
   const LOG_MODES = ["receive", "handout", "count", "discard"];
   // Links from before the Log screen existed still work.
   const OLD_NAMES = { dashboard: "home", stock: "receive" };
@@ -239,7 +242,7 @@
     const mode = LOG_MODES.includes(name) ? name : name === "log" ? log.mode() : "";
     current = mode ? "log" : PANELS.includes(name) ? name : "home";
     document.querySelectorAll(".panel").forEach((p) => (p.hidden = p.id !== current));
-    const underMore = ["donations", "settings", "setup", "team"].includes(current);
+    const underMore = ["reports", "donations", "settings", "setup", "team", "how"].includes(current);
     document.querySelectorAll(".tab").forEach((t) => {
       const on = t.dataset.tab === current;
       if (on) t.setAttribute("aria-current", "page");
@@ -254,9 +257,11 @@
       $("#main").focus({ preventScroll: true });
     }
   }
-  function go(name) {
+  /** Go to a screen, and optionally to one part of it. */
+  function go(name, part) {
     if (location.hash === "#" + name) show(name, true);
     else location.hash = name;
+    if (part) setTimeout(() => $(part)?.scrollIntoView({ block: "start" }), 60);
   }
   window.addEventListener("hashchange", () => {
     document.querySelectorAll("dialog[open]").forEach((d) => d.close());
@@ -292,27 +297,15 @@
     backup: () => exportBackup(),
   });
 
+  // ---------- plan ----------
+  let planned = { data: null, day: "", plan: null };
+  /** The plan for the data as it is now. Worked out once per change, because several screens use it. */
+  function plan() {
+    if (planned.data !== state.data || planned.day !== todayStr()) planned = { data: state.data, day: todayStr(), plan: P.build(state.data, now()) };
+    return planned.plan;
+  }
+
   // ---------- home ----------
-  const HOME_ROWS = 6;
-  const expanded = { expiry: false, low: false };
-
-  function card(num, label, tone) {
-    return el("div", { class: `card ${tone || ""}` }, el("div", { class: "num", text: String(num) }), el("div", { class: "lbl", text: label }));
-  }
-  const nameButton = (item) => el("button", { type: "button", class: "namelink", text: item.name, onclick: () => openItem(item.id) });
-
-  function fillAlerts(ul, moreBtn, which, rows, emptyText) {
-    const shown = expanded[which] || !moreBtn ? rows : rows.slice(0, HOME_ROWS);
-    ul.replaceChildren(...(shown.length ? shown : [el("li", { class: "allgood" }, icon("check"), emptyText)]));
-    if (!moreBtn) return;
-    moreBtn.hidden = rows.length <= HOME_ROWS;
-    moreBtn.textContent = expanded[which] ? "Show fewer" : `Show all ${rows.length}`;
-    moreBtn.onclick = () => {
-      expanded[which] = !expanded[which];
-      renderHome();
-    };
-  }
-
   function throwOutLot(item, lot) {
     const r = G.recordBatch(
       state.data.items,
@@ -329,79 +322,12 @@
     );
   }
 
-  function alertRow({ item, lot, status, days }) {
-    const action =
-      status === "expired"
-        ? el("button", { type: "button", class: "danger", text: "Throw out", "aria-label": `Throw out ${fmtNum(lot.quantity)} ${item.unit} of ${item.name}`, onclick: () => throwOutLot(item, lot) })
-        : status === "watch"
-          ? null
-          : el("button", { type: "button", text: "Hand out", "aria-label": `Hand out ${item.name}`, onclick: () => goLogItem("handout", item) });
-    return el(
-      "li",
-      null,
-      el(
-        "div",
-        { class: "alert-text" },
-        nameButton(item),
-        " ",
-        status === "watch" ? null : badge(status),
-        el("div", { class: "meta", text: [`${fmtNum(lot.quantity)} ${item.unit}`, `${dateWords(item, lot.expires)}, ${relDays(days)}`, item.location].filter(Boolean).join(" · ") })
-      ),
-      action
-    );
-  }
-
   /** Open the Log screen with one item found and ready for a number. */
   function goLogItem(mode, item) {
     $("#item-dialog").close();
     history.pushState(null, "", "#" + mode);
     show(mode, true);
     log.focusItem(mode, item);
-  }
-
-  function renderHome() {
-    const { items, transactions, settings } = state.data;
-    const empty = !items.length;
-    $("#getting-started").hidden = !empty;
-    $("#home-lists").hidden = empty;
-    $("#summary-cards").hidden = empty;
-    $("#recent-box").hidden = !transactions.length;
-    renderNudges();
-    if (empty) return;
-
-    const alerts = L.dateAlerts(items, now(), settings);
-    fillAlerts($("#expiry-list"), $("#expiry-more"), "expiry", alerts.filter((a) => a.status !== "watch").map(alertRow), "Nothing is past date or about to be.");
-    const watch = alerts.filter((a) => a.status === "watch");
-    $("#watch-box").hidden = !watch.length;
-    $("#watch-summary").textContent = `Coming up in the next ${settings.watchDays} days (${watch.length})`;
-    fillAlerts($("#watch-list"), null, "", watch.map(alertRow), "");
-
-    const report = L.buildReport(items, now(), settings);
-    const short = [...report.out, ...report.low];
-    fillAlerts(
-      $("#low-list"),
-      $("#low-more"),
-      "low",
-      short.map((i) =>
-        el(
-          "li",
-          null,
-          el("div", { class: "alert-text" }, nameButton(i), " ", badge(i.quantity > 0 ? "low" : "out"), el("div", { class: "meta", text: [i.quantity > 0 ? `${fmtQty(i)} left` : "None left", i.par ? `target ${fmtNum(i.par)}` : ""].filter(Boolean).join(" · ") })),
-          el("button", { type: "button", text: "Food in", "aria-label": `Log ${i.name} coming in`, onclick: () => goLogItem("receive", i) })
-        )
-      ),
-      items.some((i) => i.par) ? "Nothing is running low." : "Nothing is out. Set a target on an item to be told when it runs low."
-    );
-    $("#low-actions").hidden = !L.needsList(items, now(), settings).length;
-
-    const week = G.buildActivityReport(transactions, { from: G.weekStart(todayStr()), to: todayStr() });
-    $("#summary-cards").replaceChildren(
-      card(fmtNum(week.distributed.visits), "Households this week"),
-      card(fmtNum(week.distributed.quantity), "Handed out this week"),
-      card(fmtNum(week.received.quantity), "Came in this week"),
-      card(`${fmtNum(items.filter((i) => i.quantity > 0).length)} of ${fmtNum(items.length)}`, "Kinds of item in stock")
-    );
-    $("#recent-list").replaceChildren(...G.groupHistory(transactions).slice(0, 5).map(historyRow));
   }
 
   /** Clear out the sample data, and nothing a pantry added itself. */
@@ -418,7 +344,7 @@
     const out = [];
     const nudge = (text, ...buttons) => el("div", { class: "nudge" }, el("span", { text }), el("div", { class: "actions" }, ...buttons));
     if (Setup.hasSample(state.data)) {
-      out.push(nudge("This is made-up sample data, so try anything.", el("button", { type: "button", id: "leave-sample", class: "primary", text: "Start my own pantry", onclick: leaveSample })));
+      out.push(nudge("You're looking at a made-up pantry. Change anything you like.", el("button", { type: "button", id: "leave-sample", class: "primary", text: "Start my own pantry", onclick: leaveSample })));
     }
     const part = setup.unfinished();
     if (part) out.push(nudge(`You stopped at step ${part.step} of ${part.of} of the setup questions.`, el("a", { class: "button primary", href: "#setup", text: "Continue" })));
@@ -654,6 +580,30 @@
     itemDialog.scrollTop = 0;
   }
 
+  /** How fast an item goes: the weeks so far, the next four, and what that means. */
+  function movement(row) {
+    const f = row.forecast;
+    const four = window.PantryForecast.total(f, 1);
+    const n = (x) => fmtNum(Math.round(x));
+    const by = (days) => (days < 730 ? fmtDate(L.formatDate(new Date(now().getFullYear(), now().getMonth(), now().getDate() + Math.floor(days)))) : "");
+    const lasts =
+      row.usable <= 0
+        ? `Ask for ${fmtNum(row.order)} to cover ${plural(row.covers, "week")}.`
+        : by(row.days)
+          ? `What's here should last until ${by(row.days)}${row.daysLow < row.days - 2 ? `, or ${by(row.daysLow)} if it goes quickly` : ""}.`
+          : "What's here will last a long time.";
+    const risk = row.risk[0];
+    return el(
+      "div",
+      { class: "movement" },
+      el("h3", { text: "How fast it goes" }),
+      el("p", null, `Usually ${n(four.low)} to ${n(four.high)} a week. ${lasts}`),
+      risk ? el("p", { class: "warnline", text: `About ${n(risk.left)} of the ${fmtNum(risk.quantity)} dated ${fmtDate(risk.expires)} will still be here by then.` }) : null,
+      C.outlook({ past: f.series, weeks: 4, mid: f.perWeek, low: four.low, high: four.high, label: `Handed out each week, then the next four weeks expected between ${n(four.low)} and ${n(four.high)} a week` }),
+      el("p", { class: "hint", text: `Based on ${plural(f.weeks, "week")}, using ${f.method}${f.series.includes(null) ? ". Weeks marked “out” had none on the shelf, so they are left out" : ""}.` })
+    );
+  }
+
   function renderItem() {
     const item = itemById(openId);
     if (editing || !openId) return;
@@ -672,6 +622,8 @@
       item.notes ? ["Notes", item.notes] : null,
     ].filter(Boolean);
     const events = G.groupHistory(state.data.transactions.filter((t) => t.itemId === item.id));
+    const row = plan().rows.find((r) => r.item.id === item.id);
+    const rank = N.rank(item);
     const to = (mode, text, iconName) => el("button", { type: "button", class: `m-${mode}`, onclick: () => goLogItem(mode, item) }, icon(iconName), text);
     fill(
       itemView,
@@ -685,6 +637,8 @@
         })
       ),
       el("div", { class: "itemactions" }, to("receive", "Food in", "in"), to("handout", "Hand out", "out"), to("count", "Count", "count"), to("discard", "Throw out", "toss")),
+      row && row.forecast.weeks >= 3 ? movement(row) : null,
+      rank ? el("div", { class: "ranked" }, window.PantryPlanScreen.rankBadge(item), el("span", { class: "meta", text: rank.why })) : null,
       el("dl", { class: "facts" }, ...facts.map(([k, v]) => el("div", null, el("dt", { text: k }), el("dd", { text: v })))),
       events.length ? el("details", null, el("summary", { text: `History (${events.length})` }), el("ul", { class: "history" }, ...events.slice(0, 15).map(historyRow))) : null,
       el("div", { class: "actions sheet-actions" }, el("button", { type: "button", class: "primary", id: "edit-item", text: "Edit item", onclick: () => openForm(item) }))
@@ -724,6 +678,13 @@
     f.par.value = src.par || "";
     f.lbsPerUnit.value = src.lbsPerUnit || "";
     f.barcodes.value = (src.barcodes || []).join(" ");
+    const label = src.nutrition || {};
+    for (const k of ["satFat", "sodium", "sugar"]) f[k].value = label[k] ?? "";
+    f.kind.value = label.kind || "";
+    f.sugarIs.value = label.sugarIs || "added";
+    f.whole.checked = !!label.whole;
+    $("#item-label").open = false;
+    showRank();
     $("#item-extra").open = false;
     $("#lot-rows").replaceChildren();
     if (lots.length) lots.forEach((l) => lotRow(l));
@@ -732,6 +693,20 @@
     itemDialog.scrollTop = 0;
     f.name.focus();
   }
+  $("#label-kind").replaceChildren(el("option", { value: "", text: "Go by its category" }), ...Object.entries(N.KINDS).map(([k, v]) => el("option", { value: k, text: v.label })));
+  const typedLabel = () => {
+    const f = form.elements;
+    return { kind: f.kind.value, satFat: f.satFat.value, sodium: f.sodium.value, sugar: f.sugar.value, sugarIs: f.sugarIs.value, whole: f.whole.checked };
+  };
+  /** Show the rank while the numbers are being typed. */
+  function showRank() {
+    const item = { category: form.elements.category.value, nutrition: N.clean(typedLabel()) };
+    const r = N.rank(item);
+    fill($("#label-rank"), r ? [window.PantryPlanScreen.rankBadge(item), ` ${r.why}`] : N.kindOf(item) === "none" ? "This category isn't ranked." : "Fill in all three numbers to see the rank.");
+  }
+  form.addEventListener("input", showRank);
+  form.addEventListener("change", showRank);
+
   $("#add-lot").addEventListener("click", () => lotRow({ quantity: "", expires: "" }, true));
   itemDialog.addEventListener("close", () => {
     openId = "";
@@ -791,6 +766,7 @@
 
     const raw = { id: editing.id, quantity: 0 };
     for (const k of ["name", "unit", "category", "location", "dateType", "notes", "par", "lbsPerUnit", "barcodes"]) raw[k] = f[k].value;
+    raw.nutrition = typedLabel();
     const { item, errors } = L.normalizeItem(raw);
     if (errors.length) return flash(status, "Please fix: " + errors.join("; "), "error");
     const clash = state.data.items.find((i) => i.id !== item.id && i.barcodes.some((b) => item.barcodes.includes(b)));
@@ -870,149 +846,30 @@
   $("#gs-starter").addEventListener("click", openStarter);
   $("#empty-starter").addEventListener("click", openStarter);
 
-  // ---------- reports ----------
-  const reportForm = $("#report-form");
-  function presetRange(preset) {
-    const d = now();
-    const y = d.getFullYear();
-    const m = d.getMonth();
-    const f = L.formatDate;
-    switch (preset) {
-      case "this-month":
-        return { from: f(new Date(y, m, 1)), to: f(d) };
-      case "last-month":
-        return { from: f(new Date(y, m - 1, 1)), to: f(new Date(y, m, 0)) };
-      case "last-30":
-        return { from: f(new Date(y, m, d.getDate() - 29)), to: f(d) };
-      case "this-year":
-        return { from: f(new Date(y, 0, 1)), to: f(d) };
-      default:
-        return { from: "", to: "" };
-    }
-  }
-  reportForm.addEventListener("change", (e) => {
-    if (e.target.name === "preset") {
-      if (e.target.value !== "custom") {
-        const r = presetRange(e.target.value);
-        reportForm.elements.from.value = r.from;
-        reportForm.elements.to.value = r.to;
-      }
-    } else {
-      reportForm.elements.preset.value = "custom";
-    }
-    renderReports();
-  });
-  reportForm.addEventListener("submit", (e) => e.preventDefault());
-  function currentRange() {
-    const from = reportForm.elements.from.value;
-    const to = reportForm.elements.to.value;
-    return from && to && from > to ? { from: to, to: from } : { from, to };
-  }
-  function tableRows(tbody, rows, cols, emptyText) {
-    tbody.replaceChildren(
-      ...(rows.length
-        ? rows.map((r) => el("tr", null, ...cols.map((c) => el("td", { text: c(r) }))))
-        : [el("tr", null, el("td", { colspan: String(cols.length), class: "hint", text: emptyText }))])
-    );
-  }
-  function fillWeeks(weekly, range) {
-    if (!weekly.length) return [];
-    const start = G.weekStart(range.from || weekly[0].week);
-    const end = G.weekStart(range.to || todayStr());
-    const map = new Map(weekly.map((w) => [w.week, w]));
-    const out = [];
-    const d = L.parseDate(start);
-    for (let guard = 0; guard < 600 && L.formatDate(d) <= end; guard++) {
-      const k = L.formatDate(d);
-      out.push(map.get(k) || { week: k, quantity: 0, lbs: 0, visits: 0 });
-      d.setDate(d.getDate() + 7);
-    }
-    return out;
-  }
-  function renderChart(weeks) {
-    const host = $("#weekly-chart");
-    weeks = weeks.slice(-26);
-    if (!weeks.some((w) => w.visits || w.quantity)) {
-      return host.replaceChildren(el("p", { class: "hint", text: "No hand-outs recorded in this period." }));
-    }
-    const W = 640;
-    const H = 220;
-    const pad = { l: 36, r: 8, t: 12, b: 40 };
-    const max = Math.max(1, ...weeks.map((w) => w.visits));
-    const step = Math.max(1, Math.ceil(max / 4));
-    const top = step * Math.ceil(max / step);
-    const bw = (W - pad.l - pad.r) / weeks.length;
-    const y = (v) => pad.t + (H - pad.t - pad.b) * (1 - v / top);
-    const grid = [];
-    for (let v = 0; v <= top; v += step) {
-      grid.push(svg("line", { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: "grid" }));
-      grid.push(svg("text", { x: pad.l - 6, y: y(v) + 4, class: "axis", "text-anchor": "end" }, String(v)));
-    }
-    const labelEvery = Math.ceil(weeks.length / 8);
-    const bars = weeks.map((w, idx) => {
-      const x = pad.l + idx * bw;
-      const h = Math.max(0, y(0) - y(w.visits));
-      const label = `Week of ${fmtDate(w.week)}: ${plural(w.visits, "visit")}, ${plural(w.quantity, "item")}${w.lbs ? `, ${fmtNum(w.lbs)} lbs` : ""}`;
-      return svg(
-        "g",
-        { class: "bar", tabindex: "0", role: "img", "aria-label": label },
-        svg("title", {}, label),
-        svg("rect", { x, y: pad.t, width: bw, height: H - pad.t - pad.b, class: "hit" }),
-        h > 0 ? svg("rect", { x: x + bw * 0.18, y: y(0) - h, width: bw * 0.64, height: h, rx: Math.min(4, h / 2), class: "fill" }) : null,
-        idx % labelEvery === 0 ? svg("text", { x: x + bw / 2, y: H - pad.b + 16, class: "axis", "text-anchor": "middle" }, fmtDate(w.week).split(",")[0]) : null
-      );
-    });
-    host.replaceChildren(
-      svg(
-        "svg",
-        { viewBox: `0 0 ${W} ${H}`, class: "barchart", role: "group", "aria-label": "Household visits per week" },
-        ...grid,
-        svg("line", { x1: pad.l, x2: W - pad.r, y1: y(0), y2: y(0), class: "baseline" }),
-        ...bars,
-        svg("text", { x: pad.l, y: H - 6, class: "axis" }, "Household visits in the week that starts on each date")
-      )
-    );
-  }
-  function renderReports() {
-    const preset = reportForm.elements.preset.value;
-    if (preset !== "custom") {
-      const r = presetRange(preset);
-      reportForm.elements.from.value = r.from;
-      reportForm.elements.to.value = r.to;
-    }
-    const range = currentRange();
-    const r = G.buildActivityReport(state.data.transactions, range);
-    $("#report-range").textContent =
-      range.from || range.to ? `Showing ${range.from ? fmtDate(range.from) : "the beginning"} to ${range.to ? fmtDate(range.to) : "today"}.` : "Showing all recorded activity.";
-    const lbs = (n) => (n ? `${fmtNum(n)} lbs` : "no weights");
-    $("#report-cards").replaceChildren(
-      card(fmtNum(r.distributed.visits), "Household visits"),
-      card(fmtNum(r.distributed.people), `People in those households${r.distributed.visitsWithSize < r.distributed.visits ? " (where given)" : ""}`),
-      card(fmtNum(r.distributed.quantity), `Items handed out · ${lbs(r.distributed.lbs)}`, "blue"),
-      card(fmtNum(r.received.quantity), `Items received · ${lbs(r.received.lbs)}`),
-      card(fmtNum(r.discarded.quantity), `Items thrown out · ${lbs(r.discarded.lbs)}`, r.discarded.quantity ? "amber" : "")
-    );
-    const weeks = fillWeeks(r.weekly, range);
-    renderChart(weeks);
-    tableRows($("#weekly-body"), weeks, [(w) => w.week, (w) => fmtNum(w.visits), (w) => fmtNum(w.quantity), (w) => fmtNum(w.lbs)], "No hand-outs.");
-    tableRows($("#by-source"), r.received.bySource, [(x) => x.key, (x) => fmtNum(x.count), (x) => fmtNum(x.quantity), (x) => fmtNum(x.lbs)], "Nothing received.");
-    tableRows($("#by-category"), r.distributed.byCategory, [(x) => x.key, (x) => fmtNum(x.quantity), (x) => fmtNum(x.lbs)], "Nothing handed out.");
-    tableRows($("#in-by-category"), r.received.byCategory, [(x) => x.key, (x) => fmtNum(x.quantity), (x) => fmtNum(x.lbs)], "Nothing received.");
-    tableRows($("#by-reason"), r.discarded.byReason, [(x) => x.key, (x) => fmtNum(x.quantity), (x) => fmtNum(x.lbs)], "Nothing thrown out.");
-  }
-  $("#print-report").addEventListener("click", () => {
-    delete document.body.dataset.print;
-    window.print();
-  });
-  $("#export-history").addEventListener("click", () => {
-    const range = currentRange();
-    download(`pantry-history-${range.from || "start"}-to-${range.to || todayStr()}.csv`, G.transactionsToCSV(team.named(state.data.transactions), range), "text/csv");
-  });
+  // ---------- home, plan and reports ----------
+  const screenTools = {
+    data: () => state.data,
+    now,
+    todayStr,
+    plan,
+    act,
+    commit,
+    go,
+    goLogItem,
+    openItem: (id) => openItem(id),
+    throwOutLot,
+    historyRow,
+    nudges: renderNudges,
+    named: (transactions) => team.named(transactions),
+  };
+  const home = window.PantryHomeScreen.create(screenTools);
+  const planScreen = window.PantryPlanScreen.create(screenTools);
+  const reports = window.PantryReportsScreen.create(screenTools);
 
   // ---------- donations ----------
   $("#audience-select").replaceChildren(...Object.entries(L.AUDIENCES).map(([k, a]) => el("option", { value: k, text: a.label })));
   const donationForm = $("#donation-form");
-  const currentNeeds = () => L.needsList(state.data.items, now(), state.data.settings);
+  const currentNeeds = () => P.needs(plan(), state.data.settings);
   function draftOptions() {
     const s = state.data.settings;
     return {
@@ -1021,6 +878,7 @@
       contactInfo: s.contactInfo,
       audience: donationForm.elements.audience.value,
       dropOff: donationForm.elements.dropOff.value.trim(),
+      amounts: donationForm.elements.amounts.checked,
     };
   }
   function fillList(ul, items, render, emptyText) {
@@ -1035,9 +893,9 @@
         el("strong", { text: n.category }),
         " ",
         el("span", { class: `badge ${n.priority === "high" ? "out" : "low"}`, text: n.priority === "high" ? "Urgent" : "Needed" }),
-        el("div", { class: "meta", text: n.items.map((i) => `${i.name}: have ${fmtNum(i.have)}, target ${fmtNum(i.par)}`).join(" · ") }),
+        el("div", { class: "meta", text: n.items.map((i) => `${i.name}: ${fmtNum(i.short)} ${i.unit}${i.days === null ? ` (have ${fmtNum(i.have)}, target ${fmtNum(i.par)})` : i.days < 1 ? " (out)" : ` (${plural(i.days, "day")} left)`}`).join(" · ") }),
       ],
-      "Everything is at or above its target. Set targets on your items to build this list."
+      "Nothing is running short right now."
     );
     if (rebuildDraft) $("#draft").value = L.draftDonationRequest(needs, draftOptions());
   }
@@ -1211,6 +1069,7 @@
             const stock = existing || { quantity: 0, lots: [], expires: "", countedAt: "", barcodes: [] };
             const base = { ...imp, quantity: stock.quantity, lots: stock.lots, expires: stock.expires, countedAt: stock.countedAt };
             if (!imp.barcodes.length) base.barcodes = stock.barcodes;
+            if (stock.nutrition) base.nutrition = stock.nutrition; // spreadsheets don't carry label numbers
             next = next.some((i) => i.id === base.id) ? next.map((i) => (i.id === base.id ? base : i)) : [...next, base];
             const r = G.setLots(next, base.id, imp.lots, "Spreadsheet import", now());
             if (r.errors.length) continue;
@@ -1253,7 +1112,7 @@
       d.transactions = [...d.transactions.filter((t) => !ids.has(t.itemId)), ...sample.transactions];
       d.bags = [...d.bags.filter((b) => !bagIds.has(b.id)), ...sample.bags];
       if (!d.settings.pantryName) d.settings = { ...d.settings, pantryName: "Sample Community Pantry" };
-    }, "Sample data loaded. It's all made up, so try anything.", () => setTimeout(fillSettings));
+    }, "This pantry is made up, so try anything.", () => setTimeout(fillSettings));
     if (ok) {
       fillSettings();
       go("home");
@@ -1282,11 +1141,12 @@
   // ---------- drawing ----------
   /** Redraw the screen that is showing. The others are drawn when they are opened. */
   function render() {
-    if (current === "home") renderHome();
+    if (current === "home") home.render();
+    else if (current === "plan") planScreen.render();
     else if (current === "log") log.render();
     else if (current === "inventory") renderInventory();
     else if (current === "reports") {
-      renderReports();
+      reports.render();
       renderHistory();
     } else if (current === "donations") renderDonations(false);
     else if (current === "settings") renderBagList();

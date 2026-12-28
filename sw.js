@@ -6,7 +6,7 @@
  * slow one, the saved copy is used. It only ever fetches this app's own files,
  * and it never sees the inventory, which stays in the page's storage.
  */
-const VERSION = "2.2.0";
+const VERSION = "3.0.0";
 const CACHE = `pantry-app-${VERSION}`;
 const v = `?v=${VERSION}`;
 const FILES = [
@@ -16,7 +16,9 @@ const FILES = [
   "icons/icon-180.png",
   "icons/icon-192.png",
   "icons/icon-512.png",
-  ...["styles.css", "logic.js", "ledger.js", "storage.js", "catalog.js", "quicklog.js", "sample-data.js", "setup.js", "sync.js", "vault.js", "auth.js", "cloud.js", "team-config.js", "team.js", "ui.js", "scan.js", "log-screen.js", "setup-screen.js", "team-screen.js", "app.js", "vendor/zxing.min.js"].map((f) => f + v),
+  "fonts/bricolage-grotesque.woff2",
+  "fonts/figtree.woff2",
+  ...["styles.css", "nutrition.js", "logic.js", "ledger.js", "forecast.js", "plan.js", "storage.js", "catalog.js", "quicklog.js", "sample-data.js", "setup.js", "sync.js", "vault.js", "auth.js", "cloud.js", "team-config.js", "team.js", "ui.js", "charts.js", "scan.js", "log-screen.js", "setup-screen.js", "team-screen.js", "home-screen.js", "plan-screen.js", "reports-screen.js", "app.js", "vendor/zxing.min.js"].map((f) => f + v),
 ];
 const SLOW_MS = 4000;
 

@@ -9,7 +9,7 @@
   "use strict";
   const { $, el, openDialog } = root.PantryUI;
   const FORMATS = ["ean_13", "ean_8", "upc_a", "upc_e"];
-  const VERSION = "2.2.0";
+  const VERSION = "3.0.0";
   let zxingLoading = null;
 
   function loadZXing() {
