@@ -223,8 +223,9 @@ textarea { margin-top: .2rem; resize: vertical; }
 .front h2 { font-size: clamp(1.85rem, 1.1rem + 2.7vw, 3.05rem); font-weight: 800; line-height: 1.06; letter-spacing: -.03em; }
 .front .lead { font-size: 1.12rem; margin: 1.1rem 0 1.4rem; color: #d7e8de; max-width: 34em; }
 .front .front-say .hint { color: #b9d2c4; margin: 1.1rem 0 0; }
-.front .front-say .hint a, .front .front-say .hint .link { color: #fff; }
-.front .front-say .hint .link { min-height: 0; padding: 0; font-size: inherit; }
+.front .startfrom { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .4rem; }
+.front .front-say .startfrom { margin-top: 0; }
+.front .front-say .hint .link { color: #fff; background: none; border: 0; padding: .3rem 0; font-size: inherit; text-decoration: underline; min-height: 40px; }
 .front .large { min-height: 54px; padding-inline: 1.4rem; font-size: 1.05rem; border-radius: 12px; }
 .front .primary { background: var(--marigold); border-color: var(--marigold); color: #1d1500; }
 .front a.button { background: transparent; color: #fff; border-color: rgba(255, 255, 255, .45); }
