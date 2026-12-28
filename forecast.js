@@ -185,9 +185,10 @@
     return Math.sqrt(week * weeks + level * weeks * weeks);
   }
 
-  /** Expected total over some weeks, with the range it should fall in 8 times out of 10. */
   /** How far the real total could be from the forecast, about 8 times out of 10. */
   const margin = (f, weeks) => reach(f.tested) * spread(f, weeks);
+
+  /** Expected total over some weeks, with the range it should fall in 8 times out of 10. */
   function total(f, weeks) {
     const mid = f.perWeek * weeks;
     const half = margin(f, weeks);

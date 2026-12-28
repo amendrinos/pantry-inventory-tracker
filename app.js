@@ -589,7 +589,7 @@
   /** How fast an item goes: the weeks so far, the next four, and what that means. */
   function movement(row) {
     const f = row.forecast;
-    const four = window.PantryForecast.total(f, 1);
+    const week = window.PantryForecast.total(f, 1);
     const n = (x) => fmtNum(Math.round(x));
     const by = (days) => (days < 730 ? fmtDate(L.formatDate(new Date(now().getFullYear(), now().getMonth(), now().getDate() + Math.floor(days)))) : "");
     const lasts =
@@ -603,9 +603,9 @@
       "div",
       { class: "movement" },
       el("h3", { text: "How fast it goes" }),
-      el("p", null, `Usually ${n(four.low)} to ${n(four.high)} a week. ${lasts}`),
+      el("p", null, `Usually ${n(week.low)} to ${n(week.high)} a week. ${lasts}`),
       risk ? el("p", { class: "warnline", text: `About ${n(risk.left)} of the ${fmtNum(risk.quantity)} dated ${fmtDate(risk.expires)} will still be here by then.` }) : null,
-      C.outlook({ past: f.series, weeks: 4, mid: f.perWeek, low: four.low, high: four.high, label: `Handed out each week, then the next four weeks expected between ${n(four.low)} and ${n(four.high)} a week` }),
+      C.outlook({ past: f.series, weeks: 4, mid: f.perWeek, low: week.low, high: week.high, label: `Handed out each week, then the next week weeks expected between ${n(week.low)} and ${n(week.high)} a week` }),
       el("p", { class: "hint", text: `Based on ${plural(f.weeks, "week")}, using ${f.method}${f.series.includes(null) ? ". Weeks marked “out” had none on the shelf, so they are left out" : ""}.` })
     );
   }

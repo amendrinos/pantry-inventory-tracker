@@ -21,13 +21,10 @@
     let households = 0; // 0 means "use the forecast"
     let mix = { ...P.DEFAULT_MIX };
     let bags = null;
+    let allBags = false;
+    const BAGS = 6; // versions shown at first
 
-    /** How many households to expect on one open day. */
-    function perOpenDay(plan) {
-      const weeks = P.flow(ctx.data().transactions, ctx.now(), 8);
-      const days = new Set(ctx.data().transactions.filter((t) => t.type === "distribute" && t.date >= weeks[0].from).map((t) => t.date)).size;
-      return Math.max(1, Math.round(days ? (plan.visits.perWeek * 8) / days : plan.visits.perWeek || 10));
-    }
+    const expected = () => P.perOpenDay(ctx.data().transactions, ctx.now());
 
     // ---------- what to ask for ----------
     function renderOrder(plan) {
@@ -81,10 +78,10 @@
 
     // ---------- bags ----------
     function renderBags(plan) {
-      const n = households || perOpenDay(plan);
+      const n = households || expected();
       const box = $("#bag-households");
       if (document.activeElement !== box) box.value = n;
-      $("#bag-guess").textContent = households ? "" : ctx.data().transactions.length ? "Expected on your next open day" : "";
+      $("#bag-guess").textContent = households ? "" : ctx.data().transactions.some((t) => t.visitId) ? "Usual on a day you're open" : "";
       bags = P.buildBags(plan, { households: n, mix });
       fill(
         $("#bag-mix"),
@@ -115,7 +112,7 @@
       fill($("#bag-ranks"), ranked ? [el("h3", { text: "Nutrition of these bags" }), rankSplit(bags.ranks)] : null);
       fill(
         $("#bag-list"),
-        bags.versions.map((v, i) =>
+        (allBags ? bags.versions : bags.versions.slice(0, BAGS)).map((v, i) =>
           el(
             "div",
             { class: "bag" },
@@ -132,7 +129,14 @@
           )
         )
       );
+      const more = $("#bag-more-versions");
+      more.hidden = bags.versions.length <= BAGS;
+      more.textContent = allBags ? "Show fewer" : `Show all ${bags.versions.length} versions`;
     }
+    $("#bag-more-versions").addEventListener("click", () => {
+      allBags = !allBags;
+      renderBags(ctx.plan());
+    });
     function saveBag(v) {
       const name = `Plan ${H.shortDate(ctx.todayStr())}${bags.versions.length > 1 ? `, bags ${v.from}-${v.to}` : ""}`.slice(0, 40);
       const max = root.PantryStorage.MAX_BAGS;
@@ -147,7 +151,7 @@
       renderBags(ctx.plan());
     });
     const nudge = (d) => () => {
-      households = Math.max(1, Math.min(500, (households || perOpenDay(ctx.plan())) + d));
+      households = Math.max(1, Math.min(500, (households || expected()) + d));
       $("#bag-households").value = households;
       renderBags(ctx.plan());
     };

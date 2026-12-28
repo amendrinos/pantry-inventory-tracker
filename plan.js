@@ -240,6 +240,20 @@
   ];
   const DEFAULT_MIX = Object.fromEntries(GROUPS.map((g) => [g.id, g.per]));
   const MAX_SAME = 2; // of one item in a bag
+  const FINE_VERSIONS = 8; // after this many, bags only change when something runs out
+
+  /** How many households usually come on a day the pantry is open, from the last 8 weeks. */
+  function perOpenDay(transactions, today) {
+    const from = addDays(today, -55);
+    const days = new Set();
+    const visits = new Set();
+    for (const t of transactions) {
+      if (t.type !== "distribute" || !t.visitId || t.date < from) continue;
+      days.add(t.date);
+      visits.add(t.visitId);
+    }
+    return days.size ? Math.max(1, Math.round(visits.size / days.size)) : 10;
+  }
 
   /** How much this item should go in a bag right now. Higher goes first. */
   function pull(c, households) {
@@ -270,7 +284,7 @@
     const start = new Map([...stock].map(([id, c]) => [id, c.risk]));
     const versions = [];
     let done = 0;
-    while (done < households && versions.length < 40) {
+    while (done < households) { // each turn fills at least one bag
       const lines = new Map();
       const short = {};
       for (const g of GROUPS) {
@@ -296,7 +310,7 @@
       for (const [id, q] of lines) {
         const c = stock.get(id);
         count = Math.min(count, Math.floor(c.left / q));
-        if (c.risk > 0) count = Math.min(count, Math.max(1, Math.ceil(c.risk / q)));
+        if (c.risk > 0 && versions.length < FINE_VERSIONS) count = Math.min(count, Math.max(1, Math.ceil(c.risk / q)));
       }
       for (const [id, q] of lines) {
         const c = stock.get(id);
@@ -333,5 +347,5 @@
     return { households, filled: done, versions: versions.map(({ from, to, count, lines, short }) => ({ from, to, count, lines, short })), atRisk, saved, units, lbs: L.round2(lbs), lbsEach: done ? L.round2(lbs / done) : 0, ranks };
   }
 
-  return { LBS_PER_MEAL, HORIZON_WEEKS, GROUPS, DEFAULT_MIX, build, actions, flow, needs, oddTargets, buildBags, simulateDates, shelfLives, meals };
+  return { LBS_PER_MEAL, HORIZON_WEEKS, GROUPS, DEFAULT_MIX, build, actions, flow, needs, oddTargets, perOpenDay, buildBags, simulateDates, shelfLives, meals };
 });

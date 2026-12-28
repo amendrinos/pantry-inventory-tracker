@@ -315,3 +315,25 @@ test("the sample pantry adds up and always has something to show, whatever the d
     assert.ok(JSON.stringify({ ...d, settings }).length < 2e6, "small enough for a phone's storage");
   }
 });
+
+test("a big pantry can fill every bag its shelves hold, however many versions that takes", () => {
+  // 120 kinds with small stocks and different dates, so something runs out every few bags.
+  const items = Array.from({ length: 120 }, (_, k) => item({ id: `i${k}`, name: `Food ${k}`, category: L.CATEGORIES[k % 10], lots: [{ expires: ago(-5 - (k % 40)), quantity: 3 + ((k * 7) % 25) }] }));
+  const history = items.flatMap((i) => [1, 8, 15, 22].map((d) => ({ ...tx("distribute", -1, d), id: `${i.id}-${d}`, itemId: i.id })));
+  const b = P.buildBags(P.build({ items, transactions: history, settings: S.normalizeSettings({}) }, NOW), { households: 150 });
+  assert.ok(b.versions.length > 8);
+  const used = new Map();
+  for (const v of b.versions) for (const l of v.lines) used.set(l.item.id, (used.get(l.item.id) || 0) + l.quantity * v.count);
+  for (const i of items) assert.ok((used.get(i.id) || 0) <= i.quantity, i.name);
+  const left = items.reduce((n, i) => n + i.quantity - (used.get(i.id) || 0), 0);
+  assert.ok(b.filled === 150 || left === 0, `${b.filled} bags, ${left} left on the shelves`);
+});
+
+test("how many to expect on an open day comes from the open days there were", () => {
+  const visit = (id, d) => tx("distribute", -1, d, { visitId: id });
+  // Three weeks old, open once a week, two households each time.
+  const history = [0, 7, 14].flatMap((d) => [visit(`a${d}`, d), visit(`b${d}`, d), { ...visit(`b${d}`, d), id: `again${d}` }]);
+  assert.equal(P.perOpenDay(history, NOW), 2);
+  assert.equal(P.perOpenDay([visit("old", 100)], NOW), 10, "nothing recent to go on");
+  assert.equal(P.perOpenDay([], NOW), 10);
+});
