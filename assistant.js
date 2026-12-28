@@ -6,7 +6,7 @@
  * Claude can look, not touch. Every tool here only reads, and what it writes
  * (an answer, a draft list, a letter) goes on the screen for a person to check.
  * So a strange note on a donated box, or a sentence hidden in a photo, can at
- * worst produce a bad draft, never a change to the inventory. See DECISIONS.md D25.
+ * worst produce a bad draft, never a change to the inventory. See DECISIONS.md D22.
  */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory(require("./logic.js"), require("./ledger.js"), require("./plan.js"), require("./nutrition.js"));

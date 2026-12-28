@@ -14,6 +14,7 @@
 
   const pct = (v) => (v > 0 && v < 0.01 ? "Under 1%" : `${Math.round(v * 100)}%`);
   const DAY = 86400000;
+  const FROM = { "Food bank": "the food bank", "Grocery rescue": "grocery rescue", "Food drive": "food drives", "Individual donor": "individual donors", Purchased: "your own purchases" };
 
   function create(ctx) {
     const form = $("#report-form");
@@ -104,7 +105,7 @@
       if (got && src.length > 1) {
         const top = [...src].sort((a, b) => val(b) - val(a))[0];
         const share = val(top) / got;
-        out.push(`${pct(share)} of what came in was from ${top.key === "Purchased" ? "your own purchases" : top.key.toLowerCase()}${share > 0.6 ? ", so a gap there would be felt quickly" : ""}.`);
+        out.push(`${pct(share)} of what came in was from ${FROM[top.key] || "other sources"}${share > 0.6 ? ", so a gap there would be felt quickly" : ""}.`);
       }
       const gone = val(r.discarded) + val(r.distributed);
       if (gone && r.discarded.quantity) {

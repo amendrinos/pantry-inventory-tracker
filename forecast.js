@@ -3,7 +3,7 @@
  *
  * Turns the hand-out history into a weekly demand estimate for each item. It
  * runs on the device, needs no service, and is written so a person can check
- * it. DECISIONS.md D21 gives the reasoning and the sources.
+ * it. DECISIONS.md D18 gives the reasoning and the sources.
  *
  *   1. The history is cut into whole weeks counted back from today.
  *   2. An empty shelf hides demand. Weeks when an item was out are left out,
