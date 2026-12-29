@@ -230,6 +230,45 @@ describe("sharing in real browsers", { concurrency: 3 }, () => {
     await done(ana, ben);
   });
 
+  test("the history shows what a volunteer undid, counted or removed, and nobody can take that away", async () => {
+    const ana = await coordinator();
+    const ben = await volunteer(ana, "Ben");
+    await handOut(ana.page, "Rice", 6);
+    await until("Ben sees 14 rice", async () => (await stock(ben.page, "Rice")) === 14);
+    await go(ben.page, "reports");
+    assert.equal(await ben.page.locator("#history-type option[value=other]").count(), 1);
+    await ben.page.locator("#history-list").getByRole("button", { name: /^Undo: Handed out, Rice/ }).click();
+    await go(ben.page, "inventory");
+    await ben.page.locator(".itemrow", { hasText: "Beans" }).click();
+    await ben.page.click("#edit-item");
+    await ben.page.click("#remove-item");
+    await until("Ana sees 20 rice and no beans", async () => (await stock(ana.page, "Rice")) === 20 && (await stock(ana.page, "Beans")) === undefined);
+
+    await go(ana.page, "home");
+    await says(ana.page, "#recent-list", /Undone handed out, Rice, −6/);
+    await go(ana.page, "reports");
+    const row = (title) => ana.page.locator("#history-list > li", { has: ana.page.locator("strong", { hasText: title }) });
+    await row("Undone").waitFor();
+    assert.match(await row("Undone").textContent(), /Undone handed out, Rice, −6 .* by Ben · logged .* by Ana$/);
+    assert.equal(await row("Undone").getByRole("button").count(), 0);
+    assert.match(await row("Item removed").textContent(), /Item removed Beans.* by Ben$/);
+    assert.match(await row("Brought in").textContent(), /Brought in 2 items.* when sharing began · by Ana/);
+    assert.equal(await ana.page.isVisible("#history-hint"), false);
+    await ana.page.selectOption("#history-type", "other");
+    await says(ana.page, "#history-hint", /without an entry/);
+    assert.equal(await ana.page.locator("#history-list > li").count(), 3);
+    await ana.page.selectOption("#history-type", "receive");
+    await says(ana.page, "#history-list", /Nothing recorded yet/);
+
+    // The item's own page has it too, and it's all still there after a reload.
+    await ana.page.reload();
+    await go(ana.page, "inventory");
+    await ana.page.locator(".itemrow", { hasText: "Rice" }).click();
+    await ana.page.click("#item-view summary:has-text('History (2)')");
+    await says(ana.page, "#item-view .history", /Undone handed out/);
+    await done(ana, ben);
+  });
+
   test("a reload stays signed in, and nothing a script or a backup file could read opens the pantry", async () => {
     const ana = await coordinator();
     await ana.page.reload();

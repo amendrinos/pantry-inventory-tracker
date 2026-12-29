@@ -104,6 +104,7 @@
     let fails = 0;
     let asked = 0; // people waiting to be let in, for coordinators
     let shown = null; // the last check code that was worked out, because it takes a moment
+    const emails = new Map(); // account → email, on coordinators' devices
     // stale: someone who left still has a copy of the pantry's current key
     const status = { state: "idle", message: "", lastChecked: 0, unreadable: 0, stale: false };
 
@@ -140,6 +141,7 @@
       checked = false;
       fails = 0;
       asked = 0;
+      emails.clear();
       status.unreadable = 0;
       status.lastChecked = 0;
       status.stale = false;
@@ -804,7 +806,7 @@
       cursor = found.cursor;
       seen = found.ids;
       checked = true;
-      status.unreadable = found.unreadable;
+      status.unreadable = found.lost.size;
       const data = Sync.toData(made.doc, made.transactions, S.emptyData().settings);
       keep({ name, role: m.role, link: null });
       if (!host.save(data, { doc: made.doc, outbox: [], cursor, skew: found.skew }, "remote")) {
@@ -852,16 +854,24 @@
         await one(); // the key had been changed since
       }
     }
+    /**
+     * What was changed since `from`: { patches, ids, lost, cursor, skew, there }. `lost` are the ids of changes
+     * that nobody can use, and there() is the server's clock, or a moment less.
+     */
     async function fetchAll(r, from, progress) {
-      const out = { patches: [], ids: new Set(), cursor: from, unreadable: 0, skew: 0 };
+      const out = { patches: [], ids: new Set(), lost: new Set(), cursor: from, skew: 0 };
       for (let more = true; more; ) {
         const asked = now();
         const got = await cloud.since(team.space, out.cursor);
+        const heard = now();
         // Phones' clocks can be off, and order matters for counts, so follow the server's.
-        const skew = got.time ? Math.round(got.time - (asked + now()) / 2) : 0;
+        const skew = got.time ? Math.round(got.time - (asked + heard) / 2) : 0;
         out.skew = Math.abs(skew) > 3000 ? skew : 0;
+        out.there = () => got.time + now() - heard;
         for (const c of got.changes) {
           if (seen.has(c.id) || out.ids.has(c.id)) continue;
+          // This number is one that the access rules check. What a change says about itself decides nothing, or an altered app could stop everyone's.
+          if (c.v > Sync.PATCH_VERSION) throw new CloudError("update", "Your team uses a newer version of this app. Reload this page to update.");
           let raw = null;
           const vault = await r.at(c.k).catch((e) => {
             if (e instanceof CloudError) throw e;
@@ -873,11 +883,10 @@
           } catch {
             raw = null;
           }
-          if (Sync.isNewer(raw)) throw new CloudError("update", "Someone on your team has a newer version of this app. Reload this page to update.");
           out.ids.add(c.id);
-          const patch = Sync.cleanPatch(raw, c.by);
+          const patch = Sync.cleanPatch(raw, c.by, c.t);
           if (patch) out.patches.push(patch);
-          else out.unreadable += 1;
+          else out.lost.add(c.id);
         }
         out.cursor = got.cursor;
         more = got.more;
@@ -902,6 +911,42 @@
       held = null;
     }
 
+    /**
+     * This device's clock was ahead when it logged something offline. The others refuse changes from the future,
+     * and here they would count as newer than anything the others do. So read the pantry again from the start,
+     * and add what is waiting at the time it was logged, as far as anyone can tell now.
+     */
+    async function restamp(r, still) {
+      seen = new Set();
+      const all = await fetchAll(r, "");
+      if (!still() || host.waiting()) return;
+      host.reload();
+      const shared = host.shared();
+      const there = all.there();
+      // It was logged after everything this device had seen by then.
+      const heard = (Date.parse(shared.cursor.split("|")[0]) || 0) + Cloud.LOOK_BACK_MS;
+      const moved = new Map(); // old stamp → new one
+      const outbox = [];
+      for (const o of shared.outbox) {
+        if (all.ids.has(o.id) && !all.lost.has(o.id)) continue; // it had arrived, only the answer hadn't
+        const { at } = o.patch;
+        const t = Sync.timeOf(at);
+        if (t <= there) {
+          outbox.push(o);
+          continue;
+        }
+        if (!moved.has(at)) moved.set(at, Sync.nextStamp(outbox.at(-1)?.patch.at || "", Math.min(there, Math.max(heard, t + all.skew - shared.skew)), team.device));
+        outbox.push({ id: Vault.newId(), patch: { ...o.patch, at: moved.get(at) } });
+      }
+      const made = Sync.apply(Sync.emptyDoc(), [], [...all.patches, ...outbox.map((o) => o.patch)]);
+      const next = { ...shared, doc: made.doc, outbox, cursor: all.cursor, skew: all.skew };
+      if (!host.save(Sync.toData(made.doc, made.transactions, host.data().settings), next, "remote")) throw new CloudError("full", "This browser's storage is full, so new changes can't be saved here.");
+      cursor = all.cursor;
+      seen = all.ids;
+      held = null;
+      status.unreadable = all.lost.size;
+    }
+
     async function run(mineLife) {
       const still = () => life === mineLife && on();
       host.reload();
@@ -923,7 +968,18 @@
         if (!still()) return;
         checked = true;
       }
-      while (still() && pending()) {
+      // Reading comes before sending, because it also tells what time it is.
+      const found = await fetchAll(r, cursor);
+      if (!still()) return;
+      const early = () => host.shared().outbox.some((o) => Sync.timeOf(o.patch.at) > found.there() + Sync.LATE);
+      if (!early()) {
+        cursor = found.cursor;
+        status.unreadable += found.lost.size;
+        for (const id of found.ids) seen.add(id);
+        held = { patches: [...(held?.patches || []), ...found.patches], cursor, skew: found.skew };
+        takeIn();
+      } else await restamp(r, still);
+      while (still() && pending() && !early()) {
         const next = host.shared().outbox[0];
         await send(r, next);
         if (!still()) return;
@@ -932,13 +988,7 @@
         const shared = host.shared();
         host.save(host.data(), { ...shared, outbox: shared.outbox.filter((o) => o.id !== next.id) }, "quiet");
       }
-      const found = await fetchAll(r, cursor);
       if (!still()) return;
-      cursor = found.cursor;
-      status.unreadable += found.unreadable;
-      for (const id of found.ids) seen.add(id);
-      held = { patches: [...(held?.patches || []), ...found.patches], cursor, skew: found.skew };
-      takeIn();
       fails = 0;
       status.lastChecked = now();
       set("ok");
@@ -1065,10 +1115,15 @@
     }
 
     // ---------- the team ----------
+    async function roster() {
+      const list = await cloud.people(team.space);
+      for (const m of list) emails.set(m.uid, m.email);
+      return list;
+    }
     async function people() {
       const r = await keys();
       await r.refresh();
-      const list = await cloud.people(team.space);
+      const list = await roster();
       const { boxes } = await cloud.epoch(team.space, r.n);
       const out = [];
       for (const m of list) {
@@ -1119,6 +1174,7 @@
           sealed: await r.copyFor(uid, m.pub),
           ...by(),
         });
+        emails.set(uid, m.email);
       });
       asked = Math.max(0, asked - 1);
       host.changed();
@@ -1186,7 +1242,7 @@
         await cloud.requireTwo(team.space, by());
         r.two = true;
       }
-      const list = await cloud.people(team.space);
+      const list = await roster();
       countWaiting(list.filter((m) => m.role === "waiting").length);
       const { boxes } = await cloud.epoch(team.space, r.n);
       const stale = Object.keys(boxes).some((uid) => !list.some((m) => m.uid === uid && inTeam(m)));
@@ -1270,7 +1326,9 @@
             }
           : null,
       needsCode: () => !!half,
-      nameOf: (id) => (!id ? "" : (host.shared() && Sync.nameIn(host.shared().doc, id)) || (/^[A-Za-z0-9]{20,}$/.test(id) ? "" : id)),
+      nameOf: (id) => (host.shared() ? Sync.nameIn(host.shared().doc, id, emails.get(id)) : /^[A-Za-z0-9]{20,}$/.test(id) ? "" : id || ""),
+      /** What the history shows besides its entries, while a team shares it: see trail() in sync.js. */
+      trail: () => (host.shared() ? Sync.trail(host.shared().doc) : { undone: [], other: [] }),
       /** History with people's names in place of account ids, for files. */
       named: (transactions) => (host.shared() ? Sync.withNames(transactions, host.shared().doc) : transactions),
       holding: () => !!held?.patches.length,

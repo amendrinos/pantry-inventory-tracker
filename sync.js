@@ -42,13 +42,18 @@
   const bare = (o) => Object.assign(Object.create(null), o);
 
   // ---------- names ----------
-  /** A person's name, without anything that could make it look like something else, such as invisible characters. */
-  const cleanName = (s) => String(s ?? "").replace(/\s+/g, " ").replace(/[\p{Cc}\p{Cf}\p{Co}\p{Cs}]/gu, "").normalize("NFC").trim().slice(0, 40).trim();
+  /** A person's name, without anything that could make it look like something else, such as characters that don't show. */
+  const cleanName = (s) =>
+    String(s ?? "").replace(/[\p{Cf}\p{Co}\p{Cs}\p{Default_Ignorable_Code_Point}\u2800]/gu, "").replace(/[\s\p{Cc}]+/gu, " ").normalize("NFC").trim().slice(0, 40).trim();
   const plainName = (s) => cleanName(s).normalize("NFKC").toLowerCase();
   const sameName = (a, b) => plainName(a) === plainName(b);
-  /** Someone's name as the team sees it. People who share one are told apart by the start of their account's number. */
-  function nameIn(doc, id) {
-    if (!has(doc.people, id)) return "";
+  /**
+   * Someone's name as the team sees it. People who share one are told apart by the start of their account's
+   * number. The app always sends a name along, but an altered one could leave it out: then it's `email` if known.
+   */
+  function nameIn(doc, id, email) {
+    if (!id) return "";
+    if (!has(doc.people, id)) return email || `Someone without a name (${id.slice(0, 4)})`;
     const name = doc.people[id].v;
     const twin = Object.entries(doc.people).some(([other, p]) => other !== id && sameName(p.v, name));
     return twin ? `${name} (${id.slice(0, 4)})` : name;
@@ -204,8 +209,9 @@
   /**
    * A patch from another device, with anything malformed dropped. Null if it can't be used at all.
    * `by` is the account the storage service says it came from, never what the patch claims, and `t`
-   * is when the service received it. Whatever is in there, this never throws, and neither does using it:
-   * one bad change would otherwise stop everyone's app.
+   * is when the service received it. A change from the future is refused, because it would win over
+   * everything that others do until then. Whatever is in there, this never throws, and neither does
+   * using it: one bad change would otherwise stop everyone's app.
    */
   function cleanPatch(raw, by, t) {
     try {
@@ -221,6 +227,7 @@
   }
   function readPatch(raw, by, t) {
     if (!isObject(raw) || !Number.isInteger(raw.v) || raw.v < 1 || raw.v > PATCH_VERSION || !isStamp(raw.at)) return null;
+    if (t !== undefined && timeOf(raw.at) > t + LATE) return null;
     const entries = (o) => Object.entries(isObject(o) ? o : {}).filter(([k, v]) => k.length <= 40 && k !== "__proto__" && v !== undefined);
     const p = { v: PATCH_VERSION, at: raw.at, items: {}, tx: [], txDel: [], txBack: [], bags: {}, settings: {}, by: String(by || "") };
     if (t) p.t = t;
@@ -241,7 +248,7 @@
           else if (f === "barcodes" && Array.isArray(v)) out.set[f] = v.filter(simple);
         }
       }
-      if (e.count || e.add) out.count = cleanPairs(e.count, false);
+      if (Array.isArray(e.count) || e.add) out.count = cleanPairs(e.count, false);
       if (e.delta) out.delta = cleanPairs(e.delta, true);
       p.items[id] = out;
     }
@@ -443,8 +450,8 @@
 
   /** Swap account ids for people's names, for files and for when sharing ends. */
   function withNames(transactions, doc) {
-    const names = new Map(Object.keys(doc.people).map((id) => [id, nameIn(doc, id)]));
-    return transactions.map((t) => (names.has(t.by) ? { ...t, by: names.get(t.by) } : t));
+    const names = new Map([...new Set(transactions.map((t) => t.by))].map((id) => [id, nameIn(doc, id)]));
+    return transactions.map((t) => (t.by ? { ...t, by: names.get(t.by) } : t));
   }
 
   /** Cut a patch into parts of roughly `max` characters each, so a big inventory can be sent in pieces. */

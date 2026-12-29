@@ -226,3 +226,32 @@ test("normalizeTransaction rejects non-string dates and sign mismatches", () => 
 test("tiny quantities that round to zero are rejected in visits", () => {
   assert.match(G.recordVisit(items(), { lines: [{ itemId: "rice", quantity: 0.004 }] }, NOW).errors.join(), /at least 0.01/);
 });
+
+test("a team's history also has what was undone and by whom, and stock that changed without an entry", () => {
+  const entry = (id, more) => ({ id, type: "distribute", date: "2027-01-08", recordedAt: "2027-01-08T15:00:00.000Z", itemId: "rice", itemName: "Rice", unit: "bags", delta: -2, lbs: 4, visitId: "v1", by: "ana", ...more });
+  const at = (day, hour) => new Date(2027, 0, day, hour).getTime();
+  const tuna = { id: "tuna", name: "Tuna", unit: "cans", kind: "change", quantity: -3 };
+  const trail = {
+    undone: [
+      { entry: entry("t2", { visitId: "v2" }), by: "ben", at: at(9, 10), sent: at(12, 1) },
+      { entry: entry("t3", { visitId: "v2", itemId: "tuna", itemName: "Tuna" }), by: "ben", at: at(9, 10), sent: at(12, 1) },
+      { entry: entry("t4", { visitId: "", type: "receive", delta: 2 }), by: "cy", at: at(7, 10) },
+    ],
+    other: [{ by: "ben", at: at(9, 11), start: false, items: [{ ...tuna, id: "rice" }, tuna] }],
+  };
+  const show = (rows) => rows.map((r) => [r.date, r.event?.entries.map((t) => t.id).join() || r.other.items.map((i) => i.id).join(), r.undone?.by || r.other?.by || ""]);
+  const all = G.activity([entry("t1")], trail);
+  assert.deepEqual(show(all), [["2027-01-09", "rice,tuna", "ben"], ["2027-01-09", "t2,t3", "ben"], ["2027-01-08", "t1", ""], ["2027-01-07", "t4", "cy"]]);
+  assert.deepEqual([all[1].undone, all[1].event.date], [{ by: "ben", sent: at(12, 1) }, "2027-01-08"], "what was undone together is one line, with both dates");
+  assert.deepEqual(show(G.activity([entry("t1")], trail, { type: "distribute" })), [["2027-01-09", "t2,t3", "ben"], ["2027-01-08", "t1", ""]]);
+  assert.deepEqual(show(G.activity([entry("t1")], trail, { type: "other" })), [["2027-01-09", "rice,tuna", "ben"], ["2027-01-09", "t2,t3", "ben"], ["2027-01-07", "t4", "cy"]]);
+  assert.deepEqual(show(G.activity([entry("t1")], trail, { itemId: "tuna" })), [["2027-01-09", "tuna", "ben"], ["2027-01-09", "t3", "ben"]]);
+  // On a single device there is only the history itself.
+  assert.deepEqual(show(G.activity([entry("t1")], { undone: [], other: [] })), [["2027-01-08", "t1", ""]]);
+});
+
+test("a file of the history says who brought an entry in, if it's from before sharing", () => {
+  const r = G.recordMovement(items(), { type: "receive", itemId: "rice", quantity: 1 }, NOW);
+  const csv = G.transactionsToCSV([{ ...r.transaction, by: "Ana" }, { ...r.transaction, id: "t2", by: "Ana", before: 1 }]);
+  assert.deepEqual(csv.trim().split("\r\n").map((line) => line.split(",").pop()), ["loggedBy", "Ana", "Brought in by Ana"]);
+});

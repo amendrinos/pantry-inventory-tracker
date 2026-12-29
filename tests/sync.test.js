@@ -1,3 +1,5 @@
+const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const L = require("../logic.js");
@@ -515,6 +517,12 @@ test("no patch, however broken, can stop the app", () => {
 
 test("a stamp from a broken clock is refused everywhere, and never made here", () => {
   assert.equal(Y.cleanPatch({ v: 1, at: "zzzzzzzzz-000-aaaaaa", items: {} }), null);
+  // Clocks differ a little. More than that is refused, and so is a change that nobody knows the arrival time of.
+  const stamped = (ms) => ({ v: 2, at: Y.nextStamp("", T0 + ms, "aaaaaa"), items: {} });
+  assert.ok(Y.cleanPatch(stamped(Y.LATE), "ben", T0));
+  assert.equal(Y.cleanPatch(stamped(Y.LATE + 1), "ben", T0), null);
+  assert.equal(Y.cleanPatch(stamped(0), "ben", 0), null);
+  assert.ok(Y.cleanPatch(stamped(Y.LATE + 1), "ben"), "what this device made itself waits here until the clock has been checked");
   const at = Y.nextStamp("", Date.UTC(2999, 0, 1), "aaaaaa");
   assert.ok(Y.cleanPatch({ v: 1, at, items: {} }));
 });
@@ -526,5 +534,29 @@ test("changes from the last version of the app still count, and from the next on
   assert.equal(Y.cleanPatch({ ...wire, v: 1 }).settings.coverWeeks, 6, "changes saved by 2.2.0 still count");
   assert.equal(Y.cleanPatch({ ...wire, v: 3 }), null);
   assert.equal(Y.cleanPatch({ ...wire, v: 0 }), null);
+  // Everyone is asked to update when the number on the outside of a change goes up, so only the access rules may do that.
+  const rules = readFileSync(join(__dirname, "../firestore.rules"), "utf8");
+  assert.deepEqual([...rules.matchAll(/after\(\)\.v == (\d+)/g)].map((m) => Number(m[1])), [Y.PATCH_VERSION]);
+  assert.equal(require("../cloud.js").VERSION, Y.PATCH_VERSION);
 });
 
+test("a name can't be made to look like someone else's, and whoever leaves it out is still told apart", () => {
+  assert.equal(Y.cleanName("  Ana \u200b\n Lopez\u202e "), "Ana Lopez");
+  assert.equal(Y.cleanName("x".repeat(60)).length, 40);
+  assert.deepEqual([null, undefined, "\u200b"].map(Y.cleanName), ["", "", ""]);
+  assert.ok(Y.sameName("ANA", " ａｎａ\u2060"));
+  for (const gap of ["\u200b", "\u3164", "\u2800", "\ufe0f", "\u00a0", "\t"]) assert.ok(Y.sameName("Ana Lopez", `Ana ${gap} Lopez${gap}`), "blank characters make no difference");
+  assert.equal(Y.sameName("Ana", "Anna"), false);
+  const at = Y.nextStamp("", T0, "aaaaaa");
+  const long = "Maximiliana Konstantinopolou-Featherston";
+  const people = Object.fromEntries(Object.entries({ aaaa1111: "Ana", bbbb2222: "ana", cccc3333: "Cy", eeee5555: long, ffff6666: long }).map(([id, v]) => [id, { at, v }]));
+  const doc = { ...Y.emptyDoc(), people };
+  assert.deepEqual(["aaaa1111", "bbbb2222", "cccc3333", ""].map((id) => Y.nameIn(doc, id)), ["Ana (aaaa)", "ana (bbbb)", "Cy", ""]);
+  // An altered app can leave its owner's name out, but not the account.
+  assert.equal(Y.nameIn(doc, "dddd4444"), "Someone without a name (dddd)");
+  assert.equal(Y.nameIn(doc, "dddd4444", "dee@example.org"), "dee@example.org");
+  assert.equal(Y.nameIn(doc, "cccc3333", "cy@example.org"), "Cy");
+  const tx = { type: "receive", date: "2026-12-01", delta: 1 };
+  const named = Y.withNames(["cccc3333", "dddd4444", "eeee5555", undefined].map((by) => ({ ...tx, by })), doc).map((t) => G.normalizeTransaction(t).by);
+  assert.deepEqual(named, ["Cy", "Someone without a name (dddd)", `${long} (eeee)`, undefined], "also in files, and after sharing ends");
+});

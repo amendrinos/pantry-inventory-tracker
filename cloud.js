@@ -22,6 +22,8 @@
   // The rules look something up for each thing deleted, and Google allows 20 look-ups in one go.
   const ERASE = 18;
   const NOTHING = new Uint8Array(0);
+  // The version of the changes this app sends. The access rules refuse any other, so nobody can pretend that everyone needs an update.
+  const VERSION = 2;
 
   function encode(bytes) {
     let s = "";
@@ -227,7 +229,7 @@
         try {
           await commit([
             {
-              update: { name: change(space, id), fields: { v: num(2), k: num(n), by: text(uid), c: blob(bytes) } },
+              update: { name: change(space, id), fields: { v: num(VERSION), k: num(n), by: text(uid), c: blob(bytes) } },
               updateTransforms: [{ fieldPath: "t", setToServerValue: "REQUEST_TIME" }],
               currentDocument: { exists: false },
             },
@@ -243,7 +245,7 @@
 
       /**
        * Changes since `cursor` ("" for all of them), oldest first.
-       * Returns { changes: [{ id, k, by, bytes }], cursor, more, time } where time is the server's clock.
+       * Returns { changes: [{ id, v, k, by, t, bytes }], cursor, more, time }. `t` is when the server got a change, and `time` is its clock now.
        */
       async since(space, cursor) {
         const [from, last] = String(cursor || "").split("|");
@@ -256,7 +258,14 @@
           ...(from ? { startAt: start } : {}),
         });
         const page = found(rows);
-        const changes = page.map((d) => ({ id: lastPart(d.name), k: Number(d.fields?.k?.integerValue || 0), by: d.fields?.by?.stringValue || "", bytes: readBlob(d.fields?.c) }));
+        const changes = page.map(({ name, fields: f = {} }) => ({
+          id: lastPart(name),
+          v: Number(f.v?.integerValue || 0),
+          k: Number(f.k?.integerValue || 0),
+          by: f.by?.stringValue || "",
+          t: Date.parse(f.t?.timestampValue) || 0,
+          bytes: readBlob(f.c),
+        }));
         const time = Date.parse(rows.map((r) => r.readTime).filter(Boolean).pop()) || 0;
         if (page.length === PAGE) {
           const end = page[PAGE - 1];
@@ -293,5 +302,5 @@
     };
   }
 
-  return { connect, CloudError, HOST };
+  return { connect, CloudError, HOST, VERSION, LOOK_BACK_MS };
 });

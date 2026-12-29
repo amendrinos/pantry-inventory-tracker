@@ -9,6 +9,7 @@ const require = createRequire(import.meta.url);
 const L = require("../logic.js");
 const G = require("../ledger.js");
 const S = require("../storage.js");
+const Sync = require("../sync.js");
 const Team = require("../team.js");
 const Keychain = require("../keychain.js");
 const PAGE = "https://example.org/app/";
@@ -47,7 +48,8 @@ function device(same) {
     changed() {},
     told: (t) => d.told.push(t),
   };
-  const open = () => (d.team = Team.create({ config: google.config, store, keychain: d.keychain, host, now: () => Date.now() + d.ahead }));
+  const now = () => Date.now() + d.ahead;
+  const open = () => (d.team = Team.create({ config: google.config, store, keychain: d.keychain, host, now }));
   open();
   /** Close the app and open it again, keeping only what was saved. */
   d.restart = () => {
@@ -63,12 +65,12 @@ function device(same) {
   d.log = (type, name, quantity, more) => {
     const item = d.item(name);
     const lines = [{ itemId: item.id, quantity }];
-    const r = type === "visit" ? G.recordVisit(d.data.items, { lines }, new Date()) : G.recordBatch(d.data.items, { type, lines, source: "Food bank", reason: "Other", ...more }, new Date());
+    const r = type === "visit" ? G.recordVisit(d.data.items, { lines }, new Date(now())) : G.recordBatch(d.data.items, { type, lines, source: "Food bank", reason: "Other", ...more }, new Date(now()));
     assert.deepEqual(r.errors, []);
     d.commit({ ...d.data, items: r.items, transactions: [...d.data.transactions, ...r.transactions] });
   };
   d.count = (name, quantity) => {
-    const r = G.setLots(d.data.items, d.item(name).id, [{ expires: "", quantity }], "Shelf count", new Date());
+    const r = G.setLots(d.data.items, d.item(name).id, [{ expires: "", quantity }], "Shelf count", new Date(now()));
     assert.deepEqual(r.errors, []);
     d.commit({ ...d.data, items: r.items, transactions: [...d.data.transactions, r.transaction] });
   };
@@ -91,6 +93,23 @@ const view = (d) => ({
   tx: d.data.transactions.map((t) => [t.id, t.by || ""]).sort(),
   name: d.data.settings.pantryName,
 });
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Every change stored for a pantry, oldest first: [{ id, by }]. */
+async function changesOf(space) {
+  const { documents } = await asOwner(`/pantries/${space}/changes?pageSize=300`);
+  return documents.map((d) => ({ id: d.name.split("/").pop(), by: d.fields.by.stringValue, t: d.fields.t.timestampValue })).sort((a, b) => (a.t < b.t ? -1 : 1));
+}
+/** What an altered copy of the app could send from this person's device, with the keys they really have. */
+async function forge(d, patch, id = Vault.newId()) {
+  const kept = await d.keychain.get();
+  const { space, root } = await (await Vault.ownLock(kept)).unlock("home", kept.home);
+  const { n } = d.saved();
+  const [mine] = Vault.unpair((await boxesOf(space, n))[kept.uid]);
+  const vault = await Vault.openPantry(space, n, (await Vault.openSeal(kept, root, `key/${space}/${n}/${kept.uid}`, mine)).key);
+  const { idToken } = await auth.refresh(kept.refreshToken);
+  const nothing = { v: Sync.PATCH_VERSION, at: Sync.nextStamp("", Date.now(), "aaaaaa"), items: {}, tx: [], txDel: [], txBack: [], bags: {}, settings: {} };
+  await Cloud.connect(google.config, async () => idToken).add(space, id, n, await vault.lock(`change/${id}/${kept.uid}`, patch && { ...nothing, ...patch }), kept.uid);
+}
 const fails = (p, kind, words) => assert.rejects(p, (e) => (assert.equal(e.kind, kind, e.stack), words && assert.match(e.message, words), true));
 const find = async (lead, d) => (await lead.team.people()).find((p) => p.email === d.email);
 
@@ -1009,11 +1028,205 @@ test("a phone whose clock is ten minutes slow still gets counts in the right ord
   assert.ok(Math.abs(ben.shared.skew - 600000) < 3000, String(ben.shared.skew));
   // Ana counts the shelf. A moment later Ben, who hasn't heard yet, hands out two.
   ana.count("Rice", 12);
-  await new Promise((r) => setTimeout(r, 400));
+  await pause(400);
   ben.log("visit", "Rice", 2);
   await settle(ana, ben);
   assert.equal(ana.item("Rice").quantity, 10);
   assert.deepEqual(view(ben), view(ana));
+});
+
+test("what a phone logged offline with its clock days ahead ends up at the right time, the same for everyone", async () => {
+  const ana = await coordinator();
+  const ben = await volunteer(ana, "Ben");
+  ana.log("visit", "Beans", 5);
+  await settle(ana, ben);
+  ben.online = false;
+  ben.ahead = 3 * DAY;
+  ben.count("Rice", 12);
+  ben.log("visit", "Beans", 1);
+  assert.equal(await ben.sync(), "offline");
+  await pause(20);
+  // Meanwhile Ana hands out two of the bags that Ben counted.
+  ana.log("visit", "Rice", 2);
+  await ana.sync();
+  ben.online = true;
+  ben.restart();
+  await settle(ben, ana);
+  assert.deepEqual([ana.item("Rice").quantity, ana.item("Beans").quantity], [10, 24]);
+  assert.equal(ana.team.status().unreadable, 0);
+  assert.deepEqual(ben.data.transactions, ana.data.transactions);
+  assert.deepEqual(view(ben), view(ana));
+  assert.ok(ana.data.transactions.every((t) => Date.parse(t.recordedAt) <= Date.now()), "nothing in the history is from the future");
+  assert.equal(ben.team.pending(), 0);
+
+  // If the clock goes further wrong afterwards, a count still comes after everything Ben had seen when he made it.
+  ana.log("visit", "Rice", 3);
+  await settle(ana, ben);
+  ben.online = false;
+  ben.ahead = 4 * DAY;
+  ben.count("Rice", 5);
+  ben.ahead = 9 * DAY;
+  await ben.sync();
+  ben.online = true;
+  await settle(ben, ana);
+  assert.deepEqual([ana.item("Rice").quantity, ben.item("Rice").quantity], [5, 5]);
+});
+
+test("a change that arrived although its answer got lost isn't counted twice when a wrong clock is put right", async () => {
+  const ana = await coordinator();
+  const ben = await volunteer(ana, "Ben");
+  ben.ahead = 5 * 60000;
+  ben.log("visit", "Rice", 1);
+  const [waiting] = ben.shared.outbox;
+  await ben.sync();
+  // As if the answer never came, and the clock went further wrong after that.
+  ben.shared = { ...ben.shared, outbox: [waiting] };
+  ben.ahead = 3 * DAY;
+  ben.log("visit", "Rice", 2);
+  await settle(ben, ana);
+  assert.deepEqual([ben.item("Rice").quantity, ana.item("Rice").quantity], [17, 17]);
+  assert.equal((await changesOf(ana.saved().space)).filter((c) => c.by === ben.saved().uid).length, 2, "one for each visit");
+});
+
+test("a change that was stored with a time nobody accepts is sent again with the right one", async () => {
+  const ana = await coordinator();
+  const ben = await volunteer(ana, "Ben");
+  ben.ahead = 3 * DAY;
+  ben.log("visit", "Rice", 1);
+  const [{ id, patch }] = ben.shared.outbox;
+  await forge(ben, patch, id);
+  await settle(ben, ana);
+  assert.deepEqual([ben.item("Rice").quantity, ana.item("Rice").quantity], [19, 19]);
+  assert.deepEqual([ben.team.status().unreadable, ana.team.status().unreadable], [1, 1]);
+});
+
+test("only what a phone logged while its clock was wrong is moved", async () => {
+  const ana = await coordinator();
+  const ben = await volunteer(ana, "Ben");
+  ana.log("visit", "Rice", 2);
+  await ana.sync();
+  await pause(20);
+  // Ben hasn't heard about that visit yet, but he counts after it, so his count already includes it.
+  ben.count("Rice", 12);
+  ben.ahead = 3 * DAY;
+  ben.log("visit", "Beans", 1);
+  await settle(ben, ana);
+  for (const d of [ana, ben]) assert.deepEqual([d.item("Rice").quantity, d.item("Beans").quantity, d.team.pending()], [12, 29, 0]);
+
+  // If the clock is right again by the time the phone is back online, all anyone knows is that it isn't the future.
+  ben.ahead = 3 * DAY;
+  ben.count("Beans", 5);
+  ben.ahead = 0;
+  await settle(ben, ana);
+  for (const d of [ana, ben]) assert.deepEqual([d.item("Beans").quantity, d.team.pending()], [5, 0]);
+});
+
+test("putting a wrong clock right waits until nobody is in the middle of an edit", async () => {
+  const ana = await coordinator();
+  const ben = await volunteer(ana, "Ben");
+  ben.ahead = 3 * DAY;
+  ben.log("visit", "Rice", 1);
+  ben.busy = true;
+  await ben.sync();
+  assert.equal(ben.team.pending(), 1);
+  await ana.sync();
+  assert.equal(ana.item("Rice").quantity, 20);
+  ben.busy = false;
+  await settle(ben, ana);
+  assert.deepEqual([ben.team.pending(), ana.item("Rice").quantity], [0, 19]);
+});
+
+test("sharing can start on a computer whose clock is days off", async () => {
+  for (const ahead of [3 * DAY, -3 * DAY]) {
+    const d = device();
+    d.ahead = ahead;
+    const ana = await coordinator("Ana", d);
+    ana.log("visit", "Rice", 1);
+    const ben = await volunteer(ana, "Ben");
+    await settle(ana, ben);
+    assert.deepEqual([ben.item("Rice").quantity, ben.team.status().unreadable], [19, 0]);
+    assert.deepEqual(view(ben), view(ana));
+    ben.count("Rice", 7);
+    await settle(ben, ana);
+    assert.equal(ana.item("Rice").quantity, 7);
+  }
+});
+
+test("a change that claims to be from the future is refused, so it can't drown out what others do", async () => {
+  const ana = await coordinator();
+  const ben = await volunteer(ana, "Ben");
+  const { id } = ana.item("Rice");
+  await forge(ben, { at: Sync.nextStamp("", Date.now() + 365 * DAY, "aaaaaa"), items: { [id]: { set: { name: "Nothing" }, count: [["", 999]] } }, settings: { pantryName: "Ben's Pantry" } });
+  await settle(ana, ben);
+  assert.deepEqual([ana.item("Rice").quantity, ana.data.settings.pantryName], [20, "Oak Street Pantry"]);
+  assert.equal(ana.team.status().unreadable, 1, "and the coordinator can see that something was off");
+  ana.count("Rice", 12);
+  await settle(ana, ben);
+  assert.equal(ben.item("Rice").quantity, 12);
+});
+
+test("nothing that an altered app sends stops anyone else's app", async () => {
+  const ana = await coordinator();
+  const ben = await volunteer(ana, "Ben");
+  const { id } = ana.item("Rice");
+  const odd = { toString: null };
+  await forge(ben, { v: 99 });
+  await forge(ben, null);
+  await forge(ben, { items: { [id]: { set: { name: odd, category: odd, notes: [odd], barcodes: odd, nutrition: 3 }, count: odd, delta: [[odd, odd]] }, constructor: { add: 1, set: odd } }, tx: [odd, { id: "x", itemId: odd }], txDel: odd, bags: { a: odd, b: { name: odd, lines: [odd] } }, settings: { pantryName: odd } });
+  ana.log("visit", "Rice", 1);
+  await settle(ana, ben);
+  for (const d of [ana, ben]) assert.deepEqual([d.item("Rice").quantity, d.team.status().state], [19, "ok"]);
+  assert.equal(ana.team.status().unreadable, 2);
+  const cy = await volunteer(ana, "Cy");
+  assert.deepEqual(view(cy), view(ana), "not even for someone new");
+});
+
+test("whatever an altered app does to the shared history shows under the account that did it", async () => {
+  const ana = await coordinator();
+  const ben = await volunteer(ana, "Ben");
+  const cy = await volunteer(ana, "Cy");
+  ana.log("visit", "Rice", 5);
+  await settle(ana, cy);
+  const [visit] = ana.data.transactions;
+  const { id } = ana.item("Rice");
+  const me = ben.saved().uid;
+  // Takes food without an entry, makes a visit disappear, and passes something off as being from before sharing began.
+  await forge(ben, { items: { [id]: { delta: [["", -3]] } } });
+  await forge(ben, { txDel: [visit.id] });
+  await forge(ben, { start: 1, tx: [{ ...visit, id: "t-made-up", by: ana.saved().uid, delta: -4 }], items: { [id]: { delta: [["", -4]] } } });
+  await settle(ana, cy);
+  for (const d of [ana, cy]) {
+    const { undone, other } = d.team.trail();
+    assert.deepEqual(undone.map((u) => [u.entry.id, u.entry.by, u.by]), [[visit.id, ana.saved().uid, me]]);
+    assert.deepEqual(other.map((o) => [o.by, o.start, o.items.map((i) => [i.name, i.kind, i.quantity])]), [
+      [me, false, [["Rice", "change", -5]]],
+      [me, false, [["Rice", "change", -3]]],
+      [ana.saved().uid, true, [["Beans", "add", 30], ["Rice", "add", 20]].sort((a, b) => (d.item(a[0]).id < d.item(b[0]).id ? -1 : 1))],
+    ]);
+    const [t] = d.data.transactions;
+    assert.deepEqual([t.id, t.by, t.before], ["t-made-up", me, 1]);
+  }
+  // His app leaves his name out as well. The coordinator sees his email, which Google has checked, and nobody sees nothing.
+  assert.equal(ana.team.nameOf(me), ben.email);
+  assert.equal(cy.team.nameOf(me), `Someone without a name (${me.slice(0, 4)})`);
+  ana.restart();
+  await ana.sync();
+  assert.equal(ana.team.nameOf(me), ben.email);
+  // On a single device there is nothing to look back on but the history.
+  assert.deepEqual(device().team.trail(), { undone: [], other: [] });
+});
+
+test("only the access rules decide when everyone needs a newer version of the app", async () => {
+  const ana = await coordinator();
+  const ben = await volunteer(ana, "Ben");
+  ben.log("visit", "Rice", 1);
+  await ben.sync();
+  const { space } = ana.saved();
+  const last = (await changesOf(space)).at(-1);
+  await asOwner(`/pantries/${space}/changes/${last.id}?updateMask.fieldPaths=v`, { fields: { v: { integerValue: "3" } } }, "PATCH");
+  assert.equal(await ana.sync(), "update");
+  assert.match(ana.team.status().message, /newer version/);
+  assert.equal(ana.item("Rice").quantity, 20);
 });
 
 test("undo works after other people's changes have arrived, and keeps them", async () => {
@@ -1111,8 +1324,9 @@ test("on a shared computer, nobody using it for half an hour counts as too long"
   assert.equal(minutes(ana), 0, "a person's own phone stays signed in");
 });
 
-test("a big pantry is sent in pieces and arrives whole", async () => {
+test("a big pantry is sent in pieces and arrives whole, even from a computer with a wrong clock", async () => {
   const d = device();
+  d.ahead = 3 * DAY;
   const items = Array.from({ length: 1500 }, (_, i) => L.normalizeItem({ name: `Item number ${i} ñandú`, category: "Other", quantity: i % 50, notes: "from the big list" }).item);
   d.commit({ ...d.data, items });
   await account(d, "Big");
@@ -1122,4 +1336,5 @@ test("a big pantry is sent in pieces and arrives whole", async () => {
   const v = await volunteer(d, "Vi");
   assert.equal(v.data.items.length, 1500);
   assert.deepEqual(view(v), view(d));
+  assert.deepEqual(Sync.trail(v.shared.doc).other.map((o) => [o.start, o.items.length]), [[true, 1500]], "and counts as one thing in the history");
 });

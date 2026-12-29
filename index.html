@@ -39,6 +39,7 @@
     <symbol id="i-in" viewBox="0 0 24 24"><path d="M12 3v11M7.5 9.5 12 14l4.5-4.5M4 14v6h16v-6"/></symbol>
     <symbol id="i-out" viewBox="0 0 24 24"><path d="M6 8h12l1 12H5L6 8ZM9 8V6.5a3 3 0 0 1 6 0V8"/></symbol>
     <symbol id="i-toss" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13M10 11v5M14 11v5"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M8.5 5 4.5 9l4 4M4.5 9H14a5.5 5.5 0 0 1 0 11h-3"/></symbol>
     <symbol id="i-count" viewBox="0 0 24 24"><path d="M8 5h11v16H5V5h3M9 3h6v4H9zM8.5 14l2.5 2.5 4.5-5"/></symbol>
     <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M8 8v8M11 8v8M13.5 8v8M16 8v8"/></symbol>
     <symbol id="i-type" viewBox="0 0 24 24"><path d="M4 6h16M4 11h16M4 16h9"/></symbol>
@@ -380,6 +381,7 @@
             <option value="adjust">Count corrections</option>
           </select>
         </div>
+        <p class="hint" id="history-hint" hidden>Everyone on the team can add entries and undo them. What was undone stays listed here with who undid it, and so does stock that was changed without an entry. That can be harmless: if two people hand out the same cans, the next delivery evens it out.</p>
         <ul class="history" id="history-list"></ul>
         <div class="center" id="history-more"></div>
       </div>

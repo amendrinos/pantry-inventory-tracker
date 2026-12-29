@@ -405,7 +405,8 @@
     const columns = rows.some((t) => t.by) ? [...TX_COLUMNS, "by"] : TX_COLUMNS;
     const lines = [columns.map((c) => (c === "by" ? "loggedBy" : c)).join(",")];
     for (const t of rows) {
-      lines.push(columns.map((c) => L.csvEscape(c === "type" ? TYPES[t.type]?.label || t.type : t[c])).join(","));
+      const own = { ...t, type: TYPES[t.type]?.label || t.type, by: t.by && t.before ? `Brought in by ${t.by}` : t.by };
+      lines.push(columns.map((c) => L.csvEscape(own[c])).join(","));
     }
     return lines.join("\r\n") + "\r\n";
   }
@@ -452,7 +453,7 @@
       note: str(raw.note, MAX_NOTE),
       ...(raw.type === "adjust" && Number.isFinite(raw.to) && raw.to >= 0 ? { to: round2(raw.to) } : {}), // what the count came to
       // When a team shares the inventory: see enter() in sync.js.
-      ...(raw.by ? { by: str(raw.by, 40) } : {}), // who logged it
+      ...(raw.by ? { by: str(raw.by, 60) } : {}), // who logged it
       ...(raw.before ? { before: 1 } : {}), // or brought it in, when sharing began
       ...(Number.isFinite(raw.sent) && raw.sent > 0 ? { sent: raw.sent } : {}), // when it arrived, if that was long after
     };
@@ -526,10 +527,36 @@
     return [...events.values()].sort((a, b) => b.date.localeCompare(a.date) || b.recordedAt.localeCompare(a.recordedAt));
   }
 
+  /**
+   * Everything to show in a history, newest first: [{ date, recordedAt, event, undone, other }].
+   * `event` is one of groupHistory's. With `undone` { by, sent } it was taken back on that date.
+   * `other` { by, sent, start, items } is a change to the stock that has no entry. A team's `trail` has
+   * those two: see trail() in sync.js. type: a kind of entry, or "other" for only what isn't in the history itself.
+   */
+  function activity(transactions, trail, { type, itemId } = {}) {
+    const fits = (t) => (!type || type === "other" || t.type === type) && (!itemId || t.itemId === itemId);
+    const on = (at) => ({ date: todayStr(new Date(at)), recordedAt: new Date(at).toISOString() });
+    const rows = type === "other" ? [] : groupHistory(transactions.filter(fits)).map((event) => ({ date: event.date, recordedAt: event.recordedAt, event }));
+    const together = new Map(); // entries undone in one go
+    for (const u of trail.undone.filter((x) => fits(x.entry))) {
+      const key = `${u.at}|${u.by}`;
+      together.set(key, { ...u, entries: [...(together.get(key)?.entries || []), u.entry] });
+    }
+    for (const { by, at, sent, entries } of together.values()) for (const event of groupHistory(entries)) rows.push({ ...on(at), event, undone: { by, sent } });
+    if (!type || type === "other") {
+      for (const { by, at, sent, start, items } of trail.other) {
+        const shown = itemId ? items.filter((i) => i.id === itemId) : items;
+        if (shown.length) rows.push({ ...on(at), other: { by, sent, start, items: shown } });
+      }
+    }
+    return rows.sort((a, b) => b.date.localeCompare(a.date) || b.recordedAt.localeCompare(a.recordedAt));
+  }
+
   return {
     recordBatch,
     setLots,
     groupHistory,
+    activity,
     undoTransaction,
     TYPES,
     SOURCES,
