@@ -88,7 +88,7 @@ export async function pantry() {
   const lead = await person("lead", { approved: true });
   await lead.cloud.startPantry(space, lead.me, { pub: lead.keys.pub, name: NAME, sealed: bytes(1), log: Vault.newId() });
   const invite = Vault.newId();
-  await lead.cloud.setInvite(space, { id: invite, code: bytes(1), k: 1 }, { by: lead.me.uid, log: Vault.newId() });
+  await lead.cloud.setInvite(space, { id: invite, code: bytes(1), k: 1, until: Date.now() + 7 * 86400000 }, { by: lead.me.uid, log: Vault.newId() });
   return { space, lead, invite, by: () => ({ by: lead.me.uid, log: Vault.newId() }) };
 }
 /** Someone who has asked to join and is waiting. */
@@ -97,9 +97,11 @@ export async function asker(p, who = "asker") {
   await m.cloud.askToJoin(p.space, m.me, { pub: m.keys.pub, invite: p.invite, log: Vault.newId() });
   return m;
 }
+/** The record of someone who is asking, as the coordinator sees it. */
+export const asking = async (p, m) => p.lead.cloud.membership(p.space, m.me.uid);
 /** Someone a coordinator let in. */
 export async function member(p, who = "member") {
   const m = await asker(p, who);
-  await p.lead.cloud.approve(p.space, m.me.uid, 1, { welcome: bytes(1), sealed: bytes(2), ...p.by() });
+  await p.lead.cloud.approve(p.space, await asking(p, m), 1, { welcome: bytes(1), sealed: bytes(2), ...p.by() });
   return m;
 }

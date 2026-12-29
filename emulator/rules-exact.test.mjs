@@ -184,8 +184,13 @@ describe("one thing wrong at a time", { concurrency: 4 }, () => {
     assert.equal(await drop(p.lead, mine), 403, "a coordinator deleting it, instead of removing them");
     assert.equal(await drop(m.as((t) => void (t.email_verified = false)), mine), 403, "leaving with an unconfirmed email");
     assert.equal(await drop(m.aged(16 * MIN), mine), 403, "leaving without typing the password");
+    const goodbye = () => ({ entry: entry(p.space, Vault.newId(), uid, "leave") });
+    assert.equal(await save(m, goodbye()), 403, "saying goodbye and staying");
     assert.equal(await drop(m, mine), 200);
+    assert.equal(await save(m, goodbye()), 403, "saying goodbye when already gone");
     assert.equal(await drop(w.aged(16 * MIN), `/pantries/${p.space}/members/${w.me.uid}`), 200, "taking back a request doesn't need it");
+    await p.lead.cloud.remove(p.space, other.me.uid, 2, { prev: bytes(1), boxes: { [p.lead.me.uid]: bytes(1) }, ...p.by() });
+    assert.equal(await drop(other, `/pantries/${p.space}/members/${other.me.uid}`), 403, "a removed person deleting the record that says so");
   });
 
   test("the invite", async () => {
@@ -219,6 +224,7 @@ describe("one thing wrong at a time", { concurrency: 4 }, () => {
     const crowd = (n) => map(Object.fromEntries(Array.from({ length: n }, (_, i) => [`u${i}`, blob(1)])));
     await exactly(p.lead, turn, [
       ["by a volunteer", null, m],
+      ["without typing the password", null, p.lead.aged(16 * MIN)],
       ["and a new owner with it", (s) => void ((s.pantry.fields.owner = text(vol)), s.pantry.only.push("owner"))],
       ["skipping a number", () => replaced(turn(3))],
       ["that doesn't lead back to the last one", (s) => void (s.key.fields.prev = blob())],
@@ -234,6 +240,7 @@ describe("one thing wrong at a time", { concurrency: 4 }, () => {
     const copy = (uid) => ({ key: { path: `${at}/epochs/2`, fields: { boxes: map({ [uid]: blob(2) }) }, only: [`boxes.\`${uid}\``] } });
     await exactly(p.lead, () => copy(vol), [
       ["an outsider adding a copy for themselves", () => replaced(copy(out.me.uid)), out],
+      ["without typing the password", null, p.lead.aged(16 * MIN)],
       ["copies for too many people", () => replaced({ key: { path: `${at}/epochs/2`, fields: { boxes: crowd(201) }, only: ["boxes"] } })],
     ]);
     assert.equal(await save(m, copy(vol)), 200, "a volunteer replacing their own copy");
@@ -259,6 +266,12 @@ describe("one thing wrong at a time", { concurrency: 4 }, () => {
     assert.equal(await drop(p.lead.as((t) => void (t.email_verified = false)), `${at}/invite/now`), 403, "deleting with an unconfirmed email");
     assert.equal(await drop(m, `${at}/invite/now`), 403, "deleting in someone else's name");
     assert.equal(await drop(p.lead, `${at}/invite/now`), 200);
+    // What is left can be read by anyone who was on the team, and by nobody before that.
+    const out = await person("outsider");
+    const open = await pantry();
+    assert.equal(await send(out, `/pantries/${open.space}`), 403, "one that is still open");
+    assert.equal(await send(out.as((t) => void (t.email_verified = false)), at), 403, "with an unconfirmed email");
+    assert.equal(await send(out, at), 200);
   });
 
   test("letting someone in", async () => {
@@ -388,17 +401,17 @@ describe("one thing wrong at a time", { concurrency: 4 }, () => {
 
   test("a person's own locked key", async () => {
     const [a, b] = [await person("a"), await person("b")];
-    const put = (who = a) => ({ person: { path: `/people/${who.me.uid}`, fields: { box: blob(1), was: blob(), home: blob() } } });
+    const put = (who = a) => ({ person: { path: `/people/${who.me.uid}`, fields: { box: blob(1), home: blob() } } });
     await exactly(a, put, [
       ["made for someone else", null, b],
       ["without an email in the sign-in", null, a.as((t) => void delete t.email)],
       ["with something extra", (s) => void (s.person.fields.note = text("x"))],
       ["empty", (s) => void (s.person.fields.box = blob())],
-      ...["box", "was", "home"].flatMap((f) => [
+      ...["box", "home"].flatMap((f) => [
         [`${f} in the wrong form`, (s) => void (s.person.fields[f] = text("x"))],
         [`a huge ${f}`, (s) => void (s.person.fields[f] = long(1001))],
       ]),
-      ...missing("person", ["box", "was", "home"]),
+      ...missing("person", ["box", "home"]),
     ]);
     const at = `/people/${a.me.uid}`;
     assert.equal(await drop(a.aged(16 * MIN), at), 403, "deleting it without typing the password");

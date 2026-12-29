@@ -3,7 +3,7 @@
 import { createRequire } from "node:module";
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import { PASSWORD, Vault, altered, approve, asOwner, confirmEmail, emailedCode, freshEmail } from "./helpers.mjs";
+import { Auth, Cloud, PASSWORD, Vault, altered, approve, asOwner, auth, confirmEmail, emailedCode, freshEmail } from "./helpers.mjs";
 import { LEAKED, codeFor, standIn } from "./stand-in.mjs";
 const require = createRequire(import.meta.url);
 const L = require("../logic.js");
@@ -12,6 +12,7 @@ const S = require("../storage.js");
 const Team = require("../team.js");
 const Keychain = require("../keychain.js");
 const PAGE = "https://example.org/app/";
+const DAY = 86400000;
 const google = await standIn();
 after(() => google.close());
 
@@ -119,9 +120,11 @@ async function asker(lead, name) {
   await d.team.ask();
   return d;
 }
+/** The newcomer reads the code on their screen out, and the coordinator types it. */
+const letIn = async (lead, d) => lead.team.approve(d.saved().uid, await d.team.checkCode());
 async function volunteer(lead, name) {
   const d = await asker(lead, name);
-  await lead.team.approve((await find(lead, d)).uid);
+  await letIn(lead, d);
   await d.team.enter();
   assert.equal(d.team.on(), true);
   return d;
@@ -183,7 +186,7 @@ test("someone who asks to join sees nothing until a coordinator says yes", async
   assert.equal(await ana.team.countAsked(), 1);
   // The coordinator sees the confirmed email, not a name anyone could type.
   assert.deepEqual((await ana.team.people()).filter((p) => p.role === "waiting").map((p) => [p.email, p.name]), [[ben.email, ""]]);
-  await ana.team.approve((await find(ana, ben)).uid);
+  await letIn(ana, ben);
   // Closing the app while waiting loses nothing, and neither does moving to another device.
   ben.restart();
   const tablet = await another(ben);
@@ -203,7 +206,7 @@ test("someone turned away gets nothing, and the invite can be used by others", a
   assert.equal(await eve.team.checkIn(), false);
   assert.match(eve.told[0], /wasn't approved/);
   assert.equal(eve.team.who().role, "");
-  await ana.team.approve((await find(ana, ben)).uid);
+  await letIn(ana, ben);
   await ben.team.enter();
   assert.equal(ben.team.on(), true);
 });
@@ -270,7 +273,7 @@ test("a removed volunteer is cut off, their phone is cleared, and the lock is ch
   const { uid, space } = ben.saved();
   const epoch = async (n) => (await asOwner(`/pantries/${space}/epochs/${n}`)).fields;
   const boxes = (e) => e.boxes.mapValue.fields;
-  const first = await Vault.openSeal(kept, home.root, `key/${space}/1/${uid}`, new Uint8Array(Buffer.from(boxes(await epoch(1))[uid].bytesValue, "base64")));
+  const first = await Vault.openSeal(kept, home.root, `key/${space}/1/${uid}`, Vault.unpair(new Uint8Array(Buffer.from(boxes(await epoch(1))[uid].bytesValue, "base64")))[0]);
 
   await ana.team.remove(uid);
   await ben.sync();
@@ -315,7 +318,7 @@ test("someone who joins after the key has changed can still read everything befo
   assert.deepEqual(dee.data.transactions.map((t) => dee.team.nameOf(t.by)).sort(), ["Ben", "Cy"]);
 });
 
-test("when a volunteer leaves, the coordinator's device changes the lock by itself", async () => {
+test("when a volunteer leaves, the lock is changed as soon as a coordinator confirms who they are", async () => {
   const ana = await coordinator();
   const ben = await volunteer(ana, "Ben");
   const cy = await volunteer(ana, "Cy");
@@ -324,10 +327,15 @@ test("when a volunteer leaves, the coordinator's device changes the lock by itse
   assert.equal(ben.data.items.length, 0);
   await fails(device().team.signIn({ email: ben.email, password: PASSWORD }), "wrong");
   assert.deepEqual((await ana.team.people()).map((p) => p.name), ["Ana", "Cy"]);
-  assert.equal(ana.saved().n, 1);
   ana.restart();
   await settle(ana);
+  // A sign-in from days ago isn't enough to change the lock, but she is told.
+  assert.equal(ana.saved().n, 1);
+  assert.equal(ana.team.status().stale, true);
+  await fails(ana.team.changeLock(), "prove");
+  await ana.team.signIn({ email: ana.email, password: PASSWORD });
   assert.equal(ana.saved().n, 2);
+  assert.equal(ana.team.status().stale, false);
   // Cy's phone hears about it when it next sends something.
   cy.log("visit", "Rice", 1);
   await settle(cy, ana);
@@ -335,25 +343,157 @@ test("when a volunteer leaves, the coordinator's device changes the lock by itse
   assert.equal(ana.item("Rice").quantity, 19);
 });
 
-test("swapping someone's public key on the server gets an attacker nothing", async () => {
+/** Someone with full control of the database puts their own public key in a person's record. */
+const swapKey = (space, uid, pub) => asOwner(`/pantries/${space}/members/${uid}?updateMask.fieldPaths=pub`, { fields: { pub: { bytesValue: Buffer.from(pub).toString("base64") } } }, "PATCH");
+const boxesOf = async (space, n) => Object.fromEntries(Object.entries((await asOwner(`/pantries/${space}/epochs/${n}`)).fields.boxes.mapValue.fields || {}).map(([uid, f]) => [uid, new Uint8Array(Buffer.from(f.bytesValue, "base64"))]));
+
+test("a coordinator types the code a newcomer reads out, so a key swapped on the server is caught", async () => {
   const ana = await coordinator();
   const ben = await asker(ana, "Ben");
   const { uid, space } = ben.saved();
-  // Someone with full control of the database puts their own key in Ben's record before he is approved.
+  const code = await ben.team.checkCode();
+  assert.match(code, /^\d{4} \d{4} \d{4}$/);
+  assert.equal(await (await another(ben)).team.checkCode(), code, "the same on his other devices");
+  await fails(ana.team.approve(uid, ""), "wrong", /12 digits/);
+  await fails(ana.team.approve(uid, code.replace(/\d$/, (d) => (Number(d) + 1) % 10)), "wrong", /doesn't match/);
+  const { pub } = await ben.keychain.get();
+  await swapKey(space, uid, (await Vault.newPerson()).pub);
+  await fails(ana.team.approve(uid, code), "wrong", /doesn't match/);
+  assert.equal((await find(ana, ben)).role, "waiting");
+  assert.deepEqual(Object.keys(await boxesOf(space, 1)), [ana.saved().uid], "and the key was given to nobody");
+  await swapKey(space, uid, pub);
+  await ana.team.approve(uid, code.replace(/ /g, ""));
+  await ben.team.enter();
+  assert.deepEqual(view(ben), view(ana));
+});
+
+test("an old invite brought back by the server gets nobody in", async () => {
+  const ana = await coordinator();
+  ana.ahead = -20 * DAY;
+  const old = Vault.readLink((await ana.team.newInvite(PAGE)).link).code;
+  ana.ahead = 0;
+  const { space } = ana.saved();
+  const { fields } = await asOwner(`/pantries/${space}/invite/now`);
+  await ana.team.newInvite(PAGE);
+  // Someone who holds the old link and controls the database makes the old invite look open, and asks with it.
+  await asOwner(`/pantries/${space}/invite/now`, { fields: { ...fields, until: { timestampValue: new Date(Date.now() + DAY).toISOString() } } }, "PATCH");
+  const spy = await Vault.newPerson();
+  const uid = "madeUpAccount00000000000000001";
+  const text = (stringValue) => ({ stringValue });
+  await asOwner(`/pantries/${space}/members/${uid}`, { fields: { role: text("waiting"), email: text("new.volunteer@example.org"), pub: { bytesValue: Buffer.from(spy.pub).toString("base64") }, invite: fields.id, name: { bytesValue: "" }, k: { integerValue: "0" }, welcome: { bytesValue: "" }, log: text("") } }, "PATCH");
+  await fails(ana.team.approve(uid, await Vault.checkCode(space, uid, old, spy.pub)), "wrong", /ran out/);
+  assert.deepEqual(Object.keys(await boxesOf(space, 1)), [ana.saved().uid]);
+  assert.equal((await ana.team.invite(PAGE)).link, "", "and the coordinator isn't shown it as open");
+});
+
+test("someone who was removed can't get back in through a teammate's email", async () => {
+  const ana = await coordinator();
+  const ben = await volunteer(ana, "Ben");
+  const cy = await volunteer(ana, "Cy");
+  const { space } = ana.saved();
+  // Everything Ben could copy out of his own browser while he was on the team.
+  const kept = await ben.keychain.get();
+  const { root } = await (await Vault.ownLock(kept)).unlock("home", kept.home);
+  const [mine] = Vault.unpair((await boxesOf(space, 1))[kept.uid]);
+  const first = await Vault.openPantry(space, 1, (await Vault.openSeal(kept, root, `key/${space}/1/${kept.uid}`, mine)).key);
+  await ana.team.remove(kept.uid);
+  // Then he gets into Cy's email, resets the password, and puts his own key in Cy's record.
+  await auth.sendReset(cy.email);
+  const login = Vault.newKey();
+  await auth.resetLogin(await emailedCode(cy.email, "PASSWORD_RESET"), login);
+  const { idToken } = await auth.signIn(cy.email, login);
+  const { uid } = Auth.claims(idToken);
+  const asCy = Cloud.connect(google.config, async () => idToken);
   const thief = await Vault.newPerson();
-  const at = `/pantries/${space}/members/${uid}`;
-  await asOwner(`${at}?updateMask.fieldPaths=pub`, { fields: { pub: { bytesValue: Buffer.from(thief.pub).toString("base64") } } }, "PATCH");
-  await ana.team.approve(uid);
-  const { fields } = await asOwner(at);
-  const sealed = (f) => new Uint8Array(Buffer.from(f.bytesValue, "base64"));
-  const box = sealed((await asOwner(`/pantries/${space}/epochs/1`)).fields.boxes.mapValue.fields[uid]);
-  // They hold the right private key and know everything the server knows, and it still doesn't open.
-  for (const guess of [space, fields.invite.stringValue, uid, ben.email]) {
-    await assert.rejects(Vault.openSeal(thief, guess, `welcome/${space}/${uid}`, sealed(fields.welcome)));
-    await assert.rejects(Vault.openSeal(thief, guess, `key/${space}/1/${uid}`, box));
-  }
-  await fails(ben.team.checkIn(), "problem", /doesn't match your invite link/);
-  assert.equal(ben.team.on(), false);
+  const label = `pub/${uid}`;
+  const bad = Vault.pair(await Vault.seal(thief.pub, root, `key/${space}/2/${uid}`, { key: Vault.newKey() }), await first.lock(label, Vault.toText(thief.pub)));
+  await asCy.changeKey(space, { uid }, 2, { pub: thief.pub, sealed: bad, person: { box: new Uint8Array(1), home: new Uint8Array(0) }, log: Vault.newId() });
+  // The coordinator opens the app, types the password, and later removes someone else.
+  ana.restart();
+  await ana.team.signIn({ email: ana.email, password: PASSWORD });
+  assert.equal((await find(ana, cy)).unsure, true, "the coordinator is told that something is off");
+  assert.equal((await find(ana, ana)).unsure, false);
+  const dee = await volunteer(ana, "Dee");
+  await ana.team.remove(dee.saved().uid);
+  assert.equal(ana.saved().n, 3);
+  const { boxes } = await asCy.epoch(space, 3);
+  assert.deepEqual(Object.keys(boxes), [ana.saved().uid], "nobody seals the new key to a public key that nobody on the team has vouched for");
+  // Cy is let back in like anyone else, and Ben's key is out for good.
+  await ana.team.remove(uid);
+  await cy.team.resetPassword(cy.email);
+  await cy.team.finishReset(await emailedCode(cy.email, "PASSWORD_RESET"), cy.email, "cy has a new password now");
+  assert.deepEqual([cy.team.on(), cy.data.items.length], [false, 0], "his phone is cleared, since he was removed");
+  cy.team.openLink((await ana.team.newInvite(PAGE)).link);
+  await cy.team.signIn({ email: cy.email, password: "cy has a new password now" });
+  await cy.team.ask();
+  await letIn(ana, cy);
+  await cy.team.enter();
+  assert.deepEqual(view(cy), view(ana));
+  assert.equal((await find(ana, cy)).unsure, false);
+});
+
+test("someone whose public key was swapped on the server keeps their inventory and can be let in again", async () => {
+  const ana = await coordinator();
+  const cy = await volunteer(ana, "Cy");
+  const { uid, space } = cy.saved();
+  await swapKey(space, uid, (await Vault.newPerson()).pub);
+  const dee = await volunteer(ana, "Dee");
+  await ana.team.remove(dee.saved().uid);
+  assert.deepEqual(Object.keys(await boxesOf(space, 2)), [ana.saved().uid]);
+  cy.restart();
+  await cy.sync();
+  assert.equal(cy.team.on(), false);
+  assert.match(cy.told.at(-1), /new invite link/);
+  assert.equal(cy.item("Rice").quantity, 20, "nothing is lost");
+  await cy.team.signIn({ email: cy.email, password: PASSWORD });
+  cy.team.openLink((await ana.team.newInvite(PAGE)).link);
+  await cy.team.ask();
+  await letIn(ana, cy);
+  await cy.team.enter();
+  cy.log("visit", "Rice", 1);
+  await settle(cy, ana);
+  assert.equal(ana.item("Rice").quantity, 19);
+});
+
+test("two coordinators changing who has access at the same moment leave nobody out", async () => {
+  const ana = await coordinator();
+  const bo = await volunteer(ana, "Bo");
+  await ana.team.setRole(bo.saved().uid, "lead");
+  bo.restart();
+  await bo.team.signIn({ email: bo.email, password: PASSWORD });
+  const [cy, dee, eve] = [await volunteer(ana, "Cy"), await asker(ana, "Dee"), await asker(ana, "Eve")];
+  const fetchNow = globalThis.fetch;
+  /** Just before the first request that `is` true for, let something else happen. */
+  const meanwhile = async (is, other, main) => {
+    let armed = true;
+    globalThis.fetch = async (url, o) => {
+      if (armed && is(String(url), String(o?.body))) {
+        armed = false;
+        await other();
+      }
+      return fetchNow(url, o);
+    };
+    await main();
+    globalThis.fetch = fetchNow;
+    assert.equal(armed, false, "they really crossed");
+  };
+  const commits = (url, body, what) => url.includes(":commit") && body.includes(what);
+  // Ana has already sealed a new key to everyone when Bo lets Dee in.
+  await meanwhile((u, b) => commits(u, b, "epochs/2"), () => letIn(bo, dee), () => ana.team.remove(cy.saved().uid));
+  await dee.team.enter();
+  assert.equal(dee.saved().n, 2);
+  // Bo has already sealed the key to Eve when Ana changes it.
+  await ana.team.newInvite(PAGE);
+  const link = (await ana.team.invite(PAGE)).link;
+  await eve.team.takeBack();
+  eve.team.openLink(link);
+  await eve.team.ask();
+  await meanwhile((u, b) => commits(u, b, "epochs/2") && b.includes("approve"), () => ana.team.changeLock(), () => letIn(bo, eve));
+  await eve.team.enter();
+  assert.equal(eve.saved().n, 3);
+  for (const d of [dee, eve]) d.log("visit", "Rice", 1);
+  await settle(ana, bo, dee, eve);
+  assert.equal(bo.item("Rice").quantity, 18);
 });
 
 test("the server can't let someone into a fake pantry", async () => {
@@ -413,7 +553,7 @@ test("two tabs of one browser keep up with each other's sign-in, approval and ne
   await two.team.ask();
   one.team.reread();
   assert.deepEqual([one.team.who().confirmed, one.team.who().role], [true, "waiting"]);
-  await ana.team.approve((await find(ana, one)).uid);
+  await letIn(ana, one);
   assert.equal(await one.team.checkIn(), true, "the first tab finds out by itself");
   await one.team.enter();
   two.restart();
@@ -490,17 +630,136 @@ test("changing a password keeps the pantry open here and signs out everywhere el
   assert.deepEqual(view(phone), view(ana));
 });
 
-test("a password change that is cut short leaves the old password working", async () => {
-  const ana = await coordinator();
+/** Google's answers to requests that `is` true for, until the returned function is called. */
+function instead(is, answer) {
   const fetchNow = globalThis.fetch;
-  globalThis.fetch = (url, o) => (String(url).includes("accounts:update") ? Promise.reject(new TypeError("cut off")) : fetchNow(url, o));
+  globalThis.fetch = (url, o) => (is(String(url), String(o?.body)) ? answer() : fetchNow(url, o));
+  return () => (globalThis.fetch = fetchNow);
+}
+const cutOff = () => Promise.reject(new TypeError("cut off"));
+const busy = async () => new Response(JSON.stringify({ error: { status: "UNAVAILABLE" } }), { status: 503 });
+
+test("a password change that is cut short can always be finished", async () => {
+  const ana = await coordinator();
+  // Before Google heard about it, nothing has changed.
+  let back = instead((url) => url.includes("accounts:update"), cutOff);
   await fails(ana.team.changePassword("something entirely different"), "offline");
-  globalThis.fetch = fetchNow;
+  back();
   const phone = await another(ana);
   await phone.team.enter();
   assert.deepEqual(view(phone), view(ana));
-  const online = await asOwner(`/people/${ana.saved().uid}`);
-  assert.equal(online.fields.was.bytesValue, "", "and the spare copy is cleaned up");
+  // After that only the new password works, and this device still holds what opens the pantry.
+  back = instead((url, body) => url.includes(":commit") && body.includes("rekey"), cutOff);
+  await fails(ana.team.changePassword("something entirely different"), "offline", /Sign in again here/);
+  back();
+  ana.restart();
+  ana.log("visit", "Rice", 1);
+  assert.equal(await ana.sync(), "signed-out");
+  assert.equal(ana.item("Rice").quantity, 19, "nothing is lost meanwhile");
+  await fails(device().team.signIn({ email: ana.email, password: PASSWORD }), "wrong");
+  await ana.team.signIn({ email: ana.email, password: "something entirely different" });
+  await settle(ana);
+  const laptop = await another(ana, "something entirely different");
+  await laptop.team.enter();
+  assert.deepEqual(view(laptop), view(ana));
+});
+
+test("after a password change, the old password opens nothing that was stored", async () => {
+  const ana = await coordinator();
+  const { uid } = ana.saved();
+  const boxNow = async () => new Uint8Array(Buffer.from((await asOwner(`/people/${uid}`)).fields.box.bytesValue, "base64"));
+  const stored = [];
+  const fetchNow = globalThis.fetch;
+  globalThis.fetch = async (url, o) => {
+    const r = await fetchNow(url, o);
+    if (String(url).includes(":commit") && String(o?.body).includes(`/people/${uid}`)) stored.push(await asOwner(`/people/${uid}`));
+    return r;
+  };
+  await ana.team.changePassword("something entirely different");
+  globalThis.fetch = fetchNow;
+  const { wrap } = await Vault.fromPassword(ana.email, PASSWORD);
+  const { pub } = await ana.keychain.get();
+  assert.ok(stored.length);
+  for (const { fields } of stored) {
+    for (const [name, f] of Object.entries(fields)) {
+      const got = await Vault.unwrapPerson(wrap, uid, new Uint8Array(Buffer.from(f.bytesValue, "base64"))).catch(() => null);
+      assert.ok(!got || Vault.toText(got.pub) !== Vault.toText(pub), `${name} holds the new key under the old password`);
+    }
+  }
+  await assert.rejects(Vault.unwrapPerson(wrap, uid, await boxNow()));
+});
+
+test("a password reset on a new computer first: the phone that holds the key hands it over when it signs in", async () => {
+  const ana = await coordinator();
+  const ben = await volunteer(ana, "Ben");
+  const next = "a completely new password";
+  const laptop = device();
+  await laptop.team.resetPassword(ben.email);
+  await laptop.team.finishReset(await emailedCode(ben.email, "PASSWORD_RESET"), ben.email, next);
+  assert.equal(laptop.team.who().role, "");
+  await ben.team.signIn({ email: ben.email, password: next });
+  ben.log("visit", "Rice", 2);
+  await settle(ben, ana);
+  assert.equal(ana.item("Rice").quantity, 18);
+  // From then on his other devices open it too, the laptop included.
+  await laptop.team.signIn({ email: ben.email, password: next });
+  await laptop.team.enter();
+  assert.deepEqual(view(laptop), view(ana));
+  assert.equal((await find(ana, ben)).unsure, false);
+});
+
+test("a busy moment while the key is handed over doesn't throw the key away", async () => {
+  const ana = await coordinator();
+  const next = "a completely new password";
+  await ana.team.resetPassword(ana.email);
+  const code = await emailedCode(ana.email, "PASSWORD_RESET");
+  const back = instead((url, body) => url.includes(":commit") && body.includes("rekey"), busy);
+  await fails(ana.team.finishReset(code, ana.email, next), "busy");
+  back();
+  await ana.team.signIn({ email: ana.email, password: next });
+  await settle(ana);
+  const phone = await another(ana, next);
+  await phone.team.enter();
+  assert.deepEqual(view(phone), view(ana));
+});
+
+test("changing a password while waiting to be let in means asking again with the new key", async () => {
+  const ana = await coordinator();
+  const ben = await asker(ana, "Ben");
+  const code = await ben.team.checkCode();
+  await ben.team.changePassword("something entirely different");
+  assert.equal(ben.team.who().link, true);
+  await ben.team.ask();
+  assert.notEqual(await ben.team.checkCode(), code);
+  await fails(ana.team.approve(ben.saved().uid, code), "wrong", /doesn't match/);
+  await letIn(ana, ben);
+  await ben.team.enter();
+  assert.deepEqual(view(ben), view(ana));
+});
+
+test("when Google has cancelled a sign-in, the inventory is hidden until the password is typed", async () => {
+  const ana = await coordinator();
+  const ben = await volunteer(ana, "Ben");
+  const lost = await another(ben);
+  await lost.team.enter();
+  assert.equal(lost.team.who().over, false);
+  await new Promise((r) => setTimeout(r, 1100)); // Google counts sign-ins by the second
+  await ben.team.changePassword("something entirely different");
+  lost.restart();
+  assert.equal(await lost.sync(), "signed-out");
+  assert.equal(lost.team.who().over, true);
+  lost.restart();
+  assert.equal(lost.team.who().over, true, "opening the app again doesn't bring it back");
+  // No connection isn't the same thing: work goes on.
+  ben.online = false;
+  ben.restart();
+  assert.equal(await ben.sync(), "offline");
+  assert.equal(ben.team.who().over, false);
+  // Nothing was deleted, so nobody loses the only copy, or a change that hadn't been sent.
+  assert.equal(lost.item("Rice").quantity, 20);
+  await lost.team.signIn({ email: ben.email, password: "something entirely different" });
+  assert.equal(lost.team.who().over, false);
+  assert.equal(await lost.sync(), "ok");
 });
 
 test("weak and leaked passwords are refused before an account is made", async () => {
@@ -541,7 +800,7 @@ test("changing who has access asks for the password again after a few minutes", 
   ana.restart();
   await fails(ana.team.approve(uid), "prove");
   await ana.team.signIn({ email: ana.email, password: PASSWORD });
-  await ana.team.approve(uid);
+  await letIn(ana, ben);
 });
 
 test("after a month a device has to sign in again, and nothing waiting is lost", async () => {
@@ -560,6 +819,7 @@ test("after a month a device has to sign in again, and nothing waiting is lost",
   ben.log("visit", "Rice", 1);
   assert.equal(await ben.sync(), "signed-out");
   globalThis.fetch = fetchNow;
+  assert.equal(ben.team.who().over, true, "and the inventory is hidden until then");
   assert.equal(ben.team.pending(), 1);
   await ben.team.signIn({ email: ben.email, password: PASSWORD });
   await settle(ben, ana);
@@ -574,7 +834,7 @@ test("two-step sign-in: the password alone no longer gets in, and coordinators m
   await fails(ana.team.finishSecond(s.session, "000000"), "wrong", /code isn't right/);
   await ana.team.finishSecond(s.session, codeFor(s.key));
   assert.equal(ana.team.who().second, true);
-  await ana.team.approve(ben.saved().uid);
+  await letIn(ana, ben);
 
   const laptop = device();
   assert.equal(await laptop.team.signIn({ email: ana.email, password: PASSWORD }), "code");
@@ -636,6 +896,53 @@ test("turning sharing off leaves every device with its own copy and no names los
   }
   ben.log("visit", "Rice", 1);
   assert.equal(ben.item("Rice").quantity, 15);
+});
+
+test("leaving on one device clears the others", async () => {
+  const ana = await coordinator();
+  const ben = await volunteer(ana, "Ben");
+  const tablet = await another(ben);
+  await tablet.team.enter();
+  await ben.team.leave();
+  await tablet.sync();
+  assert.deepEqual([tablet.team.on(), tablet.data.items.length, tablet.saved()], [false, 0, null]);
+  assert.match(tablet.told.at(-1), /left/);
+});
+
+test("when sharing is turned off, a shared computer keeps nothing", async () => {
+  const ana = await coordinator();
+  const desk = device();
+  await desk.team.signIn({ email: ana.email, password: PASSWORD, borrowed: true });
+  await desk.team.enter();
+  await ana.team.stopForAll();
+  await desk.sync();
+  assert.deepEqual([desk.team.on(), desk.data.items.length, await desk.keychain.get()], [false, 0, null]);
+  assert.equal(ana.item("Rice").quantity, 20);
+});
+
+test("a link to another pantry doesn't move someone who is already on a team", async () => {
+  const dan = await coordinator("Dan");
+  const mal = await coordinator("Mal");
+  const { link } = await mal.team.newInvite(PAGE);
+  // Opened before signing in.
+  const laptop = device();
+  laptop.team.openLink(link);
+  await laptop.team.signIn({ email: dan.email, password: PASSWORD });
+  assert.match(laptop.told.at(-1), /already on a pantry's team/);
+  assert.equal(laptop.team.who().link, false);
+  await laptop.team.enter();
+  assert.deepEqual(view(laptop), view(dan));
+  // Or on a device that hasn't heard yet that he joined a team somewhere else.
+  const eli = device();
+  await account(eli, "Eli");
+  const phone = await another(eli);
+  eli.team.openLink((await dan.team.newInvite(PAGE)).link);
+  await eli.team.ask();
+  await letIn(dan, eli);
+  await eli.team.enter();
+  phone.team.openLink(link);
+  await fails(phone.team.ask(), "wrong", /already on a pantry's team/);
+  assert.equal(await eli.sync(), "ok");
 });
 
 test("changes wait while someone is in the middle of an edit", async () => {
@@ -703,6 +1010,47 @@ test("names can change, and signing out clears the device but not the place on t
   await ben.team.signIn({ email: ben.email, password: PASSWORD });
   await ben.team.enter();
   assert.deepEqual(view(ben), view(ana));
+});
+
+test("a name typed on one device follows its owner to the next, and never comes from an email address", async () => {
+  const ana = await coordinator();
+  const ben = await asker(ana, "Benedict");
+  await letIn(ana, ben);
+  // The first device to open the pantry is one where no name was ever typed.
+  const tablet = await another(ben);
+  assert.equal(tablet.team.who().name, "Benedict");
+  await tablet.team.checkIn();
+  await tablet.team.enter();
+  tablet.log("visit", "Rice", 1);
+  await settle(tablet, ana);
+  assert.equal(ana.team.nameOf(ana.data.transactions[0].by), "Benedict");
+  // After a reset with no device left that knows it, it has to be typed again.
+  const cy = device();
+  await account(cy, "Cy");
+  const other = device();
+  await other.team.resetPassword(cy.email);
+  await other.team.finishReset(await emailedCode(cy.email, "PASSWORD_RESET"), cy.email, "cy has a new password now");
+  assert.equal(other.team.who().name, "");
+  other.team.openLink((await ana.team.newInvite(PAGE)).link);
+  await fails(other.team.ask(), "wrong", /your name/);
+  await other.team.ask("Cy");
+  assert.equal(other.team.who().role, "waiting");
+});
+
+test("nobody can log things under a teammate's name", async () => {
+  const ana = await coordinator();
+  const ben = await volunteer(ana, "Ben");
+  for (const name of ["Ana", " ana ", "A\u200bna", "ＡＮＡ"]) await fails(ben.team.rename(name), "wrong", /already uses that name/);
+  assert.equal(ben.team.who().name, "Ben");
+  // Two people can really have the same name. Then each is shown with a piece of their account number.
+  const second = await volunteer(ana, "Ana");
+  ana.log("visit", "Rice", 1);
+  second.log("visit", "Rice", 1);
+  await settle(ana, second, ben);
+  const names = ben.data.transactions.map((t) => ben.team.nameOf(t.by)).sort();
+  assert.equal(new Set(names).size, 2);
+  for (const n of names) assert.match(n, /^Ana \([A-Za-z0-9]{4}\)$/);
+  assert.deepEqual(names, ana.data.transactions.map((t) => ana.team.nameOf(t.by)).sort(), "the same on every device");
 });
 
 test("on a shared computer, nobody using it for half an hour counts as too long", async () => {

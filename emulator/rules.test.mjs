@@ -2,12 +2,13 @@
 // Most of these are attacks: someone trying to do what they shouldn't.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Auth, CONFIG, Cloud, Vault, asOwner, asker, bytes, member, pantry, person } from "./helpers.mjs";
+import { Auth, CONFIG, Cloud, Vault, asOwner, asker, asking, bytes, member, pantry, person } from "./helpers.mjs";
 
 const refused = (p, what) => assert.rejects(p, (e) => e.kind === "refused" || assert.fail(`expected a refusal${what ? ` for ${what}` : ""}, got ${e.kind}: ${e.message}`), what);
 const docs = `projects/${CONFIG.projectId}/databases/(default)/documents`;
 const MIN = 60;
 const DAY = 86400;
+const soon = () => Date.now() + 7 * DAY * 1000;
 
 /** A raw request, for things the app itself never tries. `who` is anything with an idToken, or null. */
 async function raw(who, path, body, method) {
@@ -30,6 +31,8 @@ const entry = (p, id, by, act, who) => ({
   update: { name: `${docs}/pantries/${p.space}/log/${id}`, fields: { by: V.text(by), act: V.text(act), who: V.text(who) } },
   updateTransforms: [{ fieldPath: "t", setToServerValue: "REQUEST_TIME" }],
 });
+/** A copy of key number n, put in for someone. */
+const copyOf = (p, n, uid) => set(`/pantries/${p.space}/epochs/${n}`, { boxes: { mapValue: { fields: { [uid]: V.blob(2) } } } }, ["boxes.`" + uid + "`"]);
 const start = (who, space) => who.cloud.startPantry(space, who.me, { pub: who.keys.pub, name: bytes(1), sealed: bytes(1), log: Vault.newId() });
 const ask = (who, p, more) => who.cloud.askToJoin(p.space, who.me, { pub: who.keys.pub, invite: p.invite, log: Vault.newId(), ...more });
 const roleOf = async (p, uid) => (await p.lead.cloud.membership(p.space, uid))?.role;
@@ -90,7 +93,7 @@ test("someone waiting to be let in sees nothing and can do nothing", async () =>
   await refused(m.cloud.since(p.space, ""));
   await refused(m.cloud.add(p.space, Vault.newId(), 1, bytes(1), m.me.uid));
   // Not even by letting themselves in.
-  await refused(m.cloud.approve(p.space, m.me.uid, 1, { welcome: bytes(1), sealed: bytes(1), by: m.me.uid, log: Vault.newId() }));
+  await refused(m.cloud.approve(p.space, await asking(p, m), 1, { welcome: bytes(1), sealed: bytes(1), by: m.me.uid, log: Vault.newId() }));
   for (const role of ["member", "lead"]) assert.equal(await write(m, set(`/pantries/${p.space}/members/${m.me.uid}`, { role: V.text(role) }, ["role"])), 403, role);
   await refused(m.cloud.saveName(p.space, m.me.uid, bytes(1), 1));
   // They can take the request back.
@@ -165,14 +168,14 @@ test("volunteers read and add changes, but can't invite, see emails, manage peop
   await refused(m.cloud.membership(p.space, p.lead.me.uid), "someone's record");
   await refused(m.cloud.log(p.space), "the log");
   assert.equal(await raw(m, `/pantries/${p.space}/invite/now`), 403, "the invite");
-  await refused(m.cloud.setInvite(p.space, { id: Vault.newId(), code: bytes(1), k: 1 }, mine()), "inviting");
-  await refused(m.cloud.approve(p.space, other.me.uid, 1, { welcome: bytes(1), sealed: bytes(1), ...mine() }), "approving");
+  await refused(m.cloud.setInvite(p.space, { id: Vault.newId(), code: bytes(1), k: 1, until: soon() }, mine()), "inviting");
+  await refused(m.cloud.approve(p.space, await asking(p, other), 1, { welcome: bytes(1), sealed: bytes(1), ...mine() }), "approving");
   await refused(m.cloud.turnAway(p.space, other.me.uid, mine()), "turning away");
   await refused(m.cloud.setRole(p.space, m.me.uid, "lead", mine()), "promoting themselves");
   await refused(m.cloud.setRole(p.space, p.lead.me.uid, "member", mine()), "demoting the coordinator");
   await refused(m.cloud.remove(p.space, p.lead.me.uid, 2, { prev: bytes(1), boxes: { [m.me.uid]: bytes(1) }, ...mine() }), "removing the coordinator");
   await refused(m.cloud.newKey(p.space, 2, { prev: bytes(1), boxes: { [m.me.uid]: bytes(1) }, ...mine() }), "changing the key");
-  await refused(m.cloud.giveKey(p.space, 1, other.me.uid, bytes(1)), "handing the key to someone");
+  assert.equal(await write(m, copyOf(p, 1, other.me.uid)), 403, "handing the key to someone");
   await refused(m.cloud.requireTwo(p.space, mine()), "changing the pantry's settings");
   await refused(m.cloud.erase(p.space, m.me.uid), "deleting the pantry");
 });
@@ -216,7 +219,7 @@ test("a removed person is locked out at once, and gets no copy of the new key", 
   await stays.cloud.add(p.space, Vault.newId(), 2, bytes(1), stays.me.uid);
   // With a new invite they can ask again, and wait like anyone else.
   p.invite = Vault.newId();
-  await p.lead.cloud.setInvite(p.space, { id: p.invite, code: bytes(1), k: 2 }, p.by());
+  await p.lead.cloud.setInvite(p.space, { id: p.invite, code: bytes(1), k: 2, until: soon() }, p.by());
   await ask(m, p);
   assert.equal(await roleOf(p, m.me.uid), "waiting");
 });
@@ -248,7 +251,7 @@ test("the pantry's key can only move forward by one, and old ones can't be rewri
   assert.equal(await write(p.lead, key(2)), 403, "a key nobody was told about");
   await p.lead.cloud.newKey(p.space, 2, { prev: bytes(1), boxes: { [lead]: bytes(1) }, ...p.by() });
   await refused(p.lead.cloud.newKey(p.space, 2, { prev: bytes(1), boxes: { [lead]: bytes(1) }, ...p.by() }), "the same number twice");
-  await refused(p.lead.cloud.giveKey(p.space, 1, lead, bytes(1)), "sealing an old key again");
+  assert.equal(await write(p.lead, copyOf(p, 1, lead)), 403, "sealing an old key again");
   assert.equal(await write(p.lead, set(`/pantries/${p.space}/epochs/2`, { prev: V.blob(7) }, ["prev"])), 403, "rewriting history");
 });
 
@@ -258,18 +261,21 @@ test("changing who has access needs the password from the last 15 minutes", asyn
   const w = await asker(p, "waiting");
   const stale = p.lead.aged(16 * MIN).cloud;
   const boxes = { [p.lead.me.uid]: bytes(1) };
-  await refused(stale.approve(p.space, w.me.uid, 1, { welcome: bytes(1), sealed: bytes(1), ...p.by() }), "approving");
+  await refused(stale.approve(p.space, await asking(p, w), 1, { welcome: bytes(1), sealed: bytes(1), ...p.by() }), "approving");
   await refused(stale.turnAway(p.space, w.me.uid, p.by()), "turning away");
   await refused(stale.setRole(p.space, m.me.uid, "lead", p.by()), "promoting");
   await refused(stale.remove(p.space, m.me.uid, 2, { prev: bytes(1), boxes, ...p.by() }), "removing");
   await refused(stale.erase(p.space, p.lead.me.uid), "deleting the pantry");
+  await refused(stale.newKey(p.space, 2, { prev: bytes(1), boxes, ...p.by() }), "changing the lock");
+  assert.equal(await write(p.lead.aged(16 * MIN), copyOf(p, 1, m.me.uid)), 403, "handing out the key");
+  assert.equal(await write(m.aged(16 * MIN), copyOf(p, 1, m.me.uid)), 403, "replacing your own copy of the key");
   await refused(m.aged(16 * MIN).cloud.leave(p.space, m.me.uid, Vault.newId()), "leaving");
   // Everyday work carries on.
   assert.equal((await stale.people(p.space, "waiting")).length, 1);
-  await stale.setInvite(p.space, { id: Vault.newId(), code: bytes(1), k: 1 }, p.by());
+  await stale.setInvite(p.space, { id: Vault.newId(), code: bytes(1), k: 1, until: soon() }, p.by());
   await m.aged(16 * MIN).cloud.add(p.space, Vault.newId(), 1, bytes(1), m.me.uid);
   const now = p.lead.aged(14 * MIN).cloud;
-  await now.approve(p.space, w.me.uid, 1, { welcome: bytes(1), sealed: bytes(1), ...p.by() });
+  await now.approve(p.space, await asking(p, w), 1, { welcome: bytes(1), sealed: bytes(1), ...p.by() });
   await now.setRole(p.space, m.me.uid, "lead", p.by());
 });
 
@@ -287,18 +293,19 @@ test("a sign-in more than 30 days old gets nothing", async () => {
 test("once a pantry requires two-step sign-in, a coordinator's password alone isn't enough", async () => {
   const p = await pantry();
   const m = await asker(p);
+  const seen = await asking(p, m);
   await refused(p.lead.cloud.requireTwo(p.space, p.by()), "turning it on without using it");
   const strong = p.lead.withSecond();
   await strong.cloud.requireTwo(p.space, p.by());
   // Someone with only the password can still log food, but not touch who has access.
   await p.lead.cloud.add(p.space, Vault.newId(), 1, bytes(1), p.lead.me.uid);
-  await refused(p.lead.cloud.approve(p.space, m.me.uid, 1, { welcome: bytes(1), sealed: bytes(1), ...p.by() }), "approving");
+  await refused(p.lead.cloud.approve(p.space, seen, 1, { welcome: bytes(1), sealed: bytes(1), ...p.by() }), "approving");
   await refused(p.lead.cloud.people(p.space), "seeing emails");
   await refused(p.lead.cloud.setInvite(p.space, null, p.by()), "inviting");
   await refused(p.lead.cloud.erase(p.space, p.lead.me.uid), "deleting the pantry");
   assert.equal(await write(p.lead, set(`/pantries/${p.space}`, { two: V.flag(false) }, ["two"])), 403, "turning it off with only a password");
   assert.equal(await write(strong, set(`/pantries/${p.space}`, { two: V.flag(false) }, ["two"])), 403, "turning it off at all");
-  await strong.cloud.approve(p.space, m.me.uid, 1, { welcome: bytes(1), sealed: bytes(1), ...p.by() });
+  await strong.cloud.approve(p.space, seen, 1, { welcome: bytes(1), sealed: bytes(1), ...p.by() });
 });
 
 test("the access log can't be faked, edited or deleted, even by a coordinator", async () => {
@@ -356,6 +363,29 @@ test("a coordinator can promote someone but not step down by accident", async ()
   await refused(p.lead.cloud.people(p.space));
 });
 
+test("a log about someone can't be spoiled by that person", async () => {
+  const p = await pantry();
+  const [m, stays] = [await member(p), await member(p, "stays")];
+  // Saying you left, and staying.
+  await refused(stays.cloud.note(p.space, stays.me.uid, "leave", Vault.newId()), "a farewell without leaving");
+  await stays.cloud.note(p.space, stays.me.uid, "device", Vault.newId());
+  await p.lead.cloud.remove(p.space, m.me.uid, 2, { prev: bytes(1), boxes: { [p.lead.me.uid]: bytes(1), [stays.me.uid]: bytes(1) }, ...p.by() });
+  await refused(m.cloud.leave(p.space, m.me.uid), "a removed person deleting the record that says so");
+  assert.equal(await roleOf(p, m.me.uid), "removed");
+  await stays.cloud.leave(p.space, stays.me.uid, Vault.newId());
+  assert.equal(await roleOf(p, stays.me.uid), undefined);
+  assert.equal((await p.lead.cloud.log(p.space))[0].act, "leave");
+});
+
+test("a request that changed after the coordinator looked at it isn't approved", async () => {
+  const p = await pantry();
+  const m = await asker(p);
+  const seen = await asking(p, m);
+  await ask(m, p);
+  await refused(p.lead.cloud.approve(p.space, seen, 1, { welcome: bytes(1), sealed: bytes(1), ...p.by() }));
+  assert.equal(await roleOf(p, m.me.uid), "waiting");
+});
+
 test("adding the same change twice stores it once, and paging misses nothing", async () => {
   const p = await pantry();
   const { cloud, me } = p.lead;
@@ -377,16 +407,41 @@ test("adding the same change twice stores it once, and paging misses nothing", a
   assert.ok((await cloud.since(p.space, cursor)).changes.some((c) => c.id === late));
 });
 
-test("turning sharing off deletes the online copy completely, and only then can anything be deleted", async () => {
+test("turning sharing off deletes everything but a marker, and only then can anything be deleted", async () => {
   const p = await pantry();
   const m = await member(p);
+  const out = await person("outsider");
   for (let i = 0; i < 45; i++) await m.cloud.add(p.space, Vault.newId(), 1, bytes(i), m.me.uid);
-  assert.equal(await raw(p.lead, `/pantries/${p.space}`, null, "DELETE"), 403);
+  await refused(out.cloud.pantry(p.space), "a pantry that is still open");
   await p.lead.cloud.erase(p.space, p.lead.me.uid);
   assert.equal(await m.cloud.membership(p.space, m.me.uid), null);
   assert.equal(await p.lead.cloud.membership(p.space, p.lead.me.uid), null);
   for (const kind of ["changes", "members", "epochs", "invite", "log"]) assert.deepEqual(await asOwner(`/pantries/${p.space}/${kind}?pageSize=5`), {}, kind);
-  await assert.rejects(asOwner(`/pantries/${p.space}`), /404/);
+  // The marker tells devices that sharing ended, rather than that they were taken off the team.
+  assert.equal((await m.cloud.pantry(p.space)).closing, p.lead.me.uid);
+  await refused(m.as((t) => void (t.email_verified = false)).cloud.pantry(p.space), "an unconfirmed email");
+});
+
+test("turning sharing off can't be undone, so nobody can use it to tidy up the log or the history", async () => {
+  const p = await pantry();
+  const m = await member(p);
+  const { uid } = p.lead.me;
+  const strong = p.lead.withSecond();
+  await strong.cloud.requireTwo(p.space, p.by());
+  await m.cloud.add(p.space, Vault.newId(), 1, bytes(1), m.me.uid);
+  const at = `/pantries/${p.space}`;
+  const all = async (kind) => ((await asOwner(`${at}/${kind}?pageSize=50`)).documents || []).map((d) => d.name.split("/documents")[1]);
+  const [entry] = await all("log");
+  const [change] = await all("changes");
+  for (const x of [entry, change]) assert.equal(await raw(strong, x, null, "DELETE"), 403, "deleting one thing while the pantry is open");
+  assert.equal(await write(strong, set(at, { closing: V.text(uid) }, ["closing"])), 200);
+  assert.equal(await raw(strong, change, null, "DELETE"), 200);
+  // From here there is no way back to a pantry that works.
+  assert.equal(await raw(strong, at, null, "DELETE"), 403, "deleting the pantry's own record");
+  assert.equal(await write(strong, { delete: `${docs}${at}` }, set(at, { owner: V.text(uid), epoch: V.num(1), two: V.flag(false), closing: V.text("") })), 403, "making it again in one step");
+  assert.equal(await write(strong, set(at, { closing: V.text("") }, ["closing"])), 403, "opening it again");
+  assert.equal(await write(strong, set(at, { two: V.flag(false) }, ["two"])), 403, "and two-step sign-in stays on");
+  await refused(m.cloud.add(p.space, Vault.newId(), 1, bytes(1), m.me.uid), "adding to it");
 });
 
 test("an erase that was cut short can be finished, and nothing new can be added meanwhile", async () => {
