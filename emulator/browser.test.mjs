@@ -264,7 +264,7 @@ describe("sharing in real browsers", { concurrency: 3 }, () => {
     await ana.page.reload();
     await go(ana.page, "inventory");
     await ana.page.locator(".itemrow", { hasText: "Rice" }).click();
-    await ana.page.click("#item-view summary:has-text('History (2)')");
+    await ana.page.click("#item-view summary:has-text('History (3)')");
     await says(ana.page, "#item-view .history", /Undone handed out/);
     await done(ana, ben);
   });
