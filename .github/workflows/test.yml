@@ -22,6 +22,7 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
       - run: npm audit --audit-level=high
+      - run: npm audit --audit-level=high --prefix tools/firebase
 
   # Sharing between devices, and every way in that has been thought of, against Google's own Firebase emulators.
   sharing:
@@ -38,8 +39,9 @@ jobs:
       - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
           distribution: temurin
-          java-version: 21
+          java-version: 25
       - run: npm ci --ignore-scripts
+      - run: npm run firebase
       - run: npx playwright install --with-deps chromium
       - run: npm run test:cloud
 
@@ -57,5 +59,6 @@ jobs:
       - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
           distribution: temurin
-          java-version: 21
+          java-version: 25
+      - run: npm run firebase
       - run: npm run test:mutations

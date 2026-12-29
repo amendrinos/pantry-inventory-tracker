@@ -14,13 +14,14 @@ function check(change = "") {
     globalThis.fetch = async (url, { headers }) => {
       url = String(url);
       let status = 200, body = "", sent = {};
-      if (url.startsWith("http:")) { status = 301; sent = { location: site }; }
+      if (url.startsWith("http:")) { ${change === "silent" ? 'throw new TypeError("fetch failed");' : ""} status = 301; sent = { location: site }; }
       else if (url.startsWith(site)) {
         const f = url.slice(site.length) || "index.html";
         sent = { ...headersFor("/" + f), "strict-transport-security": "max-age=31556926" };
         if (FILES.includes(f)) body = readFileSync(join(ROOT, f));
         else status = 404;
         ${change === "file" ? 'if (f === "app.js") body = Buffer.concat([body, Buffer.from("//")]);' : ""}
+        ${change === "front" ? 'if (url === site + "index.html") body = Buffer.from("something else");' : ""}
         ${change === "header" ? 'delete sent["content-security-policy"];' : ""}
         ${change === "extra" ? 'if (f === "firestore.rules") status = 200;' : ""}
         ${change === "cookie" ? 'sent["set-cookie"] = "a=b";' : ""}
@@ -45,6 +46,8 @@ test("a site that matches the code passes the daily check", () => {
 test("the daily check notices anything that isn't as it should be", () => {
   for (const [change, what] of [
     ["file", /^app\.js differs/],
+    ["front", /^index\.html differs/],
+    ["silent", /^an unencrypted visit/],
     ["header", /^headers are missing or changed: content-security-policy/],
     ["extra", /^firestore\.rules isn't published/],
     ["cookie", /^no cookies/],

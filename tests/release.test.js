@@ -1,8 +1,10 @@
 // Guards against shipping half an update: the version is written in several files.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { existsSync, readFileSync } = require("node:fs");
-const { join } = require("node:path");
+const { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } = require("node:fs");
+const { dirname, join } = require("node:path");
+const { spawnSync } = require("node:child_process");
+const { tmpdir } = require("node:os");
 
 const read = (f) => readFileSync(join(__dirname, "..", f), "utf8");
 const VERSION = JSON.parse(read("package.json")).version;
@@ -70,6 +72,25 @@ test("only the site's own files are published, and all of them exist", async () 
   const { FILES } = await import("../scripts/site.mjs");
   for (const f of FILES) assert.ok(existsSync(join(__dirname, "..", f)), f);
   for (const f of FILES) assert.doesNotMatch(f, /test|emulator|scripts|package|\.md$|\.rules$|firebase|\.git|env/i);
+});
+
+test("half an update can't be published: every file has to be the one whose fingerprint is in sw.js", async (t) => {
+  const { FILES } = await import("../scripts/site.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "pantry-build-"));
+  t.after(() => rmSync(dir, { recursive: true }));
+  for (const f of [...FILES, "package.json", "firebase.json", "scripts/site.mjs", "scripts/seal.mjs", "scripts/build-site.mjs"]) {
+    mkdirSync(dirname(join(dir, f)), { recursive: true });
+    copyFileSync(join(__dirname, "..", f), join(dir, f));
+  }
+  const build = () => spawnSync(process.execPath, [join(dir, "scripts/build-site.mjs")], { encoding: "utf8" });
+  const good = build();
+  assert.equal(good.status, 0, good.stderr);
+  for (const f of FILES) assert.ok(existsSync(join(dir, "dist", f)), f);
+  appendFileSync(join(dir, "app.js"), "// one more line\n");
+  const bad = build();
+  assert.equal(bad.status, 1);
+  assert.match(bad.stderr, /npm run seal/);
+  assert.ok(!existsSync(join(dir, "dist")), "and nothing is left lying around to publish");
 });
 
 test("the site's address is the same everywhere it is written", () => {

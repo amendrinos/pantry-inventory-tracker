@@ -12,7 +12,6 @@
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-CLI_VERSION="15.40.0"     # Used when the installed Firebase tool is too old for this.
 WAIT="${PANTRY_WAIT:-15}" # Seconds between tries. Google needs a moment to set up a new address.
 
 say() { printf '\n%s\n' "$*"; }
@@ -47,12 +46,16 @@ $found"
 fi
 say "Setting up $project as $email. This takes about three minutes."
 
+# The one that Google put on this computer, unless it's too old. Then the one in tools/firebase, where the
+# fingerprint of every part is written down, so a part that somebody tampered with isn't run.
 installed="$(firebase --version 2>/dev/null | tail -n 1 || true)"
 if [[ "$installed" =~ ^[0-9]+\. && "$(printf '15.10.0\n%s\n' "$installed" | sort -V | head -n 1)" == "15.10.0" ]]; then
   cli=(firebase)
 else
   say "Fetching a newer Firebase tool. This takes about a minute."
-  cli=(npx --yes "firebase-tools@$CLI_VERSION")
+  npm ci --ignore-scripts --no-audit --no-fund --prefix tools/firebase \
+    || stop "couldn't fetch the Firebase tool, or it isn't the one it should be. Try again in a few minutes. If it happens again, send Claude a picture of this."
+  cli=(tools/firebase/node_modules/.bin/firebase)
 fi
 
 # Calls Google directly for settings that the tools can't change. The sign-in token
@@ -125,11 +128,11 @@ else todo "Two-step sign-in: open https://console.firebase.google.com/project/$p
 
 say "4 of 6: approving $email to start a pantry"
 google PATCH "https://firestore.googleapis.com/v1/projects/$project/databases/(default)/documents/approved/$email" '{"fields":{}}' >/dev/null \
-  && ok "$email can start a pantry" || todo "Approving $email. The message above says why."
+  && ok "$email can start a pantry" || todo "Approving $email: paste the same line here again. If it stays like this, docs/SHARING_SETUP.md says how to do it by hand"
 
 say "5 of 6: protecting the database from being deleted by accident"
 google PATCH "https://firestore.googleapis.com/v1/projects/$project/databases/(default)?updateMask=deleteProtectionState" '{"deleteProtectionState":"DELETE_PROTECTION_ENABLED"}' >/dev/null \
-  && ok "The database can't be deleted by accident" || todo "Protecting the database. The message above says why."
+  && ok "The database can't be deleted by accident" || todo "Protecting the database from being deleted: paste the same line here again"
 
 say "6 of 6: tying the site's key to this site"
 # The key isn't a secret, and this isn't what protects the data. It stops the key from being used for anything else.
@@ -139,7 +142,7 @@ if gcloud services enable apikeys.googleapis.com --project "$project" --quiet \
     --api-target=service=identitytoolkit.googleapis.com --api-target=service=securetoken.googleapis.com --api-target=service=firestore.googleapis.com >/dev/null; then
   ok "The site's key only works for this site"
 else
-  todo "Tying the key to this site. The message above says why."
+  todo "Tying the key to this site: paste the same line here again. The site works without it"
 fi
 
 say "Checking $home"

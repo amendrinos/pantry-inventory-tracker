@@ -3,7 +3,7 @@
 version: 2
 updates:
   - package-ecosystem: npm
-    directory: /
+    directories: [/, /tools/firebase]
     schedule:
       interval: weekly
     cooldown:

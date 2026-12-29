@@ -1,13 +1,13 @@
 // The setup script, run for real against a pretend Google.
 //
-// Fake `gcloud`, `firebase`, `curl` and `npx` keep the state of a made-up project
+// Fake `gcloud`, `firebase`, `curl` and `npm` keep the state of a made-up project
 // in a file and refuse whatever they are told to refuse. Nothing leaves this computer.
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { mkdtempSync, writeFileSync, readFileSync, rmSync } = require("node:fs");
+const { copyFileSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync } = require("node:fs");
 const { spawnSync } = require("node:child_process");
 const { tmpdir } = require("node:os");
-const { join, resolve } = require("node:path");
+const { dirname, join, resolve } = require("node:path");
 
 const ROOT = resolve(__dirname, "..");
 const VERSION = require("../package.json").version;
@@ -82,16 +82,27 @@ if (args.includes("PATCH")) {
   console.log("{}");
 } else console.log(JSON.stringify(g.config));
 save();`,
-  // An old Firebase tool: the script fetches a newer one.
-  npx: `
-g.calls.pop();
-save();
-const r = require("child_process").spawnSync(process.argv[1].replace(/npx$/, "firebase"), args.slice(2), { stdio: "inherit", env: process.env });
-process.exit(r.status);`,
+  // An old Firebase tool: the script fetches the one that belongs to the tracker.
+  npm: `
+if (refused) no("npm error EINTEGRITY sha512 integrity checksum failed");
+if (args[0] !== "ci" || !args.includes("--ignore-scripts")) no("only the parts named in the lockfile, and none of their scripts");
+const tool = args[args.indexOf("--prefix") + 1];
+if (!fs.existsSync(tool + "/package-lock.json")) no("no lockfile");
+const bin = tool + "/node_modules/.bin";
+fs.mkdirSync(bin, { recursive: true });
+fs.copyFileSync(process.argv[1].replace(/npm$/, "firebase"), bin + "/firebase");
+save();`,
 };
+FAKES.npx = `no("npx fetches parts whose fingerprints nobody checks");`;
+/** What the script reads. It runs on a copy, so nothing lands in this folder. */
+const NEEDED = ["scripts/firebase-setup.sh", "package.json", "firebase.json", "team-config.js", "tools/firebase/package.json", "tools/firebase/package-lock.json"];
 
 function pretend(more) {
   const dir = mkdtempSync(join(tmpdir(), "pantry-setup-"));
+  for (const f of NEEDED) {
+    mkdirSync(dirname(join(dir, "copy", f)), { recursive: true });
+    copyFileSync(join(ROOT, f), join(dir, "copy", f));
+  }
   for (const [name, body] of Object.entries(FAKES)) writeFileSync(join(dir, name), COMMON + body, { mode: 0o755 });
   const state = join(dir, "state.json");
   const g = {
@@ -103,7 +114,7 @@ function pretend(more) {
   writeFileSync(state, JSON.stringify(g));
   return {
     run(...args) {
-      const r = spawnSync("bash", [join(ROOT, "scripts/firebase-setup.sh"), ...args], { encoding: "utf8", timeout: 60000, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, PRETEND: state, PANTRY_WAIT: "0" } });
+      const r = spawnSync("bash", [join(dir, "copy/scripts/firebase-setup.sh"), ...args], { encoding: "utf8", timeout: 60000, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, PRETEND: state, PANTRY_WAIT: "0" } });
       return { status: r.status, out: r.stdout, err: r.stderr, all: r.stdout + r.stderr, google: JSON.parse(readFileSync(state, "utf8")) };
     },
     refuse: (...what) => writeFileSync(state, JSON.stringify({ ...JSON.parse(readFileSync(state, "utf8")), refuse: what })),
@@ -183,11 +194,21 @@ test("anything Google refuses is listed with what to do, and the other steps sti
   const r = p.run();
   assert.equal(r.status, 0, r.all);
   const left = list(r.out).filter((l) => l.startsWith("✗"));
-  assert.deepEqual(left.map((l) => l.split(/[.:]/)[0]), ["✗ Links in emails", "✗ Protecting the database", "✗ Tying the key to this site"]);
+  assert.deepEqual(left.map((l) => l.split(/[.:]/)[0]), ["✗ Links in emails", "✗ Protecting the database from being deleted", "✗ Tying the key to this site"]);
   assert.ok(left[0].includes(`${CONSOLE}/emails`) && left[0].endsWith(`enter ${config.home}`));
+  for (const l of left.slice(1)) assert.match(l, /paste the same line here again/);
   assert.match(r.err, /Google said: Not allowed: callbackUri/);
   assert.equal(r.google.config.passwordPolicyConfig.passwordPolicyEnforcementState, "ENFORCE");
   assert.ok(r.google.live);
+});
+
+test("nobody is approved without saying so, and the list says what to do about it", (t) => {
+  const p = pretend();
+  t.after(p.done);
+  p.refuse("/approved/");
+  const left = list(p.run().out).filter((l) => l.startsWith("✗"));
+  assert.equal(left.length, 1);
+  assert.match(left[0], /^✗ Approving sam@example\.org: paste the same line here again/);
 });
 
 test("a site that never comes up is not called live", (t) => {
@@ -215,6 +236,17 @@ test("another project: it stops before publishing and says what to put in team-c
   assert.match(r.err, /projectId: pantry-of-mine\napiKey: AIzaOther/);
   assert.deepEqual(r.google.deployed, ["firestore:rules,auth"]);
   assert.match(r.out, /Fetching a newer Firebase tool/);
+  assert.equal(r.google.calls.filter((c) => c.startsWith("npm ")).length, 1);
+});
+
+test("a newer Firebase tool that isn't the expected one is never run", (t) => {
+  const p = pretend({ cli: "13.0.0" });
+  t.after(p.done);
+  p.refuse("--ignore-scripts");
+  const r = p.run();
+  assert.equal(r.status, 1);
+  assert.match(r.err, /EINTEGRITY[\s\S]*couldn't fetch the Firebase tool/);
+  assert.deepEqual(r.google.deployed, []);
 });
 
 test("more than one project could be meant: it asks which", (t) => {

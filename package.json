@@ -10,9 +10,10 @@
     "test:e2e": "node --test --test-concurrency=1 e2e/*.e2e.mjs",
     "lint": "eslint .",
     "seal": "node scripts/seal.mjs",
-    "test:cloud": "npx --yes firebase-tools@15.40.0 emulators:exec --project demo-pantry --only auth,firestore \"node --test emulator/*.test.mjs\"",
+    "firebase": "npm ci --ignore-scripts --no-audit --no-fund --prefix tools/firebase",
+    "test:cloud": "node tools/firebase/node_modules/firebase-tools/lib/bin/firebase.js emulators:exec --project demo-pantry --only auth,firestore \"node --test emulator/*.test.mjs\"",
     "check:live": "node scripts/check-live.mjs",
-    "test:mutations": "npx --yes firebase-tools@15.40.0 emulators:exec --project demo-pantry --only auth,firestore \"node emulator/mutate-rules.mjs\"",
+    "test:mutations": "node tools/firebase/node_modules/firebase-tools/lib/bin/firebase.js emulators:exec --project demo-pantry --only auth,firestore \"node emulator/mutate-rules.mjs\"",
     "measure": "node scripts/measure-forecast.js",
     "check": "npm run lint && npm test && npm run test:e2e"
   },

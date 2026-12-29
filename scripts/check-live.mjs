@@ -22,20 +22,21 @@ const get = (url, headers) => fetch(url, { headers: { "cache-control": "no-cache
 // ---------- the files ----------
 let same = 0;
 const wrongHeaders = new Set();
-for (const f of FILES) {
-  const r = await get(home + (f === "index.html" ? "" : f));
+const addresses = [["", "index.html"], ...FILES.map((f) => [f, f])]; // the page has two
+for (const [path, f] of addresses) {
+  const r = await get(home + path);
   const body = Buffer.from(await r.arrayBuffer());
   if (r.status === 200 && body.equals(readFileSync(join(ROOT, f)))) same += 1;
   else check(false, `${f} differs from the one here (status ${r.status}, ${body.length} bytes)`);
   for (const [name, value] of Object.entries(headersFor(`/${f}`))) if (r.headers.get(name) !== value) wrongHeaders.add(`${name} on ${f}: ${r.headers.get(name)}`);
 }
-check(same === FILES.length, `${same} of ${FILES.length} files are exactly the ones in this repository`);
+check(same === addresses.length, `${same} of ${addresses.length} addresses give exactly the file in this repository`);
 check(!wrongHeaders.size, wrongHeaders.size ? `headers are missing or changed: ${[...wrongHeaders].slice(0, 5).join("; ")}` : "every file is sent with its protective headers");
 const front = await get(home);
 check(/max-age=\d{7,}/.test(front.headers.get("strict-transport-security") || ""), "browsers are told to use only encrypted connections");
 check(!front.headers.get("set-cookie"), "no cookies");
 const plain = await get(home.replace("https:", "http:")).catch(() => null);
-check(!plain || (plain.status === 301 && plain.headers.get("location")?.startsWith("https://")), "an unencrypted visit is sent to the encrypted address");
+check(plain?.status === 301 && plain.headers.get("location")?.startsWith("https://"), "an unencrypted visit is sent to the encrypted address");
 for (const f of ["package.json", "firestore.rules", "firebase.json", ".git/config", "emulator/helpers.mjs", "README.md"]) check((await get(home + f)).status === 404, `${f} isn't published`);
 
 // ---------- what a stranger gets from Google ----------
