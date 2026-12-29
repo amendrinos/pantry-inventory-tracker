@@ -85,6 +85,19 @@ test("the contact for security reports hasn't expired", () => {
   assert.ok(until - Date.now() > 30 * 86400000, "renew it in .well-known/security.txt");
 });
 
+test("nothing in GitHub's automatic checks can change underneath, or change the repository", () => {
+  const { readdirSync } = require("node:fs");
+  const files = readdirSync(join(__dirname, "../.github/workflows"));
+  assert.ok(files.length >= 2);
+  for (const f of files) {
+    const text = read(`.github/workflows/${f}`);
+    for (const [, action] of text.matchAll(/uses: (\S+)/g)) assert.match(action, /@[0-9a-f]{40}$/, `${f}: ${action} is pinned to one exact version`);
+    assert.match(text, /^permissions:\n {2}contents: read$/m, f);
+    assert.doesNotMatch(text, /secrets\.|pull_request_target|contents: write|\$\{\{ *github\.(event|head_ref)/, f);
+    assert.equal(text.match(/actions\/checkout@/g).length, text.match(/persist-credentials: false/g).length, f);
+  }
+});
+
 test("the code from other people is exactly what was checked in", () => {
   // Anyone can rebuild these files from the versions named in DECISIONS.md and compare.
   const sums = {

@@ -34,6 +34,16 @@ test("passwords are judged by length and guessability, not by symbols", () => {
   assert.equal(A.MIN_PASSWORD, 15);
 });
 
+test("Google is told which site is asking and nothing more, and a refusal over that is explained", async (t) => {
+  let answer = { idToken: "x", refreshToken: "y" };
+  const asked = pretend(t, () => new Response(JSON.stringify(answer), { status: answer.error ? 403 : 200 }));
+  const accounts = A.connect({ apiKey: "k" });
+  await accounts.signIn("ana@example.org", "code");
+  assert.deepEqual([asked[0].referrerPolicy, asked[0].credentials, asked[0].redirect, asked[0].cache], ["strict-origin", "omit", "error", "no-store"]);
+  answer = { error: { code: 403, message: "Requests from referer <empty> are blocked.", status: "PERMISSION_DENIED", details: [{ "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason: "API_KEY_HTTP_REFERRER_BLOCKED" }] } };
+  await assert.rejects(accounts.signIn("ana@example.org", "code"), (e) => e.kind === "refused" && /tracker's own site/.test(e.message));
+});
+
 test("the leak check sends five characters of a fingerprint and nothing else", async (t) => {
   const password = "correct horse battery staple";
   const print = createHash("sha1").update(password).digest("hex").toUpperCase();

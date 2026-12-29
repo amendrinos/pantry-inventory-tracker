@@ -4,6 +4,11 @@
 // runs the access tests against the weakened rules. A condition whose absence no
 // test notices is either untested or not needed, so each one is printed.
 //
+// Some things are checked in two places on purpose, so that one mistake isn't
+// enough. Those only show when both are gone. So each condition that wasn't noticed
+// is removed again together with each other one that says the same, and passes if a
+// test then fails that the other one's absence alone doesn't fail.
+//
 //   npm run test:mutations            all of them, a few at a time
 //   npm run test:mutations -- 40 60   only those starting on lines 40 to 60
 import { spawn } from "node:child_process";
@@ -69,7 +74,8 @@ for (const m of plain.matchAll(/(?:: if|\breturn)\s([^;]*);/g)) {
 }
 const lineOf = (i) => text.slice(0, i).split("\n").length;
 const [first, last] = process.argv.slice(2).map(Number);
-const todo = [...conditions.values()].map(([from, to]) => ({ from, to, line: lineOf(from), what: text.slice(from, to).replace(/\s+/g, " ") })).filter((c) => !first || (c.line >= first && c.line <= last));
+const every = [...conditions.values()].map(([from, to]) => ({ from, to, line: lineOf(from), what: text.slice(from, to).replace(/\s+/g, " ") }));
+const todo = every.filter((c) => !first || (c.line >= first && c.line <= last));
 
 async function load(project, content) {
   const r = await fetch(`${STORE}/emulator/v1/projects/${project}:securityRules`, { method: "PUT", body: JSON.stringify({ rules: { files: [{ name: "firestore.rules", content }] } }) });
@@ -84,16 +90,27 @@ const run = (project, file) =>
     p.stdout.on("data", (d) => (out += d));
     p.on("close", () => done([...out.matchAll(/^\s*not ok \d+ - (.*)$/gm)].map((m) => m[1])));
   });
-/** The second file only runs when the first one noticed nothing. */
-const failures = async (project) => {
-  for (const file of TESTS) {
-    const failed = await run(project, file);
-    if (failed.length) return failed;
-  }
-  return [];
+/** The second file only runs when the first one noticed nothing, unless every failure is wanted. */
+const failures = async (project, all) => {
+  const failed = [];
+  for (const file of TESTS) if (all || !failed.length) failed.push(...(await run(project, file)));
+  return failed;
 };
+/** The rules with some conditions replaced by `true`. */
+const without = (...gone) => gone.sort((a, b) => b.from - a.from).reduce((rules, c) => rules.slice(0, c.from) + "true" + rules.slice(c.to), text);
 
 const missed = [];
+let twice = 0;
+/** The other place that checks the same thing as `c`, if a test shows that both matter. */
+async function partner(project, c) {
+  for (const other of every.filter((o) => o.what === c.what && o !== c)) {
+    await load(project, without(other));
+    const alone = await failures(project, true);
+    await load(project, without(other, c));
+    if ((await failures(project, true)).some((name) => !alone.includes(name))) return other;
+  }
+  return null;
+}
 let next = 0;
 async function worker(n) {
   const project = `demo-mutant-${n}`;
@@ -102,19 +119,17 @@ async function worker(n) {
   if (broken.length) throw new Error(`the tests fail before anything is changed: ${broken.join("; ")}`);
   while (next < todo.length) {
     const c = todo[next++];
-    try {
-      await load(project, text.slice(0, c.from) + "true" + text.slice(c.to));
-    } catch (e) {
-      console.log(`?? line ${c.line}: ${c.what}\n   ${e.message.slice(0, 300)}`);
-      missed.push(c);
-      continue;
-    }
+    const name = `line ${c.line}: ${c.what.slice(0, 110)}`;
+    await load(project, without(c));
     const failed = await failures(project);
-    if (!failed.length) missed.push(c);
-    console.log(`${failed.length ? "ok" : "MISSED"} line ${c.line}: ${c.what.slice(0, 110)}${failed.length ? `  [${failed.length}]` : ""}`);
+    const other = failed.length ? null : await partner(project, c);
+    if (other) twice += 1;
+    else if (!failed.length) missed.push(c);
+    console.log(failed.length ? `ok ${name}  [${failed.length}]` : other ? `twice ${name}  [also on line ${other.line}]` : `MISSED ${name}`);
   }
 }
 const started = Date.now();
 await Promise.all(Array.from({ length: Math.max(1, Math.min(6, cpus().length - 1)) }, (_, i) => worker(i)));
-console.log(`\n${todo.length} conditions removed one at a time, ${todo.length - missed.length} noticed by a test, ${missed.length} not. ${Math.round((Date.now() - started) / 1000)} s`);
+const noticed = todo.length - missed.length - twice;
+console.log(`\n${todo.length} conditions removed one at a time: ${noticed} noticed by a test, ${twice} checked in a second place too, ${missed.length} not noticed. ${Math.round((Date.now() - started) / 1000)} s`);
 process.exitCode = missed.length ? 1 : 0;

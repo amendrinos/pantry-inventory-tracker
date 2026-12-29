@@ -108,6 +108,9 @@
     async function post(url, headers, body) {
       const r = await ask(url, { method: "POST", headers, body });
       if (r.ok) return r.answer;
+      const blocked = "API_KEY_HTTP_REFERRER_BLOCKED";
+      if ((r.answer?.error?.details || []).some((d) => d.reason === blocked))
+        throw new CloudError("refused", "Google couldn't tell that this is the tracker's own site, so it refused. If a setting or an add-on hides which site you're on, turn it off here, or use another browser.", blocked);
       // Codes can carry a note after them: "WEAK_PASSWORD : Password should be..."
       const code = String(r.answer?.error?.message || "").split(/[\s:]/)[0];
       throw explain(r.status, code);

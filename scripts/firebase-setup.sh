@@ -1,24 +1,32 @@
 #!/usr/bin/env bash
-# Sets up the Firebase project behind team sharing. Run it in Google Cloud Shell,
-# where you are already signed in, after creating a project named "pantry-tracker":
+# Publishes the tracker at its own address and locks down the Google project behind
+# it. Run it in Google Cloud Shell, where you are already signed in:
 #
 #   git clone https://github.com/amendrinos/pantry-inventory-tracker
 #   bash pantry-inventory-tracker/scripts/firebase-setup.sh
 #
-# It creates the database, publishes firestore.rules, turns on email and password
-# sign-in, approves you as a coordinator, and prints the two values the tracker
-# needs. It deletes nothing, turns on nothing that costs money, and is safe to run
-# again. The settings it applies are in firebase.json. To use a project whose name
-# doesn't start with "pantry", add its project ID to the end.
+# It deletes nothing, turns on nothing that costs money, and is safe to run again.
+# Run it again after changing firestore.rules, firebase.json or the site itself.
+# docs/SHARING_SETUP.md says what each step is for, and how to do it by hand.
+# To set up another project than the one in team-config.js, add its ID to the end.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-CLI_VERSION="15.40.0" # Used when the installed Firebase tool is too old to set up sign-in.
+CLI_VERSION="15.40.0"     # Used when the installed Firebase tool is too old for this.
+WAIT="${PANTRY_WAIT:-15}" # Seconds between tries. Google needs a moment to set up a new address.
 
 say() { printf '\n%s\n' "$*"; }
 stop() { printf '\nStopped: %s\n' "$*" >&2; exit 1; }
+summary=""
+left=0
+ok() { summary+="  ✓ $1"$'\n'; }
+todo() { summary+="  ✗ $1"$'\n'; left=1; }
 
 command -v gcloud >/dev/null || stop "run this in Google Cloud Shell, at https://shell.cloud.google.com"
+version="$(node -p 'require("./package.json").version')"
+site="$(node -p 'JSON.parse(fs.readFileSync("firebase.json")).hosting.site')"
+home="https://$site.web.app"
+settings() { node -p "globalThis.self = globalThis; require('./team-config.js'); PantryTeamConfig.$1"; }
 
 say "If Google asks you to authorize Cloud Shell, tap Authorize."
 token="$(gcloud auth print-access-token)" || stop "Google didn't sign you in. Run this again and tap Authorize."
@@ -27,6 +35,9 @@ email="$(gcloud config get-value account 2>/dev/null | tr '[:upper:]' '[:lower:]
 
 project="${1:-}"
 if [[ -z "$project" ]]; then
+  project="$(gcloud projects describe "$(settings projectId)" --format='value(projectId)' 2>/dev/null || true)"
+fi
+if [[ -z "$project" ]]; then
   found="$(gcloud projects list --filter='name:pantry* OR projectId:pantry*' --format='value(projectId)')" \
     || stop "couldn't list your projects. The message above says why."
   [[ -n "$found" ]] || stop "$email has no project with a name starting with pantry. Create pantry-tracker at https://console.firebase.google.com first."
@@ -34,7 +45,7 @@ if [[ -z "$project" ]]; then
 $found"
   project="$found"
 fi
-say "Setting up $project as $email. This takes a minute or two."
+say "Setting up $project as $email. This takes about three minutes."
 
 installed="$(firebase --version 2>/dev/null | tail -n 1 || true)"
 if [[ "$installed" =~ ^[0-9]+\. && "$(printf '15.10.0\n%s\n' "$installed" | sort -V | head -n 1)" == "15.10.0" ]]; then
@@ -44,37 +55,103 @@ else
   cli=(npx --yes "firebase-tools@$CLI_VERSION")
 fi
 
-say "1 of 4: database, access rules and sign-in"
-"${cli[@]}" deploy --only firestore:rules,auth --project "$project" --non-interactive \
-  || stop "Firebase refused that step. The message above says why. On a brand new project, waiting a minute and running this again often fixes it."
-
-# Calls Google directly for the two settings the Firebase tool can't change.
-google() {
-  curl -fsS -o /dev/null -X PATCH "$1" -d "$2" -H "Content-Type: application/json" \
-    -H "X-Goog-User-Project: $project" -H @- <<<"Authorization: Bearer $token"
+# Calls Google directly for settings that the tools can't change. The sign-in token
+# goes in through a pipe, so it never shows up in the list of running programs.
+google() { # METHOD ADDRESS [BODY]
+  local answer
+  if answer="$(curl -sS --fail-with-body -X "$1" "$2" ${3:+--data "$3"} -H "Content-Type: application/json" \
+    -H "X-Goog-User-Project: $project" -H @- <<<"Authorization: Bearer $token")"; then
+    printf '%s' "$answer"
+  else
+    node -e 'let t = fs.readFileSync(0, "utf8"); try { t = JSON.parse(t).error.message } catch {} console.error("Google said: " + (t.trim() || "nothing"))' <<<"$answer"
+    return 1
+  fi
 }
 
-say "2 of 4: passwords need at least 10 characters"
-google "https://identitytoolkit.googleapis.com/admin/v2/projects/$project/config?updateMask=passwordPolicyConfig" \
-  '{"passwordPolicyConfig":{"passwordPolicyEnforcementState":"ENFORCE","passwordPolicyVersions":[{"customStrengthOptions":{"minPasswordLength":10}}]}}' \
-  && echo "Done." \
-  || echo "Not set. The tracker still asks for 10 characters. You can set it later in Authentication, Settings, Password policy."
+say "1 of 6: database, access rules and sign-in"
+"${cli[@]}" deploy --only firestore:rules,auth --project "$project" --non-interactive \
+  || stop "Firebase refused that step. The message above says why. On a brand new project, waiting a minute and running this again often fixes it."
+ok "The access rules are in place"
 
-say "3 of 4: approving $email to start a pantry"
-google "https://firestore.googleapis.com/v1/projects/$project/databases/(default)/documents/approved/$email" '{"fields":{}}' \
-  || stop "couldn't add you to the approved list."
-echo "Done."
-
-say "4 of 4: reading the two values the tracker needs"
 app="$("${cli[@]}" apps:list WEB --project "$project" --json | node -pe 'JSON.parse(fs.readFileSync(0)).result[0].appId')" \
   || stop "couldn't find the web app."
-"${cli[@]}" apps:sdkconfig WEB "$app" --project "$project" --json | node -e '
-  const { projectId, apiKey } = JSON.parse(fs.readFileSync(0)).result.sdkConfig;
-  if (!projectId || !apiKey) process.exit(1);
-  console.log(`
-All set. Copy these two lines and send them to Claude.
-They are safe to share. Google makes them public.
+values="$("${cli[@]}" apps:sdkconfig WEB "$app" --project "$project" --json)" || stop "couldn't read the web app's settings."
+value() { node -pe "JSON.parse(fs.readFileSync(0)).result.sdkConfig.$1" <<<"$values"; }
+key="$(value apiKey)"
+if [[ "$(value projectId) $key" != "$(settings projectId) $(settings apiKey)" ]]; then
+  stop "this copy of the tracker is connected to another project. To connect it to yours, put these two values in team-config.js,
+choose your own address as docs/SHARING_SETUP.md explains, and run this again. Neither value is a secret.
 
-projectId: ${projectId}
-apiKey: ${apiKey}
-`);' || stop "couldn't read the web app's settings."
+projectId: $(value projectId)
+apiKey: $key"
+fi
+
+say "2 of 6: publishing version $version at $home"
+"${cli[@]}" hosting:sites:list --project "$project" --json >/tmp/pantry-sites.$$ || stop "couldn't read which addresses this project has. The message above says why."
+if ! node -e 'const s = JSON.parse(fs.readFileSync(process.argv[1])).result.sites; process.exit(s.some((x) => x.name.endsWith("/sites/" + process.argv[2])) ? 0 : 1)' "/tmp/pantry-sites.$$" "$site"; then
+  "${cli[@]}" hosting:sites:create "$site" --project "$project" --non-interactive \
+    || stop "Google wouldn't give out the address $home. If the message above says that the name is taken or reserved, a new name has to be chosen. Send Claude a picture of this."
+fi
+rm -f "/tmp/pantry-sites.$$"
+published=""
+for try in 1 2 3 4; do
+  "${cli[@]}" deploy --only hosting --project "$project" --non-interactive && published=1 && break
+  [[ "$try" -eq 4 ]] || { say "The new address isn't ready yet. Trying again in $WAIT seconds."; sleep "$WAIT"; }
+done
+[[ -n "$published" ]] || stop "couldn't publish the site. The message above says why. Waiting a few minutes and running this again often fixes it."
+
+say "3 of 6: sign-in settings"
+config="https://identitytoolkit.googleapis.com/admin/v2/projects/$project/config"
+# Each one is tried even if another is refused. What counts is what Google says afterwards.
+change() { google PATCH "$config?updateMask=$1" "$2" >/dev/null || true; }
+change authorizedDomains "{\"authorizedDomains\":[\"$site.web.app\"]}"
+change notification.sendEmail.callbackUri "{\"notification\":{\"sendEmail\":{\"callbackUri\":\"$home/\"}}}"
+change emailPrivacyConfig '{"emailPrivacyConfig":{"enableImprovedEmailPrivacy":true}}'
+# The app sends a 43-character code made from the password, never the password itself, so nothing shorter has a reason to arrive.
+change passwordPolicyConfig '{"passwordPolicyConfig":{"passwordPolicyEnforcementState":"ENFORCE","passwordPolicyVersions":[{"customStrengthOptions":{"minPasswordLength":30}}]}}'
+change mfa '{"mfa":{"providerConfigs":[{"state":"ENABLED","totpProviderConfig":{"adjacentIntervals":1}}]}}'
+now="$(google GET "$config")" || now="{}"
+is() { node -e 'const c = JSON.parse(fs.readFileSync(0)); let yes; try { yes = Function("c", "home", "site", "return " + process.argv[1])(c, process.argv[2], process.argv[3]) } catch {} process.exit(yes ? 0 : 1)' "$1" "$home/" "$site.web.app" <<<"$now"; }
+if is 'c.notification.sendEmail.callbackUri === home'; then ok "Links in emails open your site"
+else todo "Links in emails: open https://console.firebase.google.com/project/$project/authentication/emails, tap the pencil, then Customize action URL, and enter $home/"; fi
+if is 'c.authorizedDomains.join() === site'; then ok "Sign-in only works for this one address"
+else todo "Sign-in for this one address only: open https://console.firebase.google.com/project/$project/authentication/settings, then Authorized domains, and keep only $site.web.app"; fi
+if is 'c.emailPrivacyConfig.enableImprovedEmailPrivacy'; then ok "Strangers can't find out who has an account"
+else todo "Hiding who has an account: open https://console.firebase.google.com/project/$project/authentication/settings, then User actions, and turn on Email enumeration protection"; fi
+if is 'c.passwordPolicyConfig.passwordPolicyEnforcementState === "ENFORCE" && c.passwordPolicyConfig.passwordPolicyVersions[0].customStrengthOptions.minPasswordLength === 30'; then ok "Google refuses any password this site didn't scramble first"
+else todo "Password length: open https://console.firebase.google.com/project/$project/authentication/settings, then Password policy, and require 30 characters"; fi
+if is 'c.mfa.providerConfigs.some((p) => p.totpProviderConfig && p.state === "ENABLED")'; then ok "Two-step sign-in is available"
+else todo "Two-step sign-in: open https://console.firebase.google.com/project/$project/authentication/settings, tap Upgrade (it's free), then paste the same line here again"; fi
+
+say "4 of 6: approving $email to start a pantry"
+google PATCH "https://firestore.googleapis.com/v1/projects/$project/databases/(default)/documents/approved/$email" '{"fields":{}}' >/dev/null \
+  && ok "$email can start a pantry" || todo "Approving $email. The message above says why."
+
+say "5 of 6: protecting the database from being deleted by accident"
+google PATCH "https://firestore.googleapis.com/v1/projects/$project/databases/(default)?updateMask=deleteProtectionState" '{"deleteProtectionState":"DELETE_PROTECTION_ENABLED"}' >/dev/null \
+  && ok "The database can't be deleted by accident" || todo "Protecting the database. The message above says why."
+
+say "6 of 6: tying the site's key to this site"
+# The key isn't a secret, and this isn't what protects the data. It stops the key from being used for anything else.
+if gcloud services enable apikeys.googleapis.com --project "$project" --quiet \
+  && name="$(gcloud services api-keys lookup "$key" --project "$project" --format='value(name)')" && [[ -n "$name" ]] \
+  && gcloud services api-keys update "$name" --project "$project" --quiet --allowed-referrers="$site.web.app,$site.web.app/*" \
+    --api-target=service=identitytoolkit.googleapis.com --api-target=service=securetoken.googleapis.com --api-target=service=firestore.googleapis.com >/dev/null; then
+  ok "The site's key only works for this site"
+else
+  todo "Tying the key to this site. The message above says why."
+fi
+
+say "Checking $home"
+live=""
+for try in 1 2 3 4 5 6 7 8; do
+  page="$(curl -fsS -D - "$home/" 2>/dev/null || true)"
+  if grep -qi "^content-security-policy: default-src 'none'" <<<"$page" && grep -qF "?v=$version" <<<"$page"; then live=1; break; fi
+  [[ "$try" -eq 8 ]] || sleep "$WAIT"
+done
+if [[ -n "$live" ]]; then ok "Version $version is live, with its protections on"
+else todo "Opening the site: it was published, but version $version isn't showing yet. Open $home in a few minutes."; fi
+
+printf '\n%s\n\n%s\n' "$home" "$summary"
+if [[ "$left" -eq 0 ]]; then echo "All set. Send Claude a picture of this list."
+else echo "Almost there. Do what is marked ✗, then send Claude a picture of this list."; fi

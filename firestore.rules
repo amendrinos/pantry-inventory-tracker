@@ -132,11 +132,12 @@ service cloud.firestore {
     }
 
     // ---------- who is asking ----------
+    // Without signing in there is no request.auth, and looking inside it is an error, which refuses.
     function isSelf(uid) {
-      return request.auth != null && request.auth.uid == uid && request.auth.token.email is string;
+      return request.auth.uid == uid && request.auth.token.email is string;
     }
     function confirmed() {
-      return request.auth != null && request.auth.token.email is string && request.auth.token.email_verified == true;
+      return request.auth.token.email is string && request.auth.token.email_verified == true;
     }
     // Signed in with the password (and the code, if they use one) within the last 30 days, or 15 minutes.
     function signedInWithin(seconds) {

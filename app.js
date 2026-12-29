@@ -145,9 +145,10 @@
     const typing = document.activeElement?.matches?.("input:not([type=checkbox]):not([type=radio]), textarea, select");
     return Date.now() - lastTouch < 1500 || (typing && Date.now() - lastTyped < 15000);
   }
-  // The old address, on github.io, is shared with other projects, so nobody signs in there.
+  // People only ever sign in at the site's own address. The old one, on github.io, is shared
+  // with other projects, and Google answers at a second one too (firebaseapp.com).
   const { home: newAddress, ...teamConfig } = window.PantryTeamConfig;
-  const moved = !!newAddress && location.hostname.endsWith(".github.io");
+  const moved = !!(newAddress && teamConfig.projectId) && location.protocol === "https:" && location.origin !== new URL(newAddress).origin;
   const team = Team.create({
     config: moved ? null : teamConfig,
     store,

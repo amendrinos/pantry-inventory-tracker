@@ -528,12 +528,12 @@ describe("app", { concurrency: 3 }, () => {
     await context.close();
   });
 
-  test("the old address sends new visitors on, and lets others take their inventory with them", async () => {
+  test("other addresses send new visitors on, and let others take their inventory with them", async () => {
     const { page, context, problems } = await freshPage({ serviceWorkers: "block" });
     const { FILES, TYPES, headersFor, ROOT } = await import("../scripts/site.mjs");
     const old = "https://amendrinos.github.io/pantry-inventory-tracker/";
     const now = "https://foodpantrytracker.web.app/";
-    await context.route(/^https:\/\/(amendrinos\.github\.io|foodpantrytracker\.web\.app)\//, async (route) => {
+    await context.route(/^https:\/\/(amendrinos\.github\.io|foodpantrytracker\.(web|firebaseapp)\.(app|com))\//, async (route) => {
       const url = new URL(route.request().url());
       const f = url.pathname.replace(/^\/pantry-inventory-tracker/, "").slice(1) || "index.html";
       if (!FILES.includes(f)) return route.fulfill({ status: 404 });
@@ -543,6 +543,9 @@ describe("app", { concurrency: 3 }, () => {
     await page.waitForURL(now + "#security");
     assert.equal(await page.isVisible("#team-chip"), true, "there is a sign-in at the new address");
     assert.equal(await page.isVisible("#moved"), false);
+    // Google serves every site at a second address too. Signing in at two would mean two sets of keys, so there is only one.
+    await page.goto("https://foodpantrytracker.firebaseapp.com/");
+    await page.waitForURL(now);
     // Someone with an inventory there isn't moved without it.
     await page.route(old, (route) => route.fulfill({ contentType: "text/html", body: "<title>x</title>" }));
     await page.goto(old);
