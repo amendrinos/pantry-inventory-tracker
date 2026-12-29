@@ -649,7 +649,7 @@
         const entries = await team.history();
         fill(
           box,
-          el("p", { class: "hint", text: "Nobody can change these or take one out, not even a coordinator. They are only deleted when sharing is turned off for good." }),
+          el("p", { class: "hint", text: "Nobody on the team can change these or take one out, not even a coordinator. They are only deleted when sharing is turned off for good." }),
           el("ul", { class: "plainlist" }, ...entries.map((e) => el("li", null, el("span", { text: (DID[e.act] || (() => e.act))(e.by, e.who) }), el("span", { class: "meta", text: new Date(e.t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) }))))
         );
       } catch (e) {

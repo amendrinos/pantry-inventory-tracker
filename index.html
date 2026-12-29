@@ -112,7 +112,7 @@
           <li><svg class="icon" aria-hidden="true"><use href="#i-plan"/></svg><h3>Sees shortages coming</h3><p>It learns how fast each item goes and says when it will run out, how many to ask for, and how sure it is.</p></li>
           <li><svg class="icon" aria-hidden="true"><use href="#i-bag"/></svg><h3>Plans the bags</h3><p>Balanced bags for the households you expect, built first from food that would otherwise pass its date.</p></li>
           <li><svg class="icon" aria-hidden="true"><use href="#i-scan"/></svg><h3>Quick to log</h3><p>Scan a barcode, type “40 cans green beans, 12 peanut butter”, or tap. Every save can be undone.</p></li>
-          <li><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg><h3>Locked, not just private</h3><p>Data stays on your device. If you share with a team, it's locked first with a key only your team holds, and nobody joins without your approval. It never asks who your clients are. <a href="#security">How it's protected</a></p></li>
+          <li><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg><h3>Locked, not just private</h3><p>Data stays on your device until you share it. With a team, it's locked first with a key only your team holds, and nobody joins without your approval. It never asks who your clients are. <a href="#security">How it's protected</a></p></li>
         </ul>
         <p class="center"><a href="#how">How it works, and where the numbers come from</a></p>
       </div>
@@ -608,8 +608,8 @@
 
         <h3>How it protects people</h3>
         <ul>
-          <li><strong>It doesn't collect who they are.</strong> There is no field for a client's name, address or anything else about them. A visit is a date, some food and, if you want, the size of the household.</li>
-          <li><strong>Data stays on the device</strong> unless a pantry chooses to share it with its team.</li>
+          <li><strong>It doesn't collect who they are.</strong> There is no field for a client's name or address. A visit is a date, some food and, if you want, the size of the household.</li>
+          <li><strong>Data stays on the device</strong> unless a pantry chooses to share it with its team, or to ask Claude about it.</li>
           <li><strong>Shared data is locked before it leaves,</strong> with a key that only the team's own devices can open. <a href="#security">How that works, and what it can't do</a>.</li>
         </ul>
 
@@ -618,7 +618,7 @@
           <li>It only knows what gets logged. Missed hand-outs make everything look like it lasts longer.</li>
           <li>It doesn't know about holidays, a store closing or a benefits cut until they show up in your numbers.</li>
           <li>When demand keeps climbing week after week, the forecast runs behind it and the range is too low. Ask for more than it says.</li>
-          <li>It hasn't had an independent security review, and no pantry has used it for real yet.</li>
+          <li>No security professional has reviewed it, and no pantry has used it for real yet.</li>
         </ul>
 
         <h3>Sources</h3>
@@ -640,42 +640,45 @@
 
         <h3>Your data</h3>
         <ul>
-          <li><strong>It never asks who you serve.</strong> There is no field for a client's name, address or anything else about them, so there is nothing to leak.</li>
-          <li><strong>On its own, the tracker sends nothing.</strong> Everything stays in this browser until you choose to share it with a team.</li>
+          <li><strong>It never asks who you serve.</strong> There is no field for a client's name or address. A visit can hold the size of the household, and the note box asks for no personal information.</li>
+          <li><strong>On its own, the tracker sends nothing.</strong> Everything stays in this browser until you share it with a team, or connect Claude, which then gets your questions and what it looks up to answer them.</li>
           <li><strong>Shared data is locked first.</strong> Items, history, notes and people's names are encrypted on your device (AES-256-GCM) before they are sent. Google stores the locked copy. It doesn't have the key, and neither does the person who runs this site.</li>
         </ul>
 
         <h3>Your sign-in</h3>
         <ul>
           <li><strong>Your password never leaves your device.</strong> It is stretched 600,000 times (PBKDF2) and split in two. One half is a code Google checks. The other half unlocks your own key, and stays with you.</li>
-          <li><strong>Passwords have to be worth something.</strong> At least 15 characters, and not in the lists of leaked passwords that attackers try first. That check sends 5 characters of a fingerprint, never the password.</li>
+          <li><strong>Passwords have to be worth something.</strong> At least 15 characters, and not on a list of leaked passwords, which attackers try first. That check sends 5 characters of a fingerprint, never the password.</li>
           <li><strong>Two-step sign-in</strong> adds a code from an authenticator app. Once one coordinator turns it on, the pantry requires it from every coordinator who manages people.</li>
-          <li><strong>Sign-ins run out.</strong> After 30 days anywhere, or 30 minutes without use on a shared computer.</li>
+          <li><strong>Sign-ins run out.</strong> After 30 days the inventory is hidden until you type your password again. A shared computer signs out and clears itself after 30 minutes without use.</li>
         </ul>
 
         <h3>Your team</h3>
         <ul>
-          <li><strong>A link isn't a way in.</strong> Someone with the invite link can only ask. A coordinator sees their confirmed email and says yes or no.</li>
-          <li><strong>Removing someone changes the lock.</strong> The pantry gets a new key they never receive, their device clears itself when it next connects, and the invite link stops working.</li>
-          <li><strong>Getting into your email isn't enough.</strong> Someone who resets your password that way gets your account, but not the pantry. A coordinator would have to approve them again.</li>
-          <li><strong>Changing who has access takes the password again,</strong> and leaves an entry in a log that nobody can edit.</li>
+          <li><strong>A link isn't a way in.</strong> Someone with the invite link can only ask. A coordinator sees their confirmed email, and hears 12 digits from them that only match if nobody swapped their key on the way.</li>
+          <li><strong>Removing someone changes the lock.</strong> The pantry gets a new key they never receive, the invite link stops working, and their device clears itself when it next connects.</li>
+          <li><strong>Getting into your email isn't enough to read the pantry.</strong> Someone who resets your password that way gets your account, but not the key. A coordinator would have to let them in again.</li>
+          <li><strong>Changing who has access takes the password again,</strong> and leaves an entry in a log that nobody on the team can edit.</li>
+          <li><strong>The history shows who did what.</strong> An undone entry stays, crossed out, with who undid it. A change to the stock without an entry is listed too.</li>
         </ul>
 
         <h3>This page</h3>
         <ul>
-          <li><strong>No one else's code runs here.</strong> The browser is told to refuse outside scripts, to talk only to a short list of addresses, and never to show this site inside another one.</li>
+          <li><strong>Nothing is loaded from other sites.</strong> The browser is told to refuse outside scripts, to send requests only to a short list of addresses, and never to show this site inside another one.</li>
           <li><strong>Your key can be used here but not copied out.</strong> Once you are signed in, the browser itself keeps your private key, and won't hand it to any script, this app's included.</li>
+          <li><strong>The copy that works offline is checked.</strong> A saved file is only used if its fingerprint is the expected one, so bad code can't settle in.</li>
           <li><strong>Nothing tracks you.</strong> No analytics, ads or cookies.</li>
         </ul>
 
         <h3>What it can't protect against</h3>
         <ul>
-          <li><strong>Someone holding your unlocked phone</strong> sees what you see. Lock your screen, and if you lose a phone, change your password from another device.</li>
-          <li><strong>Someone you let in.</strong> A volunteer can keep what they saw before you removed them, and a coordinator can let in anyone.</li>
-          <li><strong>A changed copy of this site.</strong> The code comes from the same place as the locked data. Whoever controls that could publish a version that isn't safe, so the code and every change to it are public.</li>
-          <li><strong>What Google can see:</strong> email addresses, when changes were made and by which account, how big they are, and who manages whom.</li>
-          <li><strong>Everyone forgetting their password.</strong> Nobody can open the shared copy then, so keep a backup file.</li>
-          <li><strong>What nobody has looked for yet.</strong> It hasn't had an independent security review.</li>
+          <li><strong>Someone holding your unlocked phone</strong> sees what you see. Lock your screen. If you lose a phone, change your password from another device, and the lost one stops within an hour. To cut it off at once, ask a coordinator to remove you and let you in again.</li>
+          <li><strong>Someone you let in.</strong> A volunteer can keep what they saw before you removed them, and can make wrong entries, though the history shows who made them. A coordinator can let in or remove anyone.</li>
+          <li><strong>Someone in a coordinator's email.</strong> They couldn't read the inventory, but could remove people or delete the shared copy. Two-step sign-in stops that, so turn it on, and keep a backup.</li>
+          <li><strong>A changed copy of this site.</strong> Whoever controls the site could publish a version that isn't safe. So the code and every change to it are public, and the site's files are compared with it every day.</li>
+          <li><strong>What Google can see:</strong> email addresses, who manages whom, when each account made a change, how big it was and the internet address it came from.</li>
+          <li><strong>Losing every password.</strong> If everyone forgets theirs and no signed-in device is left, nobody can open the shared copy. A backup file covers that. It isn't locked, so keep it somewhere private.</li>
+          <li><strong>What nobody has found yet.</strong> Claude, the AI that wrote this, also tested it by attacking it. No security professional has reviewed it.</li>
         </ul>
 
         <h3>Check it yourself, or report a problem</h3>
@@ -700,7 +703,7 @@
   </main>
 
   <footer>
-    <span class="alone">Data stays on this device. No tracking.</span><span class="together" hidden>Shared with your team, and locked before it leaves this device. No tracking.</span> <a href="#security">Security</a> <a href="https://github.com/amendrinos/pantry-inventory-tracker" rel="noopener noreferrer">Source</a>
+    <span class="alone">Data stays on this device unless you share it. No tracking.</span><span class="together" hidden>Shared with your team, and locked before it leaves this device. No tracking.</span> <a href="#security">Security</a> <a href="https://github.com/amendrinos/pantry-inventory-tracker" rel="noopener noreferrer">Source</a>
   </footer>
 
   <div id="toast" class="toast" role="status" hidden></div>

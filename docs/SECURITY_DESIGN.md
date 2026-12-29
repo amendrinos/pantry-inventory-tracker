@@ -207,7 +207,7 @@ This is not a certification or an audit. It shows what was followed and where to
 | A06 Insecure design | This document. Nothing that identifies the people served |
 | A07 Authentication failures | Long passwords checked for leaks, two-step sign-in, sign-ins that run out, the password again before changing access |
 | A08 Software or data integrity failures | Changes can't be edited once sent, and altered ones don't open. Saved files are checked against their fingerprints, and the live site against the code |
-| A09 Logging and alerting failures | A log of who gave and took access that nobody can edit, and a history that keeps what was undone. A failed daily check shows on GitHub. There is no alert for a strange sign-in |
+| A09 Logging and alerting failures | A log of who gave and took access that nobody on the team can edit, and a history that keeps what was undone. A failed daily check shows on GitHub. There is no alert for a strange sign-in |
 | A10 Mishandling of exceptional conditions | When something can't be checked, the answer is no: a refused key, an old key coming back or a leaked-password list that can't be reached all stop the action |
 
 ## How it was tested

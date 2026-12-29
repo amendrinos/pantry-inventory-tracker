@@ -13,9 +13,9 @@
  */
 // ---------- Written by `npm run seal`. Run that after changing any file ----------
 const VERSION = "4.0.0";
-const CACHE = "pantry-app-4.0.0-b1f3470bb2cc";
+const CACHE = "pantry-app-4.0.0-dabf655a9478";
 const FILES = {
-  "index.html": "9c67fab9e20df23cdf794caa57633539b72f4f8f8248c45cf5c23570ce66965c",
+  "index.html": "2a07bfcf77f5c5e8ce89741db528cc258e52a6281c56b040e71221ae3a7c4247",
   "manifest.webmanifest": "8049f56219cd57bc0c9e0dfce2399546ba1dd4f139ea959b19659141d78ffc86",
   "icons/icon-192.png": "8b40bf521b5f600393694feef1e36343d3c65005ff366db19e41234748760be5",
   "icons/icon-180.png": "8f9f45d9d5ea5f38f6d382f19614557432a95ff1395bb6c511006def119abe1d",
@@ -42,7 +42,7 @@ const FILES = {
   "scan.js": "2ad6ab7a80ef05b357f5f65ea50d647f515c51af16ebd5c09cafe085c28a8891",
   "log-screen.js": "6c0b55ff2902d76f8c4bd062e73edef075c752d28cce0ba085043fd897b88f75",
   "setup-screen.js": "51c6a1459dc100bf1b08e34d9da4bb7787c29eb3e6e34a3a43f515d940b303fd",
-  "team-screen.js": "08cac705996baf9c614109cc3d778535bac7567561937b191b08281a5baa4110",
+  "team-screen.js": "b56a716967f8e0a86bb246e9c092ddc4229eb0f97b6a1370b1f3dc9e9727d6b2",
   "assistant.js": "96bf4bb839e9fbb4480192fc5f7ef7f0da7899936c25a0b47b137150e50bc1c6",
   "assistant-screen.js": "ee86cdbd97761e97c6adcb1da9248a4ece66b5662883cf4e7efe15e1c3c168f3",
   "home-screen.js": "08562386d52ff6776fa80d111e738df0a35e99fb2a04987afe902625c473115a",
