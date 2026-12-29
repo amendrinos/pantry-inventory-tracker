@@ -41,7 +41,9 @@ else no("unknown: " + line);
 save();`,
   firebase: `
 if (args[0] === "--version") { console.log(g.cli); process.exit(0); }
+const ours = process.argv[1].includes("/tools/firebase/");
 if (!line.includes("--project " + g.project)) no("wrong project");
+if (ours && g.stranger) no("Error: Failed to authenticate, have you run firebase login?");
 if (refused) no("Error: refused");
 if (args[0] === "deploy") {
   const what = args[args.indexOf("--only") + 1];
@@ -51,6 +53,7 @@ if (args[0] === "deploy") {
     g.live = true;
   }
   g.deployed.push(what);
+  g.tool = ours ? "ours" : "Google's";
 } else if (args[0] === "apps:list") console.log(JSON.stringify({ status: "success", result: [{ appId: "1:1:web:1" }] }));
 else if (args[0] === "apps:sdkconfig") console.log(JSON.stringify({ status: "success", result: { sdkConfig: { projectId: g.project, apiKey: g.apiKey } } }));
 else if (args[0] === "hosting:sites:list") console.log(JSON.stringify({ status: "success", result: { sites: g.sites.map((s) => ({ name: "projects/1/sites/" + s, defaultUrl: "https://" + s + ".web.app" })) } }));
@@ -82,7 +85,7 @@ if (args.includes("PATCH")) {
   console.log("{}");
 } else console.log(JSON.stringify(g.config));
 save();`,
-  // An old Firebase tool: the script fetches the one that belongs to the tracker.
+  // Fetches the Firebase tool that was tested with the tracker.
   npm: `
 if (refused) no("npm error EINTEGRITY sha512 integrity checksum failed");
 if (args[0] !== "ci" || !args.includes("--ignore-scripts")) no("only the parts named in the lockfile, and none of their scripts");
@@ -229,24 +232,49 @@ test("publishing keeps failing: it gives up and says why", (t) => {
 });
 
 test("another project: it stops before publishing and says what to put in team-config.js", (t) => {
-  const p = pretend({ project: "pantry-of-mine", projects: ["pantry-of-mine"], apiKey: "AIzaOther", cli: "13.0.0" });
+  const p = pretend({ project: "pantry-of-mine", projects: ["pantry-of-mine"], apiKey: "AIzaOther" });
   t.after(p.done);
   const r = p.run();
   assert.equal(r.status, 1);
   assert.match(r.err, /projectId: pantry-of-mine\napiKey: AIzaOther/);
   assert.deepEqual(r.google.deployed, ["firestore:rules,auth"]);
-  assert.match(r.out, /Fetching a newer Firebase tool/);
+});
+
+test("it publishes with the tool that was tested, and checks the fingerprint of every part", (t) => {
+  const p = pretend();
+  t.after(p.done);
+  const r = p.run();
+  assert.equal(r.google.tool, "ours");
   assert.equal(r.google.calls.filter((c) => c.startsWith("npm ")).length, 1);
 });
 
-test("a newer Firebase tool that isn't the expected one is never run", (t) => {
-  const p = pretend({ cli: "13.0.0" });
+test("if the tool that was tested can't sign in there, the one that Google installed is used", (t) => {
+  const p = pretend({ stranger: true });
+  t.after(p.done);
+  const r = p.run();
+  assert.equal(r.status, 0, r.all);
+  assert.equal(r.google.tool, "Google's");
+  assert.match(r.err, /Failed to authenticate/);
+  assert.match(r.out, /this uses the one that Google installed here, version 15\.40\.0/);
+});
+
+test("a tool with a part that isn't the expected one is never run: Google's own is used, or none", (t) => {
+  const p = pretend({ cli: "15.10.0" });
   t.after(p.done);
   p.refuse("--ignore-scripts");
   const r = p.run();
-  assert.equal(r.status, 1);
-  assert.match(r.err, /EINTEGRITY[\s\S]*couldn't fetch the Firebase tool/);
-  assert.deepEqual(r.google.deployed, []);
+  assert.match(r.err, /EINTEGRITY/);
+  assert.equal(r.status, 0, r.all);
+  assert.equal(r.google.tool, "Google's");
+  assert.match(r.out, /All set/);
+
+  const old = pretend({ cli: "15.9.0" });
+  t.after(old.done);
+  old.refuse("--ignore-scripts");
+  const none = old.run();
+  assert.equal(none.status, 1);
+  assert.match(none.err, /couldn't fetch the publishing tool/);
+  assert.deepEqual(none.google.deployed, []);
 });
 
 test("more than one project could be meant: it asks which", (t) => {

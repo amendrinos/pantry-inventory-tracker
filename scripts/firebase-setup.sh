@@ -5,7 +5,8 @@
 #   git clone https://github.com/amendrinos/pantry-inventory-tracker
 #   bash pantry-inventory-tracker/scripts/firebase-setup.sh
 #
-# It deletes nothing, turns on nothing that costs money, and is safe to run again.
+# It deletes no data, turns on nothing that costs money, and is safe to run again. It does replace the
+# project's access rules and sign-in settings, so use a project that has nothing else in it.
 # Run it again after changing firestore.rules, firebase.json or the site itself.
 # docs/SHARING_SETUP.md says what each step is for, and how to do it by hand.
 # To set up another project than the one in team-config.js, add its ID to the end.
@@ -46,16 +47,17 @@ $found"
 fi
 say "Setting up $project as $email. This takes about three minutes."
 
-# The one that Google put on this computer, unless it's too old. Then the one in tools/firebase, where the
-# fingerprint of every part is written down, so a part that somebody tampered with isn't run.
-installed="$(firebase --version 2>/dev/null | tail -n 1 || true)"
-if [[ "$installed" =~ ^[0-9]+\. && "$(printf '15.10.0\n%s\n' "$installed" | sort -V | head -n 1)" == "15.10.0" ]]; then
+# The tool that was tested with this version. The fingerprint of every part is in tools/firebase, so npm refuses
+# a part that somebody tampered with. If it can't be fetched, or can't sign in, the tool that Google keeps on
+# this computer will do.
+say "Fetching the publishing tool. This takes about a minute."
+cli=(tools/firebase/node_modules/.bin/firebase)
+if ! npm ci --ignore-scripts --no-audit --no-fund --prefix tools/firebase || ! "${cli[@]}" apps:list WEB --project "$project" >/dev/null; then
+  installed="$(firebase --version 2>/dev/null | tail -n 1 || true)"
+  [[ "$installed" =~ ^[0-9]+\. && "$(printf '15.10.0\n%s\n' "$installed" | sort -V | head -n 1)" == "15.10.0" ]] \
+    || stop "couldn't fetch the publishing tool. Try again in a few minutes. If it happens again, send Claude a picture of this."
+  say "That didn't work, so this uses the one that Google installed here, version $installed."
   cli=(firebase)
-else
-  say "Fetching a newer Firebase tool. This takes about a minute."
-  npm ci --ignore-scripts --no-audit --no-fund --prefix tools/firebase \
-    || stop "couldn't fetch the Firebase tool, or it isn't the one it should be. Try again in a few minutes. If it happens again, send Claude a picture of this."
-  cli=(tools/firebase/node_modules/.bin/firebase)
 fi
 
 # Calls Google directly for settings that the tools can't change. The sign-in token
@@ -117,8 +119,8 @@ now="$(google GET "$config")" || now="{}"
 is() { node -e 'const c = JSON.parse(fs.readFileSync(0)); let yes; try { yes = Function("c", "home", "site", "return " + process.argv[1])(c, process.argv[2], process.argv[3]) } catch {} process.exit(yes ? 0 : 1)' "$1" "$home/" "$site.web.app" <<<"$now"; }
 if is 'c.notification.sendEmail.callbackUri === home'; then ok "Links in emails open your site"
 else todo "Links in emails: open https://console.firebase.google.com/project/$project/authentication/emails, tap the pencil, then Customize action URL, and enter $home/"; fi
-if is 'c.authorizedDomains.join() === site'; then ok "Sign-in only works for this one address"
-else todo "Sign-in for this one address only: open https://console.firebase.google.com/project/$project/authentication/settings, then Authorized domains, and keep only $site.web.app"; fi
+if is 'c.authorizedDomains.join() === site'; then ok "Google's links can't lead anywhere else"
+else todo "Links to this one address only: open https://console.firebase.google.com/project/$project/authentication/settings, then Authorized domains, and keep only $site.web.app"; fi
 if is 'c.emailPrivacyConfig.enableImprovedEmailPrivacy'; then ok "Signing in doesn't reveal who has an account"
 else todo "Hiding who has an account: open https://console.firebase.google.com/project/$project/authentication/settings, then User actions, and turn on Email enumeration protection"; fi
 if is 'c.passwordPolicyConfig.passwordPolicyEnforcementState === "ENFORCE" && c.passwordPolicyConfig.passwordPolicyVersions[0].customStrengthOptions.minPasswordLength === 30'; then ok "Google refuses any password this site didn't scramble first"
@@ -135,12 +137,12 @@ google PATCH "https://firestore.googleapis.com/v1/projects/$project/databases/(d
   && ok "The database can't be deleted by accident" || todo "Protecting the database from being deleted: paste the same line here again"
 
 say "6 of 6: tying the site's key to this site"
-# The key isn't a secret, and this isn't what protects the data. It stops the key from being used for anything else.
+# The key isn't a secret, and this isn't what protects the data. It keeps other websites from using it, and it opens no other service.
 if gcloud services enable apikeys.googleapis.com --project "$project" --quiet \
   && name="$(gcloud services api-keys lookup "$key" --project "$project" --format='value(name)')" && [[ -n "$name" ]] \
   && gcloud services api-keys update "$name" --project "$project" --quiet --allowed-referrers="$site.web.app,$site.web.app/*" \
     --api-target=service=identitytoolkit.googleapis.com --api-target=service=securetoken.googleapis.com --api-target=service=firestore.googleapis.com >/dev/null; then
-  ok "The site's key only works for this site"
+  ok "Other websites can't use this site's key"
 else
   todo "Tying the key to this site: paste the same line here again. The site works without it"
 fi
