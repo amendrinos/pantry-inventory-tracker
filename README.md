@@ -40,6 +40,8 @@ Many small pantries track stock on paper, in a spreadsheet, or by eye. A 2025 lo
 
 A pantry's records show what is on the shelf, who volunteers and how busy it is. Version 4 was about protecting them.
 
+![Four phone screens: signing in, a coordinator deciding whether to let someone join, typing the code from an authenticator app, and the record of who was given access and when](docs/screenshot-security.png)
+
 - **Nothing about the people served.** There's no field for it, so it can't leak.
 - **Locked before it leaves.** What a team shares is encrypted on each device (AES-256-GCM). Google stores it and can't read it, and neither can whoever runs the site.
 - **Your password never leaves your device.** It is stretched 600,000 times and split in two: a code Google can check, and a key only you have.
@@ -47,7 +49,7 @@ A pantry's records show what is on the shelf, who volunteers and how busy it is.
 - **Removing someone changes the lock,** and they never get the new key.
 - **Breaking into someone's email isn't enough.** It gets a thief the account, but the pantry stays closed until a coordinator lets them in.
 - **Two-step sign-in** for coordinators, passwords of 15 characters or more checked against leaked ones, and sign-ins that run out.
-- **A page that is hard to attack.** No code from anyone else, no cookies or tracking, and a browser policy that refuses anything not on a short list.
+- **A page that is hard to attack.** No scripts from other sites, no cookies or tracking, and a browser policy that refuses whatever isn't on a short list.
 
 **How that was tested.** The attack tests run against Google's own emulators, including tests where the attacker controls the whole database. To check the tests themselves, a script takes each of the 224 conditions out of the access rules, one at a time, and sees whether a test notices. At first 126 of 234 went unnoticed. Now none do. Every day, GitHub also checks that the live site is byte for byte the code you see here.
 
@@ -232,7 +234,7 @@ Claude (Anthropic) wrote this tool from my briefs, and the tool itself uses AI o
 - For v2.1, I asked for an onboarding questionnaire for pantries. Claude chose the questions and built it into the tracker, so the answers do the setup.
 - For v2.2, I decided that a pantry shouldn't be tied to one device, and chose separate sign-ins plus locked data over a simple shared link. Claude proposed the options, then designed, built and tested the sharing.
 - For v3.0, I showed the tracker to a professor, who found it too basic, and asked for it to be much better. Claude decided what was missing: it recorded what happened but didn't help anyone decide what to do. It then designed, built and tested the forecasting, the plan, the bag builder, the nutrition ranks, the new look and the assistant. A separate Claude review of that work found ten problems, such as a pantry that never logs hand-outs losing its shortage list. Each was fixed, with a test that fails without the fix.
-- For v4.0, I asked for the tracker to be made as secure as possible, and to have its own web address. Claude listed twelve weaknesses in v3.0, then designed and built the fixes and wrote attacks to test them. Writing the threat model turned up one more, a leaked-password check that let a password through when the list couldn't be reached. I chose the address, own the Google project, and publish each version myself.
+- For v4.0, I asked for the tracker to be made as secure as possible, and to have its own web address. Claude listed twelve weaknesses in v3.0, then designed and built the fixes and wrote attacks to test them. Writing the threat model turned up two more, such as a leaked-password check that let a password through when the list couldn't be reached. I chose the address, own the Google project, and publish each version myself.
 - Claude also proposed treating use-by and best-by dates differently. Treating every passed date as "throw it out" would waste good food.
 
 **In the tool**
