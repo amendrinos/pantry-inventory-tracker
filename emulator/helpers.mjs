@@ -97,6 +97,8 @@ export async function asker(p, who = "asker") {
   await m.cloud.askToJoin(p.space, m.me, { pub: m.keys.pub, invite: p.invite, log: Vault.newId() });
   return m;
 }
+/** What a coordinator sends to give the pantry its second key, sealed to these people. */
+export const nextKey = async (p, uids, prev = bytes(1)) => ({ at: (await p.lead.cloud.epoch(p.space, 1)).at, prev, boxes: Object.fromEntries(uids.map((uid) => [uid, bytes(1)])), ...p.by() });
 /** The record of someone who is asking, as the coordinator sees it. */
 export const asking = async (p, m) => p.lead.cloud.membership(p.space, m.me.uid);
 /** Someone a coordinator let in. */

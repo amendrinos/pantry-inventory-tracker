@@ -6,6 +6,7 @@ const V = require("../vault.js");
 const EMAIL = "ana@example.org";
 const PASSWORD = "correct horse battery staple";
 const latin = (bytes) => Buffer.from(bytes).toString("latin1");
+const bytes = (n) => crypto.getRandomValues(new Uint8Array(n));
 const bent = (bytes, at = bytes.length - 1) => {
   const b = Uint8Array.from(bytes);
   b[at] ^= 1;
@@ -122,6 +123,26 @@ test("what Google checks an invite by doesn't give the code away", async () => {
   assert.notEqual(id, await V.inviteId(V.newCode()));
   for (const how of ["sha1", "sha256"]) assert.ok(!createHash(how).update(code).digest("base64url").startsWith(id.slice(0, 8)));
   assert.ok(!code.includes(id.slice(0, 5)));
+});
+
+test("the check code stands for one person's key, one invite and one pantry, worked out again with other code", async () => {
+  const [space, uid, code] = [V.newSpace(), "u1", V.newCode()];
+  const [me, other] = [await V.newPerson(), await V.newPerson()];
+  const shown = await V.checkCode(space, uid, code, me.pub);
+  assert.match(shown, /^\d{4} \d{4} \d{4}$/);
+  // Node's own crypto, from docs/SECURITY_DESIGN.md, not from vault.js.
+  const bits = pbkdf2Sync(me.pub, `pantry-inventory-tracker/v2/check/${space}/${uid}/${code}`, 600000, 8, "sha256");
+  assert.equal(shown.replaceAll(" ", ""), String(bits.readBigUInt64BE() % 10n ** 12n).padStart(12, "0"));
+  const others = await Promise.all([V.checkCode(space, uid, code, other.pub), V.checkCode(space, "u2", code, me.pub), V.checkCode(space, uid, V.newCode(), me.pub), V.checkCode(V.newSpace(), uid, code, me.pub)]);
+  assert.equal(new Set([shown, ...others]).size, 5);
+});
+
+test("two pieces kept as one come apart again", () => {
+  for (const [a, b] of [[bytes(0), bytes(3)], [bytes(300), bytes(0)], [bytes(146), bytes(120)]]) {
+    const [x, y] = V.unpair(V.pair(a, b));
+    assert.deepEqual([[...x], [...y]], [[...a], [...b]]);
+  }
+  for (const junk of [bytes(0), bytes(1), Uint8Array.from([255, 255, 1])]) assert.ok(V.unpair(junk).every((x) => x instanceof Uint8Array), "junk gives something that opens nothing, not an error");
 });
 
 test("keys and codes are random, and long enough not to be guessed", () => {

@@ -12,8 +12,9 @@
  *                 (AES-256-GCM). It is sealed to each person separately, and
  *                 replaced when someone is removed.
  *   invite link   Carries a random code Google never sees. It is mixed into the
- *                 first thing sealed to a new person, so swapping someone's
- *                 public key on the server gets an attacker nothing.
+ *                 first thing sealed to a new person.
+ *   check code    Twelve digits a newcomer reads out to the coordinator. They
+ *                 only match if nobody swapped the newcomer's public key.
  *
  * The design and its limits are written up in docs/SECURITY_DESIGN.md.
  */
@@ -45,6 +46,12 @@
     for (const p of parts) (out.set(p, at), (at += p.length));
     return out;
   }
+  /** Two pieces kept as one, and apart again. */
+  const pair = (a, b) => join([a.length >> 8, a.length & 255], a, b);
+  const unpair = (bytes) => {
+    const end = 2 + ((bytes[0] << 8) | bytes[1]);
+    return [bytes.slice(2, end), bytes.slice(end)];
+  };
   const random = (n) => root.crypto.getRandomValues(new Uint8Array(n));
   /** A random key, as text. */
   const newKey = () => toText(random(32));
@@ -74,13 +81,14 @@
   }
 
   // ---------- passwords ----------
+  /** Slow on purpose, so that trying many takes an attacker a long time. */
+  async function stretch(bytes, salt, bits) {
+    const base = await subtle().importKey("raw", bytes, "PBKDF2", false, ["deriveBits"]);
+    return subtle().deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: utf8.encode(`${APP}/${salt}`), iterations: ROUNDS }, base, bits);
+  }
   /** The same password always gives the same two halves: { login, wrap }. `login` is all Google ever gets. */
   async function fromPassword(email, password) {
-    const typed = utf8.encode(tidyPassword(password));
-    const base = await subtle().importKey("raw", typed, "PBKDF2", false, ["deriveBits"]);
-    const salt = utf8.encode(`${APP}/password/${String(email).trim().toLowerCase()}`);
-    const stretched = await subtle().deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: ROUNDS }, base, 256);
-    const both = await material(stretched);
+    const both = await material(await stretch(utf8.encode(tidyPassword(password)), `password/${String(email).trim().toLowerCase()}`, 256));
     return { login: toText(await bitsFrom(both, "login", 256)), wrap: await aesFrom(both, "unlock") };
   }
   /** Accented letters can be typed two ways, and phones add spaces at the end. */
@@ -156,6 +164,17 @@
   }
   /** What the storage service checks an invite by. It can't work out the code in the link from this. */
   const inviteId = async (code) => toText(await bitsFrom(await material(toBytes(code)), "invite", 120));
+  /**
+   * Twelve digits that stand for a newcomer's public key. The newcomer's device
+   * works them out from its own key, and the coordinator's from the key it was
+   * sent. Someone who controls the storage and has the invite link could try
+   * other keys until the digits agree, so each try is made slow.
+   */
+  async function checkCode(space, uid, code, pub) {
+    const bits = new DataView(await stretch(pub, `check/${space}/${uid}/${code}`, 64));
+    const digits = String(bits.getBigUint64(0) % 1000000000000n).padStart(12, "0");
+    return digits.replace(/\d{4}(?=\d)/g, "$& ");
+  }
 
   // ---------- squeezing ----------
   async function drain(stream, max) {
@@ -184,10 +203,10 @@
   const supported = () => !!(root.crypto && root.crypto.subtle && root.CompressionStream && root.DecompressionStream);
 
   return {
-    ROUNDS, newKey, newSpace, newId, newCode, toText, toBytes,
+    ROUNDS, newKey, newSpace, newId, newCode, toText, toBytes, pair, unpair,
     fromPassword, tidyPassword,
     newPerson, wrapPerson, unwrapPerson, settle, ownLock,
     seal, openSeal, openPantry,
-    makeLink, readLink, inviteId, supported,
+    makeLink, readLink, inviteId, checkCode, supported,
   };
 });

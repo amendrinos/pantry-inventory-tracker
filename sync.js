@@ -33,6 +33,19 @@
   const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
   const bare = (o) => Object.assign(Object.create(null), o);
 
+  // ---------- names ----------
+  /** A person's name, without anything that could make it look like something else, such as invisible characters. */
+  const cleanName = (s) => String(s ?? "").replace(/\s+/g, " ").replace(/[\p{Cc}\p{Cf}\p{Co}\p{Cs}]/gu, "").normalize("NFC").trim().slice(0, 40).trim();
+  const plainName = (s) => cleanName(s).normalize("NFKC").toLowerCase();
+  const sameName = (a, b) => plainName(a) === plainName(b);
+  /** Someone's name as the team sees it. People who share one are told apart by the start of their account's number. */
+  function nameIn(doc, id) {
+    if (!has(doc.people, id)) return "";
+    const name = doc.people[id].v;
+    const twin = Object.entries(doc.people).some(([other, p]) => other !== id && sameName(p.v, name));
+    return twin ? `${name} (${id.slice(0, 4)})` : name;
+  }
+
   // ---------- time ----------
 
   /** A sortable stamp: milliseconds, a counter for the same millisecond, and the device. */
@@ -180,7 +193,7 @@
     const entries = (o) => Object.entries(o && typeof o === "object" && !Array.isArray(o) ? o : {}).filter(([k, v]) => k.length <= 40 && k !== "__proto__" && v !== undefined);
     const p = { v: PATCH_VERSION, at: raw.at, items: {}, tx: [], txDel: [], txBack: [], bags: {}, settings: {}, by: String(by || "") };
     if (raw.start) p.start = 1;
-    if (typeof raw.who === "string" && raw.who.trim()) p.who = raw.who.trim().slice(0, 40);
+    if (typeof raw.who === "string" && cleanName(raw.who)) p.who = cleanName(raw.who);
     for (const [id, e] of entries(raw.items)) {
       if (!id || !e || typeof e !== "object") continue;
       const out = {};
@@ -268,7 +281,8 @@
 
   /** Swap account ids for people's names, for files and for when sharing ends. */
   function withNames(transactions, doc) {
-    return transactions.map((t) => (t.by && has(doc.people, t.by) ? { ...t, by: doc.people[t.by].v } : t));
+    const names = new Map(Object.keys(doc.people).map((id) => [id, nameIn(doc, id)]));
+    return transactions.map((t) => (names.has(t.by) ? { ...t, by: names.get(t.by) } : t));
   }
 
   /** Cut a patch into parts of roughly `max` characters each, so a big inventory can be sent in pieces. */
@@ -320,11 +334,12 @@
         deltas,
       };
     }
-    for (const k of ["bags", "settings", "people"]) for (const [id, x] of Object.entries(obj(raw[k]))) if (x && isStamp(x.at)) out[k][id] = { at: x.at, v: x.v ?? null };
+    for (const k of ["bags", "settings"]) for (const [id, x] of Object.entries(obj(raw[k]))) if (x && isStamp(x.at)) out[k][id] = { at: x.at, v: x.v ?? null };
+    for (const [id, x] of Object.entries(obj(raw.people))) if (x && isStamp(x.at) && cleanName(x.v)) out.people[id] = { at: x.at, v: cleanName(x.v) };
     for (const [id, g] of Object.entries(obj(raw.gone))) if (g) out.gone[id] = { del: isStamp(g.del) ? g.del : "", back: isStamp(g.back) ? g.back : "" };
     out.last = isStamp(raw.last) ? raw.last : "";
     return out;
   }
 
-  return { PATCH_VERSION, emptyDoc, cleanDoc, nextStamp, diff, inverse, isNewer, apply, toData, withNames, cleanPatch, split };
+  return { PATCH_VERSION, emptyDoc, cleanDoc, nextStamp, diff, inverse, isNewer, apply, toData, cleanName, sameName, nameIn, withNames, cleanPatch, split };
 });

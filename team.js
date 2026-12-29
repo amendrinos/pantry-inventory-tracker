@@ -16,15 +16,17 @@
   const { CloudError } = Auth;
   const PART = 90000; // characters in one stored change, safely under the limit in firestore.rules
   const TOKEN_SPARE_MS = 5 * 60000;
-  const MAX_NAME = 40;
   const MINUTE = 60000;
   // Kept a little shorter than the limits in firestore.rules, so the app asks before Google refuses.
   const SESSION_MS = 30 * 24 * 60 * MINUTE - 60 * MINUTE;
   const PROOF_MS = 12 * MINUTE;
   const IDLE_MS = 30 * MINUTE;
+  const INVITE_MS = 7 * 24 * 60 * MINUTE;
   const ROLES = ["lead", "member", "waiting"];
+  const NO_KEY = "The pantry's lock was changed, and no copy of the new key was made for you. To get back in, ask a coordinator for a new invite link.";
+  const NO_NAME = "Enter your name, so the team can see who logged what.";
 
-  const cleanName = (s) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_NAME);
+  const { cleanName } = Sync;
   const wrong = (message) => new CloudError("wrong", message);
   const newDevice = () => Array.from(root.crypto.getRandomValues(new Uint8Array(6)), (b) => (b % 36).toString(36)).join("");
 
@@ -44,6 +46,7 @@
       role: space && ROLES.includes(raw.role) ? raw.role : "",
       n: Number.isInteger(raw.n) && raw.n > 0 ? raw.n : 0, // the newest of the pantry's keys seen here
       link: raw.link ? Vault.readLink(`#join=${raw.link.space}${raw.link.code}`) : null,
+      over: raw.over === true, // Google cancelled this sign-in, or it's a month old: hide the inventory until the password is typed
       borrowed: raw.borrowed === true, // a shared computer: sign out when nobody is using it
       used: Number.isFinite(raw.used) ? raw.used : 0,
     };
@@ -100,7 +103,9 @@
     let life = 0; // goes up when this device joins or leaves, so old work stops
     let fails = 0;
     let asked = 0; // people waiting to be let in, for coordinators
-    const status = { state: "idle", message: "", lastChecked: 0, unreadable: 0 };
+    let shown = null; // the last check code that was worked out, because it takes a moment
+    // stale: someone who left still has a copy of the pantry's current key
+    const status = { state: "idle", message: "", lastChecked: 0, unreadable: 0, stale: false };
 
     function load() {
       try {
@@ -123,7 +128,7 @@
       host.changed();
     }
     function keep(changes) {
-      team = { ...(team || { v: 2, uid: "", email: "", confirmed: false, name: "", device: newDevice(), space: "", role: "", n: 0, link: null, borrowed: false, used: 0 }), ...changes };
+      team = { ...(team || { v: 2, uid: "", email: "", confirmed: false, name: "", device: newDevice(), space: "", role: "", n: 0, link: null, over: false, borrowed: false, used: 0 }), ...changes };
       store.saveTeam(team);
     }
     function forgetPantry() {
@@ -137,10 +142,11 @@
       asked = 0;
       status.unreadable = 0;
       status.lastChecked = 0;
+      status.stale = false;
     }
     function forgetPerson() {
       forgetPantry();
-      mine = own = wrapNow = half = null;
+      mine = own = wrapNow = half = shown = null;
       idToken = "";
       tokenUntil = typedAt = 0;
       second = false;
@@ -193,14 +199,27 @@
       if (!(await catchUp())) throw e;
       return fn();
     });
+    /** This sign-in is no good any more. The inventory stays here but isn't shown until the password is typed: see who().over. */
+    function over(message, code) {
+      if (on() && !team.over) {
+        keep({ over: true });
+        host.changed();
+      }
+      return new CloudError("signed-out", message, code);
+    }
     async function token(fresh) {
       if (!idToken || fresh || now() >= tokenUntil) {
         if (!team?.uid) throw new CloudError("signed-out", "Please sign in again.");
         if (mine?.uid !== team.uid) mine = await keychain.get();
         if (mine?.uid !== team.uid || !mine.refreshToken) throw new CloudError("signed-out", "Please sign in again.");
-        await useSession(await orNewer(() => auth.refresh(mine.refreshToken)));
+        await useSession(
+          await orNewer(() => auth.refresh(mine.refreshToken)).catch((e) => {
+            // Google cancels every sign-in when the password changes, and when an account is deleted or switched off.
+            throw e.kind === "signed-out" || e.code === "USER_DISABLED" ? over(e.message, e.code) : e;
+          })
+        );
       }
-      if (now() - typedAt > SESSION_MS) throw new CloudError("signed-out", "It has been a month, so please sign in again.");
+      if (now() - typedAt > SESSION_MS) throw over("It has been a month, so please sign in again.");
       return idToken;
     }
     const who = () => ({ uid: team.uid, email: team.email });
@@ -223,7 +242,7 @@
     async function signUp({ name, email, password, borrowed }) {
       name = cleanName(name);
       email = String(email).trim();
-      if (!name) throw wrong("Enter your name, so the team can see who logged what.");
+      if (!name) throw wrong(NO_NAME);
       await checkNew(password, email);
       const p = await Vault.fromPassword(email, password);
       await arrive(await auth.signUp(email, p.login), p.wrap, { name, borrowed });
@@ -258,13 +277,12 @@
       host.changed();
     }
 
-    /** Signed in: open this person's own key with the password, or make one if they have none. */
+    /** Signed in: get this person's own key, and find out where they belong. */
     async function arrive(s, wrap, { name, borrowed } = {}) {
       const c = Auth.claims(s.idToken);
       if (inPantry() && team.uid !== c.uid) throw wrong(`This device is signed in as ${team.email}. Use that email, or sign out first.`);
-      const before = await keychain.get();
-      const old = before?.uid === c.uid && before.priv ? before : null;
-      const newHere = !old;
+      const kept = await keychain.get();
+      const old = kept?.uid === c.uid && kept.priv ? kept : null;
       if (team?.uid && team.uid !== c.uid) {
         const { link } = team;
         forgetPerson();
@@ -275,105 +293,178 @@
       own = null;
       await useSession(s);
       wrapNow = wrap;
-      const online = await cloud.person(c.uid);
-      let keys = null;
-      if (online) {
-        keys = await Vault.unwrapPerson(wrap, c.uid, online.box, true).catch(() => null);
-        // A password change that was cut short: Google still has the old password.
-        if (!keys && online.was.length) keys = await Vault.unwrapPerson(wrap, c.uid, online.was, true).catch(() => null);
-        if (keys && online.was.length) await cloud.savePerson(c.uid, { box: await Vault.wrapPerson(wrap, c.uid, keys), home: online.home });
+      try {
+        await settle(await ownKeys(old, wrap, name), { newHere: !old, borrowed });
+      } catch (e) {
+        await halfway();
+        throw e;
       }
-      if (keys) {
-        await hold(keys, online.home);
-      } else if (!online || !old || !(await moveKeys(old, online, wrap).catch(() => false))) {
-        // Someone new, or a reset password with no device left that holds the old key.
-        const fresh = await Vault.newPerson();
-        await cloud.savePerson(c.uid, { box: await Vault.wrapPerson(wrap, c.uid, fresh) });
-        await hold(fresh, new Uint8Array(0));
-        if (online?.home.length) host.told("Your password was reset, so your old key can't be opened any more. Ask a coordinator for a new invite link to get back in.", "info");
-      }
-      let home = await myHome();
-      let { link } = team;
-      if (home && link?.space === home.space) {
-        // A link to the pantry they already belong to only matters if they have to ask again.
-        const m = home.root ? await cloud.membership(home.space, c.uid) : null;
-        if (home.root ? inTeam(m) : home.code === link.code) link = null;
-        else if (home.root && m?.role !== "waiting") {
-          await setHome(null);
-          home = null;
-        }
-      }
-      const role = home?.space ? (home.space === team.space && team.role) || (home.root ? "member" : "waiting") : "";
-      keep({ ...(name ? { name } : {}), space: home?.space || "", role, link, borrowed: !!borrowed, used: now() });
-      checked = false;
-      host.changed();
-      if (newHere && home?.root) await cloud.note(home.space, c.uid, "device", Vault.newId()).catch(() => {});
       if (on()) await sync();
     }
+    /** Signing in stopped partway. This device keeps what it had, its old key pair included, and asks for the password again. */
+    async function halfway() {
+      const { link } = team || {};
+      const open = on();
+      idToken = "";
+      tokenUntil = typedAt = 0;
+      wrapNow = null;
+      if (mine?.priv) await keychain.set((mine = { ...mine, refreshToken: "" }));
+      else await keychain.clear();
+      if (!open) {
+        forgetPerson();
+        team = null;
+        store.saveTeam(null);
+        if (link) keep({ link });
+      }
+      host.changed();
+    }
+    /**
+     * This person's key pair: the one saved online if this password opens it, or
+     * else a new one. If the pair changed since this device was last used, and
+     * this device can still open the pantry with the old one, it hands the
+     * pantry's key over to the new one. Returns where the person belongs.
+     */
+    async function ownKeys(old, wrap, name) {
+      const { uid } = team;
+      const online = await cloud.person(uid);
+      const saved = online && (await Vault.unwrapPerson(wrap, uid, online.box, true).catch(() => null));
+      const pair = saved || (await Vault.newPerson());
+      const lock = await Vault.ownLock(pair);
+      let home = saved ? await readHome(lock, online.home) : {};
+      let locked = saved ? online.home : null;
+      let before = {};
+      if (old) {
+        const oldLock = await Vault.ownLock(old);
+        const both = [await readHome(oldLock, online?.home), await readHome(oldLock, old.home)];
+        before = both.find((h) => h.root) || both.find((h) => h.space) || both.find((h) => h.name) || {};
+      }
+      keep({ name: cleanName(name || home.name || before.name || team.name) });
+      if (!home.root && before.root) {
+        try {
+          locked = await handOver(pair, wrap, { space: before.space, root: before.root, name: team.name });
+          await hold(pair, locked);
+          return before;
+        } catch (e) {
+          // No answer isn't the same as no: the old pair may still be the only thing that opens the pantry.
+          if (["offline", "busy", "signed-out"].includes(e.kind)) throw e;
+        }
+      }
+      if (!saved) {
+        locked = await lock.lock("home", { name: team.name });
+        await cloud.savePerson(uid, { box: await Vault.wrapPerson(wrap, uid, pair), home: locked });
+        if (before.code) {
+          // The request to join was for the old key.
+          keep({ link: team.link || { space: before.space, code: before.code } });
+          host.told("Your password changed, and your key with it. Ask to join again, so a coordinator can check the new one.", "info");
+        } else if (online && !on()) {
+          host.told("Your password was reset, so your old key can't be opened any more. If you were on a pantry's team, sign in on a device where the inventory is already open, or ask a coordinator for a new invite link.", "info");
+        }
+      }
+      await hold(pair, locked);
+      return home;
+    }
+    /** Seal the pantry's key to this person's new key pair. Only a device that still holds the old one can. */
+    async function handOver(pair, wrap, home) {
+      const locked = await (await Vault.ownLock(pair)).lock("home", home);
+      const person = { box: await Vault.wrapPerson(wrap, team.uid, pair), home: locked };
+      const r = makeRing(home.space, home.root);
+      await steady(r, async () => cloud.changeKey(home.space, who(), r.n, { pub: pair.pub, sealed: await r.copyFor(team.uid, pair.pub), person, log: Vault.newId() }));
+      ring = null;
+      return locked;
+    }
     /** Keep a key pair on this device, in a form that can be used but not copied. */
-    async function hold(keys, home) {
-      const settled = await Vault.settle(keys);
+    async function hold(pair, home) {
+      const settled = await Vault.settle(pair);
       mine = { ...mine, priv: settled.priv, pub: settled.pub, home };
       own = null;
       await keychain.set(mine);
     }
-    /** Where this person belongs: { space, root } in a pantry, { space, code } while waiting, or null. */
-    async function myHome() {
-      const { home } = await me();
-      if (!home?.length) return null;
-      return (await myLock()).unlock("home", home).catch(() => null);
-    }
-    async function setHome(value, saveOnline = true) {
-      const home = value ? await (await myLock()).lock("home", value) : new Uint8Array(0);
-      if (saveOnline) await cloud.saveHome(team.uid, home);
-      mine = { ...mine, home };
-      await keychain.set(mine);
-      return home;
+    /** `home` says where this person belongs, which another of their devices may have changed. Get this device to match. */
+    async function settle(home, { newHere, borrowed }) {
+      if (on() && !(home.root && home.space === team.space)) {
+        const m = await cloud.membership(team.space, team.uid);
+        if (!inTeam(m)) return outOf(m);
+        if (!home.code) return ended(NO_KEY);
+        keep({ role: "waiting" }); // let in again, after asking from another device
+        await checkIn();
+        home = await myHome();
+      }
+      let { link } = team;
+      let role = "";
+      if (home.root) {
+        const m = on() ? { role: team.role } : await cloud.membership(home.space, team.uid);
+        if (inTeam(m)) {
+          role = m.role;
+          if (link && link.space !== home.space) host.told("You're already on a pantry's team, so that invite link wasn't used. To join another pantry, leave this one first.", "info");
+          link = null;
+        } else {
+          const gone = await isClosed(home.space);
+          await dropHome(home.space);
+          home = {};
+          if (!link) host.told(gone ? "Sharing was turned off for your pantry." : "You're not on that pantry's team any more. To get back in, ask a coordinator for a new invite link.", "info");
+        }
+      } else if (home.code) {
+        role = "waiting";
+        if (link?.code === home.code) link = null;
+      }
+      const space = home.space || "";
+      keep({ space, role, link, n: space === team.space ? team.n : 0, over: false, borrowed: borrowed ?? team.borrowed, used: now() });
+      checked = false;
+      host.changed();
+      if (newHere && home.root) await cloud.note(space, team.uid, "device", Vault.newId()).catch(() => {});
+      return undefined;
     }
 
-    /**
-     * A new password needs the key pair locked again, and the copy on this device
-     * can't be read out to do it. So make a new pair, and hand the pantry's key
-     * over to it. False if this device can't: then a coordinator has to.
+    // ---------- where this person belongs ----------
+    /*
+     * { space, root } on a team, { space, code } while waiting, and nothing but a
+     * name otherwise. It is saved online for their other devices, behind a lock
+     * only this person can open.
      */
-    async function moveKeys(old, online, wrap, wrapOld) {
-      const fresh = await Vault.newPerson();
-      const freshLock = await Vault.ownLock(fresh);
-      const uid = old.uid;
-      const oldLock = await Vault.ownLock(old);
-      let home = null;
-      for (const copy of [old.home, online.home]) if (!home && copy?.length) home = await oldLock.unlock("home", copy).catch(() => null);
-      const person = {
-        box: await Vault.wrapPerson(wrap, uid, fresh),
-        was: wrapOld ? await Vault.wrapPerson(wrapOld, uid, fresh) : null,
-        home: home ? await freshLock.lock("home", home) : null,
-      };
-      if (home?.root) {
-        const { epoch: n } = await cloud.pantry(home.space);
-        const boxes = (await cloud.epoch(home.space, n)).boxes;
-        const label = keyLabel(home.space, n, uid);
-        const key = await Vault.openSeal(old, home.root, label, boxes[uid]);
-        await cloud.changeKey(home.space, { uid }, n, { pub: fresh.pub, sealed: await Vault.seal(fresh.pub, home.root, label, key), person, log: Vault.newId() });
-      } else if (home || wrapOld) {
-        await cloud.savePerson(uid, person);
-      } else return false;
-      await hold(fresh, person.home || new Uint8Array(0));
-      ring = null;
-      return true;
+    const readHome = async (lock, bytes) => (bytes?.length && (await lock.unlock("home", bytes).catch(() => null))) || {};
+    const myHome = async () => readHome(await myLock(), (await me()).home);
+    const lockHome = async (place) => (await myLock()).lock("home", { ...place, name: team.name });
+    async function holdHome(home) {
+      mine = { ...(await me()), home };
+      await keychain.set(mine);
     }
+    async function setHome(place) {
+      const home = await lockHome(place);
+      await cloud.saveHome(team.uid, home);
+      await holdHome(home);
+    }
+    /** This person has no place in that pantry any more. Another of their devices may have joined a new one since: leave that alone. */
+    async function dropHome(space) {
+      const { home } = (await cloud.person(team.uid)) || {};
+      if ((await readHome(await myLock(), home)).space === space) await setHome({});
+    }
+    /** Was sharing turned off for everyone? Only someone who knows the pantry's name can ask. */
+    const isClosed = (space) =>
+      cloud.pantry(space).then(
+        (p) => !!p?.closing,
+        (e) => {
+          if (e.kind === "refused") return false;
+          throw e;
+        }
+      );
+
     async function changePassword(password) {
       needProof();
       await checkNew(password, team.email);
       const p = await Vault.fromPassword(team.email, password);
-      const online = await cloud.person(team.uid);
-      if (!online || !(await moveKeys(await me(), online, p.wrap, wrapNow))) throw new CloudError("problem", "Something went wrong. Your password wasn't changed.");
-      const s = await auth.setLogin(await token(), p.login);
-      wrapNow = p.wrap;
-      const again = await auth.signIn(team.email, p.login).catch(() => s);
-      await useSession(again.pending ? s : again);
-      // The copy locked with the old password was only there in case this was cut short.
-      const now2 = await cloud.person(team.uid);
-      await cloud.savePerson(team.uid, { box: now2.box, home: now2.home }).catch(() => {});
+      const s = await auth.setLogin(await token(), p.login).catch((e) => {
+        if (e.kind !== "offline") throw e;
+        throw new CloudError("offline", "The connection was cut, so your password may or may not have changed. Try again in a moment. If you're asked to sign in and the old one doesn't work, use the new one.");
+      });
+      // From here on only the new password works. What is stored online is still behind the old one, and this device can fix that.
+      try {
+        const again = await auth.signIn(team.email, p.login).catch(() => s);
+        await arrive(again.pending ? s : again, p.wrap);
+      } catch (e) {
+        const message = "Your password was changed, but the connection was cut before your key could follow. Sign in again here, with the new password, before you use another device.";
+        if (on()) set("signed-out", message);
+        throw new CloudError(e.kind || "problem", message);
+      }
       host.changed();
     }
 
@@ -433,7 +524,15 @@
     // ---------- the pantry's keys ----------
     const keyLabel = (space, n, uid) => `key/${space}/${n}/${uid}`;
     const welcomeLabel = (space, uid) => `welcome/${space}/${uid}`;
+    const pubLabel = (uid) => `pub/${uid}`;
     const by = () => ({ by: team.uid, log: Vault.newId() });
+    /**
+     * One person's copy of a pantry key, in two parts: the key sealed to their
+     * public key, and that public key again, locked with the pantry's key. Only
+     * someone on the team can make the second part. So when the key is next
+     * changed, nobody has to take the storage's word for whose public key is whose.
+     */
+    const copyOf = async (space, n, { key, vault }, rootKey, uid, pub) => Vault.pair(await Vault.seal(pub, rootKey, keyLabel(space, n, uid), { key }), await vault.lock(pubLabel(uid), Vault.toText(pub)));
 
     /** Holds the current key and finds older ones when an old change needs them. */
     function makeRing(space, rootKey) {
@@ -447,6 +546,7 @@
         },
         key: () => known.get(r.n).key,
         vault: () => known.get(r.n).vault,
+        copyFor: (uid, pub) => copyOf(space, r.n, known.get(r.n), rootKey, uid, pub),
         /** Ask which key is current, and open this person's copy of it. */
         async refresh() {
           const p = await cloud.pantry(space);
@@ -457,14 +557,14 @@
           if (p.epoch === r.n) return;
           const e = await cloud.epoch(space, p.epoch);
           const box = e?.boxes[team.uid];
-          if (!box) throw new CloudError("no-key", "The pantry's key was just changed. You'll get the new one as soon as a coordinator opens the app.");
+          if (!box) throw new CloudError("no-key", NO_KEY);
           let mineNow;
           try {
-            mineNow = await orNewer(async () => Vault.openSeal(await me(), rootKey, keyLabel(space, p.epoch, team.uid), box));
+            mineNow = await orNewer(async () => Vault.openSeal(await me(), rootKey, keyLabel(space, p.epoch, team.uid), Vault.unpair(box)[0]));
           } catch {
             // Sealed to a newer key pair than the one here, unless the password was typed just now.
-            if (proved()) throw new CloudError("problem", "The copy of this pantry's key that was sent to you doesn't open. Ask a coordinator to remove you and let you in again.");
-            throw new CloudError("signed-out", "Your password was changed on another device. Sign in again here.");
+            if (proved()) throw new CloudError("no-key", NO_KEY);
+            throw over("Your password was changed on another device. Sign in again here.");
           }
           await r.learn(p.epoch, mineNow.key, e.prev);
           r.n = p.epoch;
@@ -484,10 +584,26 @@
       };
       return r;
     }
+    /** Do something with the current key, and again if someone else changed it, or was given it, at that same moment. */
+    async function steady(r, step) {
+      for (let tries = 1; ; tries++) {
+        await r.refresh();
+        const { n } = r;
+        try {
+          return await step();
+        } catch (e) {
+          if (tries === 3 || !(e instanceof CloudError)) throw e;
+          if (["FAILED_PRECONDITION", "ALREADY_EXISTS", "ABORTED"].includes(e.code)) continue;
+          if (e.kind !== "refused") throw e;
+          await r.refresh();
+          if (r.n === n) throw e;
+        }
+      }
+    }
     async function keys() {
       if (ring) return ring;
       const home = await myHome();
-      if (!home?.root || home.space !== team.space) throw new CloudError("signed-out", "Please sign in again.");
+      if (!home.root || home.space !== team.space) throw new CloudError("signed-out", "Please sign in again.");
       const r = makeRing(home.space, home.root);
       await r.refresh();
       ring = r;
@@ -505,20 +621,28 @@
     // ---------- starting and joining ----------
     const parts = (patch) => Sync.split(patch, PART).map((p) => ({ id: Vault.newId(), patch: p }));
 
+    /** Usually known from signing up. Not after a password reset on a device that never knew it. */
+    function needName(typed) {
+      const name = cleanName(typed ?? team.name);
+      if (!name) throw wrong(NO_NAME);
+      if (name !== team.name) keep({ name });
+    }
+
     /** Share this device's inventory. This person becomes the coordinator. */
-    async function start(data) {
+    async function start(data, name) {
+      needName(name);
       if (!(await checkConfirmed())) throw wrong("Open the link in the confirmation email first, then try again.");
       const { pub } = await me();
       const space = Vault.newSpace();
       const r = makeRing(space, Vault.newKey());
       await r.learn(1, Vault.newKey());
       r.n = 1;
-      const home = await (await myLock()).lock("home", { space, root: r.root });
+      const home = await lockHome({ space, root: r.root });
       try {
         await cloud.startPantry(space, who(), {
           pub,
           name: await lockName(r, team.name),
-          sealed: await Vault.seal(pub, r.root, keyLabel(space, 1, team.uid), { key: r.key() }),
+          sealed: await r.copyFor(team.uid, pub),
           home,
           log: Vault.newId(),
         });
@@ -526,8 +650,7 @@
         if (e.kind !== "refused") throw e;
         throw new CloudError("refused", `${team.email} isn't approved to start sharing yet. Ask the person who gave you this tracker to approve that email, then try again.`);
       }
-      mine = { ...mine, home };
-      await keychain.set(mine);
+      await holdHome(home);
       const patch = Sync.diff(S.emptyData(), data) || { v: Sync.PATCH_VERSION, items: {}, tx: [], txDel: [], txBack: [], bags: {}, settings: {} };
       patch.at = Sync.nextStamp("", now(), team.device);
       patch.by = team.uid;
@@ -542,7 +665,7 @@
       keep({ space, role: "lead", n: 1, link: null });
       if (!host.save(Sync.toData(made.doc, made.transactions, data.settings), { doc: made.doc, outbox, cursor: "", skew: 0 }, "remote")) {
         await cloud.erase(space, team.uid).catch(() => {});
-        await setHome(null).catch(() => {});
+        await setHome({}).catch(() => {});
         forgetPantry();
         keep({ space: "", role: "", n: 0 });
         throw new CloudError("full", "This browser's storage is full, so sharing couldn't start.");
@@ -569,27 +692,43 @@
     }
 
     /** Ask to join the pantry in the remembered link. A coordinator has to say yes. */
-    async function ask() {
+    async function ask(name) {
       const { link } = team;
       if (!link) throw wrong("Open an invite link first.");
+      needName(name);
       if (!(await checkConfirmed())) throw wrong("Open the link in the confirmation email first, then try again.");
+      // Another of this person's devices may have joined a team, or asked to, since this one last looked.
+      const there = await readHome(await myLock(), (await cloud.person(team.uid))?.home);
+      if (there.root && inTeam(await cloud.membership(there.space, team.uid))) {
+        keep({ link: null });
+        host.changed();
+        throw wrong("You're already on a pantry's team. Sign out and in again to open it here, or leave it first if you want to join another one.");
+      }
+      if (there.code && there.space !== link.space) await cloud.leave(there.space, team.uid);
       const { pub } = await me();
-      const value = { space: link.space, code: link.code };
-      const home = await (await myLock()).lock("home", value);
+      const home = await lockHome({ space: link.space, code: link.code });
       try {
         await cloud.askToJoin(link.space, who(), { pub, invite: await Vault.inviteId(link.code), home, log: Vault.newId() });
       } catch (e) {
         if (e.kind !== "refused") throw e;
         throw wrong("This invite has expired or was cancelled. Ask your coordinator for a new link.");
       }
-      mine = { ...mine, home };
-      await keychain.set(mine);
+      await holdHome(home);
       keep({ space: link.space, role: "waiting", n: 0, link: null });
       host.changed();
     }
+    /** What to read out to the coordinator while waiting. Always the same for one request. */
+    async function checkCode() {
+      const { space, code } = await myHome();
+      if (!code) throw new CloudError("signed-out", "Please sign in again.");
+      const { pub } = await me();
+      const what = [space, code, Vault.toText(pub)].join();
+      if (shown?.what !== what) shown = { what, code: await Vault.checkCode(space, team.uid, code, pub) };
+      return shown.code;
+    }
     async function takeBack() {
       await cloud.leave(team.space, team.uid);
-      await setHome(null);
+      await dropHome(team.space);
       keep({ space: "", role: "" });
       host.changed();
     }
@@ -599,21 +738,19 @@
       const { space } = team;
       const m = await cloud.membership(space, team.uid);
       if (m?.role === "waiting") return false;
-      if (!m || m.role === "removed") {
-        await setHome(null);
+      if (!inTeam(m)) {
+        await dropHome(space);
         keep({ space: "", role: "" });
         host.told("Your request to join wasn't approved. If that's a mistake, ask your coordinator for a new invite link.", "info");
         host.changed();
         return false;
       }
       let home = await myHome();
-      if (!home?.root) {
+      if (!home.root) {
         // Another of this person's devices may have been let in first.
-        const online = await cloud.person(team.uid);
-        mine = { ...mine, home: online?.home || new Uint8Array(0) };
-        await keychain.set(mine);
+        await holdHome((await cloud.person(team.uid))?.home || new Uint8Array(0));
         home = await myHome();
-        if (!home) throw new CloudError("signed-out", "Please sign in again.");
+        if (home.space !== space) throw new CloudError("signed-out", "Please sign in again.");
       }
       if (!home.root) {
         let welcome;
@@ -634,21 +771,30 @@
     async function enter(progress) {
       if (team.role === "waiting" && !(await checkIn())) return;
       const { space } = team;
-      const m = await cloud.membership(space, team.uid);
-      if (!m || m.role === "removed") {
-        await setHome(null).catch(() => {});
+      const out = async () => {
+        await dropHome(space).catch(() => {});
         keep({ space: "", role: "" });
         host.changed();
-        throw wrong("You're not on that pantry's team any more. Ask a coordinator for a new invite link.");
-      }
-      if (m.role === "waiting") {
+      };
+      const m = await cloud.membership(space, team.uid);
+      if (m?.role === "waiting") {
         keep({ role: "waiting" });
         host.changed();
         return;
       }
-      const r = await keys();
+      if (!inTeam(m)) {
+        await out();
+        throw wrong("You're not on that pantry's team any more. Ask a coordinator for a new invite link.");
+      }
+      let r;
+      try {
+        r = await keys();
+      } catch (e) {
+        if (e.kind === "no-key") await out();
+        throw e;
+      }
       const saved = await readName(r, m);
-      const name = saved || team.name || cleanName(team.email.split("@")[0]);
+      const name = saved || team.name || "Team member";
       if (!saved || m.welcome.length) await cloud.saveName(space, team.uid, await lockName(r, name), r.n);
       const found = await fetchAll(r, "", progress);
       const made = Sync.apply(Sync.emptyDoc(), [], found.patches);
@@ -802,23 +948,31 @@
     const inTeam = (m) => m?.role === "lead" || m?.role === "member";
     /** This person has no place in the pantry any more, or has to be let in again. */
     async function outOf(m) {
-      if (!m) return ended();
-      if (m.role === "waiting") return clearDevice("You asked to join again from another device, so this one was signed out. Sign in here again once you've been let in.");
-      return clearDevice("You're no longer on this pantry's team, so its inventory was cleared from this device.");
+      if (m?.role === "waiting") return clearDevice("You asked to join again from another device, so this one was signed out. Sign in here again once you've been let in.");
+      if (m) return clearDevice("You're no longer on this pantry's team, so its inventory was cleared from this device.");
+      // No record of them at all: either sharing was turned off, or they left.
+      if (await isClosed(team.space)) return ended();
+      return clearDevice("You left this pantry's team on another device, so its inventory was cleared from this one too.");
     }
 
     async function failed(e, mineLife) {
       if (life !== mineLife || !on()) return;
       fails += 1;
       const kind = e instanceof CloudError ? e.kind : "problem";
-      if (kind === "ended") return ended();
-      if (kind === "refused") {
-        // Either this person was removed, or something is wrong with one change.
-        const m = await cloud.membership(team.space, team.uid).catch(() => undefined);
-        if (life !== mineLife) return;
-        if (m !== undefined && !inTeam(m)) return outOf(m);
+      try {
+        if (kind === "ended") return void (await ended());
+        if (kind === "no-key") return void (await ended(NO_KEY));
+        if (kind === "refused") {
+          // Either this person was removed, or something is wrong with one change.
+          const m = await cloud.membership(team.space, team.uid);
+          if (life !== mineLife) return;
+          if (!inTeam(m)) return void (await outOf(m));
+        }
+      } catch {
+        // No answer to that either. It is asked again the next time.
+        if (life !== mineLife || !on()) return;
       }
-      set(["offline", "busy", "signed-out", "update", "full", "no-key"].includes(kind) ? kind : "problem", kind === "problem" && !(e instanceof CloudError) ? "Something went wrong while checking for changes." : e.message);
+      set(["offline", "busy", "signed-out", "update", "full"].includes(kind) ? kind : "problem", kind === "problem" && !(e instanceof CloudError) ? "Something went wrong while checking for changes." : e.message);
     }
 
     /** Send what is waiting and fetch what is new. Safe to call as often as you like. */
@@ -850,14 +1004,17 @@
       host.replaced(empty);
       host.told(message, "info");
     }
-    /** Sharing was turned off. This device keeps its copy and carries on alone. */
-    async function ended(message) {
-      const shared = host.shared();
-      const data = { ...host.data(), transactions: Sync.withNames(host.data().transactions, shared.doc) };
-      await setHome(null).catch(() => {});
+    /** Sharing ended, for everyone or only here. This device keeps its copy and carries on alone, unless it's a shared computer. */
+    async function ended(why = "Sharing was turned off for this pantry.") {
+      await dropHome(team.space).catch(() => {});
+      if (team.borrowed) return clearDevice(`${why} This is a shared computer, so the inventory was cleared from it.`);
+      return carryOn(`${why} This device keeps its own copy of the inventory from now on.`);
+    }
+    async function carryOn(message) {
+      const data = { ...host.data(), transactions: Sync.withNames(host.data().transactions, host.shared().doc) };
       await signedOut();
       host.save(data, null, "remote");
-      host.told(message || "Sharing was turned off for this pantry. This device keeps its own copy of the inventory from now on.", "info");
+      host.told(message, "info");
     }
     async function allSent() {
       await sync();
@@ -880,7 +1037,7 @@
         throw wrong("You're the only coordinator. Make someone else a coordinator first, or turn sharing off for everyone.");
       }
       await cloud.leave(team.space, team.uid, Vault.newId());
-      await setHome(null).catch(() => {});
+      await dropHome(team.space).catch(() => {});
       if (alsoAccount) await dropAccount();
       await clearDevice("You left the pantry's team, and its inventory was cleared from this device.");
     }
@@ -898,15 +1055,27 @@
       needProof();
       await allSent();
       await cloud.erase(team.space, team.uid);
-      await ended("Sharing is off, and the online copy was deleted. Every device keeps the inventory it had.");
+      await dropHome(team.space).catch(() => {});
+      // Even on a shared computer the copy stays here, because it could be the last one.
+      await carryOn(
+        team.borrowed
+          ? "Sharing is off, and the online copy was deleted. This computer still has a copy of the inventory. Save a backup in Settings, then erase it here if other people use this computer."
+          : "Sharing is off, and the online copy was deleted. Every device keeps the inventory it had, except shared computers."
+      );
     }
 
     // ---------- the team ----------
     async function people() {
       const r = await keys();
+      await r.refresh();
       const list = await cloud.people(team.space);
+      const { boxes } = await cloud.epoch(team.space, r.n);
       const out = [];
-      for (const m of list) out.push({ uid: m.uid, role: m.role, email: m.email, since: m.since, me: m.uid === team.uid, name: await readName(r, m) });
+      for (const m of list) {
+        // unsure: nobody on the team has vouched for the public key in their record, so they won't be given the next key.
+        const unsure = inTeam(m) && !(await vouchedFor(r, m, boxes[m.uid]));
+        out.push({ uid: m.uid, role: m.role, email: m.email, since: m.since, me: m.uid === team.uid, name: await readName(r, m), unsure });
+      }
       countWaiting(list.filter((m) => m.role === "waiting").length);
       const rank = { waiting: 0, lead: 1, member: 2, removed: 3 };
       return out.sort((a, b) => rank[a.role] - rank[b.role] || (a.name || a.email).localeCompare(b.name || b.email));
@@ -925,20 +1094,31 @@
       countWaiting(n);
       return n;
     }
-    /** Let someone in: hand them the pantry's key, sealed so that only they can open it. */
-    async function approve(uid) {
+    /**
+     * Let someone in: hand them the pantry's key, sealed so that only they can open it. `typed` is the code on
+     * their screen, which they read out. It proves that the public key the storage has for them is really theirs.
+     */
+    async function approve(uid, typed) {
       needProof();
+      const digits = String(typed ?? "").replace(/\D/g, "");
+      if (digits.length !== 12) throw wrong("Ask them for the 12 digits on their screen, and type them here.");
+      const { space } = team;
       const r = await keys();
-      await r.refresh();
-      const m = (await cloud.people(team.space, "waiting")).find((x) => x.uid === uid);
-      if (!m) throw wrong("That request was taken back.");
-      const i = await cloud.invite(team.space);
-      if (!i.id || m.invite !== i.id) throw wrong(`${m.email} asked with an older invite. Send them the current link, and ask them to open it.`);
-      const code = await (await r.at(i.k)).unlock("invite", i.code);
-      await cloud.approve(team.space, uid, r.n, {
-        welcome: await Vault.seal(m.pub, code, welcomeLabel(team.space, uid), { root: r.root }),
-        sealed: await Vault.seal(m.pub, r.root, keyLabel(team.space, r.n, uid), { key: r.key() }),
-        ...by(),
+      await steady(r, async () => {
+        const m = (await cloud.people(space, "waiting")).find((x) => x.uid === uid);
+        if (!m) throw wrong("That request was taken back.");
+        const i = await openInvite(r);
+        if (m.invite !== i.id) throw wrong(`${m.email} asked with an older invite. Send them the current link, and ask them to open it.`);
+        // Someone may ask on the last day, so allow as long again for an answer.
+        if (Math.max(now(), clock()) > i.until + INVITE_MS) throw wrong("That invite link ran out. Make a new one, and ask them to open it. If the link is new, check the date on this device.");
+        if ((await Vault.checkCode(space, uid, i.code, m.pub)).replace(/ /g, "") !== digits) {
+          throw wrong("That doesn't match. Check each digit with them. If it still doesn't match, don't let them in: someone may be getting in between.");
+        }
+        await cloud.approve(space, m, r.n, {
+          welcome: await Vault.seal(m.pub, i.code, welcomeLabel(space, uid), { root: r.root }),
+          sealed: await r.copyFor(uid, m.pub),
+          ...by(),
+        });
       });
       asked = Math.max(0, asked - 1);
       host.changed();
@@ -949,32 +1129,56 @@
       asked = Math.max(0, asked - 1);
       host.changed();
     }
-    /** Make the pantry's next key and seal it to everyone in `list`. */
-    async function nextKey(r, list) {
+    /** Someone's public key, if a teammate vouched for it when it was last sealed to: see copyOf(). */
+    async function vouchedFor(r, m, box) {
+      if (m.uid === team.uid) return (await me()).pub;
+      try {
+        return (await r.vault().unlock(pubLabel(m.uid), Vault.unpair(box)[1])) === Vault.toText(m.pub) ? m.pub : null;
+      } catch {
+        return null;
+      }
+    }
+    /** Make the pantry's next key, and a copy for everyone on the team who can safely be given one. */
+    async function nextKey(r, without) {
+      // Read in this order. Whoever is let in after this changes these copies, and then the storage refuses: see steady().
+      const { boxes, at } = await cloud.epoch(team.space, r.n);
+      const list = (await cloud.people(team.space)).filter((m) => inTeam(m) && m.uid !== without);
       const n = r.n + 1;
       const key = Vault.newKey();
-      const boxes = {};
-      for (const m of list) boxes[m.uid] = await Vault.seal(m.pub, r.root, keyLabel(team.space, n, m.uid), { key });
-      const prev = await (await Vault.openPantry(team.space, n, key)).lock("prev", r.key());
-      return { n, prev, boxes };
+      const next = { key, vault: await Vault.openPantry(team.space, n, key) };
+      const copies = {};
+      for (const m of list) {
+        const pub = await vouchedFor(r, m, boxes[m.uid]);
+        if (pub) copies[m.uid] = await copyOf(team.space, n, next, r.root, m.uid, pub);
+      }
+      return { at, prev: await next.vault.lock("prev", r.key()), boxes: copies };
     }
     /** Take someone off the team. The pantry gets a new key, which they never receive. */
     async function remove(uid) {
       needProof();
       const r = await keys();
+      await steady(r, async () => cloud.remove(team.space, uid, r.n + 1, { ...(await nextKey(r, uid)), ...by() }));
+      await relocked(r);
+    }
+    /** Give the pantry a new key, because someone who left still has the one before. */
+    async function changeLock() {
+      needProof();
+      const r = await keys();
+      await steady(r, async () => cloud.newKey(team.space, r.n + 1, { ...(await nextKey(r)), ...by() }));
+      await relocked(r);
+    }
+    async function relocked(r) {
       await r.refresh();
-      const list = (await cloud.people(team.space)).filter((m) => inTeam(m) && m.uid !== uid);
-      const { n, prev, boxes } = await nextKey(r, list);
-      await cloud.remove(team.space, uid, n, { prev, boxes, ...by() });
-      await r.refresh();
+      status.stale = false;
+      host.changed();
     }
     async function setRole(uid, role) {
       needProof();
       await cloud.setRole(team.space, uid, role, by());
     }
     /**
-     * Run by coordinators' devices when they open the app. Makes sure everyone on
-     * the team has the current key, and that nobody who left still does.
+     * Run by coordinators' devices when they open the app. If someone left, they still have a copy of the
+     * pantry's key, so it is changed: at once if the password was typed just now, or else when it next is.
      */
     async function mend(r) {
       if (team.role !== "lead" || (r.two && !second)) return;
@@ -983,29 +1187,33 @@
         r.two = true;
       }
       const list = await cloud.people(team.space);
-      asked = list.filter((m) => m.role === "waiting").length;
-      const active = list.filter(inTeam);
+      countWaiting(list.filter((m) => m.role === "waiting").length);
       const { boxes } = await cloud.epoch(team.space, r.n);
-      if (Object.keys(boxes).some((uid) => !active.some((m) => m.uid === uid))) {
-        const { n, prev, boxes: next } = await nextKey(r, active);
-        await cloud.newKey(team.space, n, { prev, boxes: next, ...by() });
-        await r.refresh();
-      } else {
-        for (const m of active) if (!boxes[m.uid]) await cloud.giveKey(team.space, r.n, m.uid, await Vault.seal(m.pub, r.root, keyLabel(team.space, r.n, m.uid), { key: r.key() }));
+      const stale = Object.keys(boxes).some((uid) => !list.some((m) => m.uid === uid && inTeam(m)));
+      if (stale !== status.stale) {
+        status.stale = stale;
+        host.changed();
       }
+      if (stale && proved()) await changeLock();
+    }
+    /** The open invite, as the coordinator who made it locked it: { id, code, until }. The storage can't change when it ends. */
+    async function openInvite(r) {
+      const i = await cloud.invite(team.space);
+      if (!i.id) return { id: "none", code: "", until: 0 };
+      const { code, until } = await (await r.at(i.k)).unlock("invite", i.code);
+      return { id: i.id, code, until };
     }
     /** The open invite as { link, until }, with link "" if there is none. */
     async function invite(page) {
-      const r = await keys();
-      const i = await cloud.invite(team.space);
-      if (!i.id || i.until < now()) return { link: "", until: 0 };
-      return { link: Vault.makeLink(page, team.space, await (await r.at(i.k)).unlock("invite", i.code)), until: i.until };
+      const { code, until } = await openInvite(await keys());
+      return until > clock() ? { link: Vault.makeLink(page, team.space, code), until } : { link: "", until: 0 };
     }
     async function newInvite(page) {
       const r = await keys();
       await r.refresh();
       const code = Vault.newCode();
-      const until = await cloud.setInvite(team.space, { id: await Vault.inviteId(code), code: await r.vault().lock("invite", code), k: r.n }, by());
+      const until = clock() + INVITE_MS;
+      await cloud.setInvite(team.space, { id: await Vault.inviteId(code), code: await r.vault().lock("invite", { code, until }), k: r.n, until }, by());
       return { link: Vault.makeLink(page, team.space, code), until };
     }
     const cancelInvite = () => cloud.setInvite(team.space, null, by());
@@ -1014,16 +1222,21 @@
       const list = await people();
       const name = (uid) => {
         const p = list.find((x) => x.uid === uid);
-        return p ? p.name || p.email : "Someone who left";
+        if (!p) return "Someone who left";
+        const twin = p.name && list.some((x) => x !== p && Sync.sameName(x.name, p.name));
+        return twin ? `${p.name} (${p.email})` : p.name || p.email;
       };
       return (await cloud.log(team.space)).map((e) => ({ t: e.t, act: e.act, by: name(e.by), who: name(e.who), self: e.by === e.who }));
     }
     async function rename(name) {
       name = cleanName(name);
       if (!name) throw wrong("Enter a name.");
+      const others = Object.entries(host.shared().doc.people).filter(([uid]) => uid !== team.uid);
+      if (others.some(([, p]) => Sync.sameName(p.v, name))) throw wrong("A teammate already uses that name. Add your last name or an initial, so the history shows who did what.");
       const r = await keys();
       await cloud.saveName(team.space, team.uid, await lockName(r, name), r.n);
       keep({ name });
+      await setHome({ space: team.space, root: r.root }).catch(() => {}); // for this person's next device
       const packed = pack({ v: Sync.PATCH_VERSION, items: {}, tx: [], txDel: [], txBack: [], bags: {}, settings: {} }, host.data());
       host.save(packed.data, packed.shared, "remote");
       await sync();
@@ -1053,11 +1266,11 @@
         team
           ? {
               uid: team.uid, email: team.email, name: team.name, confirmed: team.confirmed, borrowed: team.borrowed,
-              role: team.role, link: !!team.link, closed: inPantry() && !on(), second, mustSecond: !!ring?.two,
+              role: team.role, link: !!team.link, closed: inPantry() && !on(), over: on() && team.over, second, mustSecond: !!ring?.two,
             }
           : null,
       needsCode: () => !!half,
-      nameOf: (id) => (!id ? "" : (host.shared()?.doc.people[id]?.v ?? (/^[A-Za-z0-9]{20,}$/.test(id) ? "" : id))),
+      nameOf: (id) => (!id ? "" : (host.shared() && Sync.nameIn(host.shared().doc, id)) || (/^[A-Za-z0-9]{20,}$/.test(id) ? "" : id)),
       /** History with people's names in place of account ids, for files. */
       named: (transactions) => (host.shared() ? Sync.withNames(transactions, host.shared().doc) : transactions),
       holding: () => !!held?.patches.length,
@@ -1086,9 +1299,9 @@
       resetPassword: (email) => auth.sendReset(String(email).trim()),
       readEmailLink, useEmailLink, finishReset,
       startSecond, finishSecond, dropSecond,
-      start, openLink, dropLink, ask, takeBack, checkIn, enter, leave, stopForAll,
+      start, openLink, dropLink, ask, checkCode, takeBack, checkIn, enter, leave, stopForAll,
       record, recordUndo, sync, release: takeIn,
-      people, countAsked, approve, turnAway, remove, setRole, invite, newInvite, cancelInvite, rename, history,
+      people, countAsked, approve, turnAway, remove, setRole, changeLock, invite, newInvite, cancelInvite, rename, history,
       touch, unused,
     };
   }

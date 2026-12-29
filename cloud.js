@@ -19,7 +19,6 @@
   const PAGE = 100;
   const PEOPLE = 200;
   const LOG = 100;
-  const INVITE_DAYS = 7;
   // The rules look something up for each thing deleted, and Google allows 20 look-ups in one go.
   const ERASE = 18;
   const NOTHING = new Uint8Array(0);
@@ -66,9 +65,11 @@
       throw new CloudError("refused", "The online storage refused this.", code);
     }
     const commit = (writes) => call(":commit", { writes });
+    /** One document's fields, and `at`, which says exactly which version of it this was. Null if there is none. */
     async function get(path) {
       try {
-        return (await call(path)).fields || {};
+        const d = await call(path);
+        return { f: d.fields || {}, at: d.updateTime };
       } catch (e) {
         if (e.kind === "missing") return null;
         throw e;
@@ -81,7 +82,10 @@
 
     // ----- single steps, put together below so that either all of them happen or none -----
     const make = (name, fields) => ({ update: { name, fields }, currentDocument: { exists: false } });
-    const edit = (name, fields, paths) => ({ update: { name, fields }, updateMask: { fieldPaths: paths || Object.keys(fields) }, currentDocument: { exists: true } });
+    /** With `at`, only if nobody has changed it since it was read. */
+    const edit = (name, fields, { paths, at } = {}) => ({ update: { name, fields }, updateMask: { fieldPaths: paths || Object.keys(fields) }, currentDocument: at ? { updateTime: at } : { exists: true } });
+    /** Changes nothing itself, and stops the whole step if this was changed since it was read. */
+    const same = (name, at) => ({ verify: name, currentDocument: { updateTime: at } });
     const wipe = (name) => ({ delete: name });
     /** An entry in the access log. The time is the server's. */
     const note = (space, id, by, act, who) => ({
@@ -89,7 +93,7 @@
       updateTransforms: [{ fieldPath: "t", setToServerValue: "REQUEST_TIME" }],
       currentDocument: { exists: false },
     });
-    const personFields = (p) => ({ box: blob(p.box), was: blob(p.was || NOTHING), home: blob(p.home || NOTHING) });
+    const personFields = (p) => ({ box: blob(p.box), home: blob(p.home || NOTHING) });
     const memberFields = (me, m) => ({
       role: text(m.role),
       email: text(me.email),
@@ -102,9 +106,15 @@
     });
     const inviteFields = (i) => ({ id: text(i.id), until: when(i.until), code: blob(i.code || NOTHING), k: num(i.k || 0) });
     const closed = { id: "", until: 0 };
-    const box = (space, n, uid, sealed) => edit(epoch(space, n), { boxes: map({ [uid]: sealed }) }, ["boxes.`" + uid + "`"]);
+    const box = (space, n, uid, sealed) => edit(epoch(space, n), { boxes: map({ [uid]: sealed }) }, { paths: ["boxes.`" + uid + "`"] });
+    /** The pantry's next key. Stops if anyone was given the last one, or a new copy of it, since `at`. */
+    const nextEpoch = (space, n, { at, prev, boxes }) => [
+      same(epoch(space, n - 1), at),
+      edit(pantry(space), { epoch: num(n) }),
+      make(epoch(space, n), { prev: blob(prev), boxes: map(boxes) }),
+    ];
 
-    const readMember = (uid, f, since) => ({
+    const readMember = (uid, f, at, since) => ({
       uid,
       role: f.role?.stringValue || "",
       email: f.email?.stringValue || "",
@@ -113,15 +123,16 @@
       name: readBlob(f.name),
       k: Number(f.k?.integerValue || 0),
       welcome: readBlob(f.welcome),
+      at,
       since: since || "",
     });
 
     return {
       // ----- one person's own key -----
-      /** { box, was, home }, or null for someone who has none yet. */
+      /** { box, home }, or null for someone who has none yet. */
       async person(uid) {
-        const f = await get(`/people/${uid}`);
-        return f && { box: readBlob(f.box), was: readBlob(f.was), home: readBlob(f.home) };
+        const d = await get(`/people/${uid}`);
+        return d && { box: readBlob(d.f.box), home: readBlob(d.f.home) };
       },
       savePerson: (uid, p) => commit([{ update: { name: person(uid), fields: personFields(p) } }]),
       saveHome: (uid, home) => commit([edit(person(uid), { home: blob(home) })]),
@@ -146,12 +157,12 @@
         ]),
       /** This person's place in the pantry, or null if they have none. */
       async membership(space, uid) {
-        const f = await get(`/pantries/${space}/members/${uid}`);
-        return f && readMember(uid, f);
+        const d = await get(`/pantries/${space}/members/${uid}`);
+        return d && readMember(uid, d.f, d.at);
       },
       /** Save your own name, and clear the welcome once it has been used. */
       saveName: (space, uid, name, k) => commit([edit(member(space, uid), { name: blob(name), k: num(k), welcome: blob(NOTHING) })]),
-      /** After a password reset: a new key pair, with the pantry's key sealed to it again. */
+      /** With a new password: a new key pair, with the pantry's key sealed to it again. */
       changeKey: (space, me, n, { pub, sealed, person: p, log }) =>
         commit([
           { update: { name: person(me.uid), fields: personFields(p) } },
@@ -164,49 +175,44 @@
       // ----- the pantry and its keys -----
       /** { epoch, two, closing }, or null if it's gone. */
       async pantry(space) {
-        const f = await get(`/pantries/${space}`);
-        return f && { epoch: Number(f.epoch?.integerValue || 0), two: f.two?.booleanValue === true, closing: f.closing?.stringValue || "" };
+        const d = await get(`/pantries/${space}`);
+        return d && { epoch: Number(d.f.epoch?.integerValue || 0), two: d.f.two?.booleanValue === true, closing: d.f.closing?.stringValue || "" };
       },
-      /** { prev, boxes: { uid: bytes } } for one of the pantry's keys. */
+      /** { prev, boxes: { uid: bytes }, at } for one of the pantry's keys. */
       async epoch(space, n) {
-        const f = await get(`/pantries/${space}/epochs/${n}`);
-        return f && { prev: readBlob(f.prev), boxes: Object.fromEntries(Object.entries(f.boxes?.mapValue?.fields || {}).map(([k, v]) => [k, readBlob(v)])) };
+        const d = await get(`/pantries/${space}/epochs/${n}`);
+        return d && { prev: readBlob(d.f.prev), boxes: Object.fromEntries(Object.entries(d.f.boxes?.mapValue?.fields || {}).map(([k, v]) => [k, readBlob(v)])), at: d.at };
       },
-      giveKey: (space, n, uid, sealed) => commit([box(space, n, uid, sealed)]),
       /** Swap the pantry's key. `boxes` holds the new one, sealed to everyone who should have it. */
-      newKey: (space, n, { prev, boxes, by, log }) =>
-        commit([edit(pantry(space), { epoch: num(n) }), make(epoch(space, n), { prev: blob(prev), boxes: map(boxes) }), note(space, log, by, "rotate")]),
+      newKey: (space, n, { by, log, ...next }) => commit([...nextEpoch(space, n, next), note(space, log, by, "rotate")]),
 
       // ----- for coordinators -----
       /** Everyone, or only those with one role. */
       async people(space, role) {
         const rows = await list(space, "members", PEOPLE, role && { where: { fieldFilter: { field: { fieldPath: "role" }, op: "EQUAL", value: text(role) } } });
-        return found(rows).map((d) => readMember(lastPart(d.name), d.fields || {}, d.createTime));
+        return found(rows).map((d) => readMember(lastPart(d.name), d.fields || {}, d.updateTime, d.createTime));
       },
-      approve: (space, uid, n, { welcome, sealed, by, log }) =>
-        commit([edit(member(space, uid), { role: text("member"), welcome: blob(welcome), log: text(log) }), box(space, n, uid, sealed), note(space, log, by, "approve", uid)]),
+      /** `m` is the record the coordinator checked. Refused if it has changed since. */
+      approve: (space, { uid, at }, n, { welcome, sealed, by, log }) =>
+        commit([edit(member(space, uid), { role: text("member"), welcome: blob(welcome), log: text(log) }, { at }), box(space, n, uid, sealed), note(space, log, by, "approve", uid)]),
       turnAway: (space, uid, { by, log }) => commit([edit(member(space, uid), { role: text("removed"), log: text(log) }), note(space, log, by, "refuse", uid)]),
       /** role: "lead" or "member". */
       setRole: (space, uid, role, { by, log }) => commit([edit(member(space, uid), { role: text(role), log: text(log) }), note(space, log, by, role, uid)]),
       /** Take someone off the team: they lose access, the pantry gets a new key, and the open invite closes. */
-      remove: (space, uid, n, { prev, boxes, by, log }) =>
+      remove: (space, uid, n, { by, log, ...next }) =>
         commit([
           edit(member(space, uid), { role: text("removed"), log: text(log) }),
-          edit(pantry(space), { epoch: num(n) }),
-          make(epoch(space, n), { prev: blob(prev), boxes: map(boxes) }),
+          ...nextEpoch(space, n, next),
           { update: { name: invite(space), fields: inviteFields(closed) } },
           note(space, log, by, "remove", uid),
         ]),
       /** The latest invite: { id, until, code, k }, with id "" if there is none. It may have run out. */
       async invite(space) {
-        const f = (await get(`/pantries/${space}/invite/now`)) || {};
+        const { f } = (await get(`/pantries/${space}/invite/now`)) || { f: {} };
         return { id: f.id?.stringValue || "", until: Date.parse(f.until?.timestampValue || 0), code: readBlob(f.code), k: Number(f.k?.integerValue || 0) };
       },
-      async setInvite(space, i, { by, log }) {
-        const until = i ? Date.now() + INVITE_DAYS * 86400000 : 0;
-        await commit([{ update: { name: invite(space), fields: inviteFields(i ? { ...i, until } : closed) } }, note(space, log, by, i ? "invite" : "cancel")]);
-        return until;
-      },
+      /** Replace the open invite, or close it if there is no `i`. */
+      setInvite: (space, i, { by, log }) => commit([{ update: { name: invite(space), fields: inviteFields(i || closed) } }, note(space, log, by, i ? "invite" : "cancel")]),
       requireTwo: (space, { by, log }) => commit([edit(pantry(space), { two: flag(true) }), note(space, log, by, "two")]),
       /** The newest entries in the access log: [{ t, by, act, who }]. */
       async log(space) {
@@ -260,7 +266,11 @@
         return { changes, cursor: upTo > (from || "") ? upTo : from || "", more: false, time };
       },
 
-      /** Delete the online copy for everyone. Devices keep what they have. Safe to run again if it was cut short. */
+      /**
+       * Delete the online copy for everyone. Devices keep what they have. Safe to run again if it was cut short.
+       * What stays is a marker without any names or food, which tells the other devices that sharing ended. It
+       * can't be deleted, so nobody can tidy up the log by closing a pantry and opening it again.
+       */
       async erase(space, uid) {
         const { epoch: last } = await this.pantry(space);
         await commit([edit(pantry(space), { closing: text(uid) })]);
@@ -278,10 +288,10 @@
           }
         }
         await gone([invite(space), ...Array.from({ length: last }, (_, i) => epoch(space, i + 1))]);
-        await commit([wipe(pantry(space)), wipe(member(space, uid))]);
+        await commit([wipe(member(space, uid))]);
       },
     };
   }
 
-  return { connect, CloudError, INVITE_DAYS, HOST };
+  return { connect, CloudError, HOST };
 });

@@ -6,7 +6,7 @@
 // mutate-rules.mjs checks that no condition in firestore.rules is left out.
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { CONFIG, Vault, asker, bytes, member, pantry, person } from "./helpers.mjs";
+import { CONFIG, Vault, asker, bytes, member, nextKey, pantry, person } from "./helpers.mjs";
 
 const docs = `projects/${CONFIG.projectId}/databases/(default)/documents`;
 const MIN = 60;
@@ -189,7 +189,7 @@ describe("one thing wrong at a time", { concurrency: 4 }, () => {
     assert.equal(await drop(m, mine), 200);
     assert.equal(await save(m, goodbye()), 403, "saying goodbye when already gone");
     assert.equal(await drop(w.aged(16 * MIN), `/pantries/${p.space}/members/${w.me.uid}`), 200, "taking back a request doesn't need it");
-    await p.lead.cloud.remove(p.space, other.me.uid, 2, { prev: bytes(1), boxes: { [p.lead.me.uid]: bytes(1) }, ...p.by() });
+    await p.lead.cloud.remove(p.space, other.me.uid, 2, await nextKey(p, [p.lead.me.uid]));
     assert.equal(await drop(other, `/pantries/${p.space}/members/${other.me.uid}`), 403, "a removed person deleting the record that says so");
   });
 
@@ -345,7 +345,7 @@ describe("one thing wrong at a time", { concurrency: 4 }, () => {
       };
     };
     // The current key was already changed without them, and removing them still has to change it again.
-    await p.lead.cloud.newKey(p.space, 2, { prev: bytes(1), boxes: { [lead]: bytes(1) }, ...p.by() });
+    await p.lead.cloud.newKey(p.space, 2, await nextKey(p, [lead]));
     await exactly(p.lead, () => out(3), [
       ["without a new key", () => replaced(out(0))],
       ["who is only waiting", () => replaced(out(3, w.me.uid))],

@@ -14,8 +14,9 @@ rules_version = '2';
 //
 // Three things hold for everyone: the email must be confirmed, nobody can speak
 // under someone else's account, and a sign-in stops working after 30 days.
-// Changing who has access also needs a sign-in from the last 15 minutes and
-// leaves an entry in a log that nobody can edit.
+// Changing who has access, or any copy of a key, also needs a sign-in from the
+// last 15 minutes. Changing who has access leaves an entry in a log that nobody
+// can edit.
 //
 // Only a coordinator whose email is listed in `approved` can start a pantry.
 // The list is edited by hand in the Firebase console, and the app can't read it.
@@ -32,7 +33,8 @@ service cloud.firestore {
     }
 
     match /pantries/{space} {
-      allow get: if isActive(space);
+      // Once sharing is switched off, this record is all that's left. It tells the other devices why.
+      allow get: if isActive(space) || (confirmed() && before().closing != '');
       allow create: if confirmed() && recent()
         && exists(/databases/$(database)/documents/approved/$(request.auth.token.email))
         && space.matches('^[A-Za-z0-9_-]{22}$')
@@ -41,14 +43,14 @@ service cloud.firestore {
         && existsAfter(epochDoc(space, 1));
       allow update: if isLead(space) && (
         // A new key: always the next number, stored in the same step.
-        (onlyChanges(['epoch'])
+        (onlyChanges(['epoch']) && fresh()
           && after().epoch == before().epoch + 1
           && existsAfter(epochDoc(space, after().epoch)))
         // Coordinators must use two-step sign-in from now on. This can't be turned off again.
         || (onlyChanges(['two']) && after().two == true && second())
-        // Sharing is being switched off, and everything is about to be deleted.
+        // Sharing is being switched off, and everything else is about to be deleted. There is no way back,
+        // and no rule for deleting this record, so nobody can use it to tidy up the log and carry on.
         || (onlyChanges(['closing']) && after().closing == request.auth.uid && fresh()));
-      allow delete: if closedByMe(space);
 
       // ---------- people ----------
       match /members/{uid} {
@@ -70,8 +72,9 @@ service cloud.firestore {
           // A coordinator, about someone else.
           || (request.auth.uid != uid && isLead(space) && fresh()
             && (letsIn(space, uid) || changesRole(space, uid) || turnsAway(space, uid) || removes(space, uid))));
-        // Leaving, or taking back a request.
-        allow delete: if (isSelf(uid) && confirmed() && (before().role == 'waiting' || fresh())) || closedByMe(space);
+        // Leaving, or taking back a request. The record of someone who was removed stays.
+        allow delete: if (isSelf(uid) && confirmed() && (before().role == 'waiting' || (before().role in ['lead', 'member'] && fresh())))
+          || closedByMe(space);
       }
 
       // ---------- the invite link's other half ----------
@@ -84,11 +87,12 @@ service cloud.firestore {
       // ---------- the pantry's keys, each one sealed to each person ----------
       match /epochs/{n} {
         allow get: if isActive(space);
+        // A lead can only add the next one: every earlier number is taken, and the pantry's record decides which is next.
         allow create: if goodEpoch() && (
           (n == '1' && startsPantry(space) && request.auth.uid in after().boxes)
           || (isLead(space) && after().prev.size() > 0 && n == string(getAfter(pantry(space)).data.epoch)));
         // Only the current key can be sealed to more people. A volunteer can only replace their own copy.
-        allow update: if isActive(space) && goodEpoch() && onlyChanges(['boxes'])
+        allow update: if isActive(space) && fresh() && goodEpoch() && onlyChanges(['boxes'])
           && n == string(get(pantry(space)).data.epoch)
           && (after().boxes.diff(before().boxes).affectedKeys().hasOnly([request.auth.uid]) || isLead(space));
         allow delete: if closedByMe(space);
@@ -125,7 +129,8 @@ service cloud.firestore {
           && (after().act in ['start', 'ask', 'approve', 'refuse', 'remove', 'lead', 'member', 'rekey']
             ? getAfter(member(space, after().who)).data.log == entry
             : after().who == request.auth.uid
-              && ((after().act in ['device', 'leave'] && isActive(space))
+              && ((after().act == 'device' && isActive(space))
+                || (after().act == 'leave' && isActive(space) && !existsAfter(member(space, request.auth.uid)))
                 || (after().act in ['invite', 'cancel', 'two', 'rotate'] && isLead(space))));
         allow delete: if closedByMe(space);
       }
@@ -234,9 +239,8 @@ service cloud.firestore {
     // ---------- shapes and sizes ----------
     // Every field is looked at here or by the rule itself, and looking at a missing one is an error, which refuses.
     function goodPerson() {
-      return after().keys().hasOnly(['box', 'was', 'home'])
+      return after().keys().hasOnly(['box', 'home'])
         && after().box is bytes && after().box.size() > 0 && after().box.size() <= 1000
-        && after().was is bytes && after().was.size() <= 1000
         && after().home is bytes && after().home.size() <= 1000;
     }
     function goodMember(email) {

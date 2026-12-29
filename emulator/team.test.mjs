@@ -259,7 +259,7 @@ test("passwords, keys, names and food never leave a device in a readable form", 
     assert.ok(!inside.some((b) => b.includes(s)), `${s} inside stored bytes`);
   }
   // Nor does the part of storage any script could read hold a way in.
-  assert.deepEqual(Object.keys(ana.saved()).sort(), ["borrowed", "confirmed", "device", "email", "link", "n", "name", "role", "space", "uid", "used", "v"]);
+  assert.deepEqual(Object.keys(ana.saved()).sort(), ["borrowed", "confirmed", "device", "email", "link", "n", "name", "over", "role", "space", "uid", "used", "v"]);
 });
 
 test("a removed volunteer is cut off, their phone is cleared, and the lock is changed", async () => {
@@ -750,6 +750,14 @@ test("when Google has cancelled a sign-in, the inventory is hidden until the pas
   assert.equal(lost.team.who().over, true);
   lost.restart();
   assert.equal(lost.team.who().over, true, "opening the app again doesn't bring it back");
+  // The same goes for a sign-in that Google itself refuses, as when an account is switched off.
+  const tablet = await another(ben, "something entirely different");
+  await tablet.team.enter();
+  tablet.restart();
+  const back = instead((url) => url.includes("/v1/token"), async () => new Response(JSON.stringify({ error: { message: "USER_DISABLED" } }), { status: 400 }));
+  assert.equal(await tablet.sync(), "signed-out");
+  back();
+  assert.equal(tablet.team.who().over, true);
   // No connection isn't the same thing: work goes on.
   ben.online = false;
   ben.restart();
@@ -907,6 +915,37 @@ test("leaving on one device clears the others", async () => {
   await tablet.sync();
   assert.deepEqual([tablet.team.on(), tablet.data.items.length, tablet.saved()], [false, 0, null]);
   assert.match(tablet.told.at(-1), /left/);
+});
+
+test("a device that hears late that sharing ended doesn't undo a move to another pantry", async () => {
+  const ana = await coordinator();
+  const dan = await coordinator("Dan");
+  const ben = await volunteer(ana, "Ben");
+  const tablet = await another(ben);
+  await tablet.team.enter();
+  await ana.team.stopForAll();
+  await ben.sync();
+  await ben.team.signIn({ email: ben.email, password: PASSWORD });
+  ben.team.openLink((await dan.team.newInvite(PAGE)).link);
+  await ben.team.ask();
+  await letIn(dan, ben);
+  await ben.team.enter();
+  await tablet.sync();
+  assert.deepEqual([tablet.team.on(), tablet.item("Rice").quantity], [false, 20]);
+  const laptop = await another(ben);
+  assert.equal(laptop.team.who().role, "member");
+  await laptop.team.enter();
+  assert.deepEqual(view(laptop), view(dan));
+});
+
+test("turning sharing off from a shared computer keeps the copy, because it could be the last one", async () => {
+  const desk = device();
+  await coordinator("Ana", desk);
+  desk.team.touch();
+  await desk.team.signIn({ email: desk.email, password: PASSWORD, borrowed: true });
+  await desk.team.stopForAll();
+  assert.deepEqual([desk.team.on(), desk.item("Rice").quantity], [false, 20]);
+  assert.match(desk.told.at(-1), /still has a copy/);
 });
 
 test("when sharing is turned off, a shared computer keeps nothing", async () => {

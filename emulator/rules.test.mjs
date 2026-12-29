@@ -2,7 +2,7 @@
 // Most of these are attacks: someone trying to do what they shouldn't.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Auth, CONFIG, Cloud, Vault, asOwner, asker, asking, bytes, member, pantry, person } from "./helpers.mjs";
+import { Auth, CONFIG, Cloud, Vault, asOwner, asker, asking, bytes, member, nextKey, pantry, person } from "./helpers.mjs";
 
 const refused = (p, what) => assert.rejects(p, (e) => e.kind === "refused" || assert.fail(`expected a refusal${what ? ` for ${what}` : ""}, got ${e.kind}: ${e.message}`), what);
 const docs = `projects/${CONFIG.projectId}/databases/(default)/documents`;
@@ -173,8 +173,8 @@ test("volunteers read and add changes, but can't invite, see emails, manage peop
   await refused(m.cloud.turnAway(p.space, other.me.uid, mine()), "turning away");
   await refused(m.cloud.setRole(p.space, m.me.uid, "lead", mine()), "promoting themselves");
   await refused(m.cloud.setRole(p.space, p.lead.me.uid, "member", mine()), "demoting the coordinator");
-  await refused(m.cloud.remove(p.space, p.lead.me.uid, 2, { prev: bytes(1), boxes: { [m.me.uid]: bytes(1) }, ...mine() }), "removing the coordinator");
-  await refused(m.cloud.newKey(p.space, 2, { prev: bytes(1), boxes: { [m.me.uid]: bytes(1) }, ...mine() }), "changing the key");
+  await refused(m.cloud.remove(p.space, p.lead.me.uid, 2, { ...(await nextKey(p, [m.me.uid])), ...mine() }), "removing the coordinator");
+  await refused(m.cloud.newKey(p.space, 2, { ...(await nextKey(p, [m.me.uid])), ...mine() }), "changing the key");
   assert.equal(await write(m, copyOf(p, 1, other.me.uid)), 403, "handing the key to someone");
   await refused(m.cloud.requireTwo(p.space, mine()), "changing the pantry's settings");
   await refused(m.cloud.erase(p.space, m.me.uid), "deleting the pantry");
@@ -204,7 +204,7 @@ test("a removed person is locked out at once, and gets no copy of the new key", 
   const m = await member(p);
   const stays = await member(p, "stays");
   await m.cloud.since(p.space, "");
-  await p.lead.cloud.remove(p.space, m.me.uid, 2, { prev: bytes(9), boxes: { [p.lead.me.uid]: bytes(1), [stays.me.uid]: bytes(1) }, ...p.by() });
+  await p.lead.cloud.remove(p.space, m.me.uid, 2, await nextKey(p, [p.lead.me.uid, stays.me.uid], bytes(9)));
   await refused(m.cloud.since(p.space, ""), "reading");
   await refused(m.cloud.add(p.space, Vault.newId(), 2, bytes(1), m.me.uid), "adding");
   await refused(m.cloud.epoch(p.space, 2), "the new key");
@@ -249,8 +249,8 @@ test("the pantry's key can only move forward by one, and old ones can't be rewri
   assert.equal(await write(p.lead, set(`/pantries/${p.space}`, { epoch: V.num(3) }, ["epoch"]), key(3)), 403, "skipping one");
   assert.equal(await write(p.lead, set(`/pantries/${p.space}`, { epoch: V.num(2) }, ["epoch"])), 403, "a number without a key");
   assert.equal(await write(p.lead, key(2)), 403, "a key nobody was told about");
-  await p.lead.cloud.newKey(p.space, 2, { prev: bytes(1), boxes: { [lead]: bytes(1) }, ...p.by() });
-  await refused(p.lead.cloud.newKey(p.space, 2, { prev: bytes(1), boxes: { [lead]: bytes(1) }, ...p.by() }), "the same number twice");
+  await p.lead.cloud.newKey(p.space, 2, await nextKey(p, [lead]));
+  await refused(p.lead.cloud.newKey(p.space, 2, await nextKey(p, [lead])), "the same number twice");
   assert.equal(await write(p.lead, copyOf(p, 1, lead)), 403, "sealing an old key again");
   assert.equal(await write(p.lead, set(`/pantries/${p.space}/epochs/2`, { prev: V.blob(7) }, ["prev"])), 403, "rewriting history");
 });
@@ -260,13 +260,12 @@ test("changing who has access needs the password from the last 15 minutes", asyn
   const m = await member(p);
   const w = await asker(p, "waiting");
   const stale = p.lead.aged(16 * MIN).cloud;
-  const boxes = { [p.lead.me.uid]: bytes(1) };
   await refused(stale.approve(p.space, await asking(p, w), 1, { welcome: bytes(1), sealed: bytes(1), ...p.by() }), "approving");
   await refused(stale.turnAway(p.space, w.me.uid, p.by()), "turning away");
   await refused(stale.setRole(p.space, m.me.uid, "lead", p.by()), "promoting");
-  await refused(stale.remove(p.space, m.me.uid, 2, { prev: bytes(1), boxes, ...p.by() }), "removing");
+  await refused(stale.remove(p.space, m.me.uid, 2, await nextKey(p, [p.lead.me.uid])), "removing");
   await refused(stale.erase(p.space, p.lead.me.uid), "deleting the pantry");
-  await refused(stale.newKey(p.space, 2, { prev: bytes(1), boxes, ...p.by() }), "changing the lock");
+  await refused(stale.newKey(p.space, 2, await nextKey(p, [p.lead.me.uid])), "changing the lock");
   assert.equal(await write(p.lead.aged(16 * MIN), copyOf(p, 1, m.me.uid)), 403, "handing out the key");
   assert.equal(await write(m.aged(16 * MIN), copyOf(p, 1, m.me.uid)), 403, "replacing your own copy of the key");
   await refused(m.aged(16 * MIN).cloud.leave(p.space, m.me.uid, Vault.newId()), "leaving");
@@ -369,12 +368,22 @@ test("a log about someone can't be spoiled by that person", async () => {
   // Saying you left, and staying.
   await refused(stays.cloud.note(p.space, stays.me.uid, "leave", Vault.newId()), "a farewell without leaving");
   await stays.cloud.note(p.space, stays.me.uid, "device", Vault.newId());
-  await p.lead.cloud.remove(p.space, m.me.uid, 2, { prev: bytes(1), boxes: { [p.lead.me.uid]: bytes(1), [stays.me.uid]: bytes(1) }, ...p.by() });
+  await p.lead.cloud.remove(p.space, m.me.uid, 2, await nextKey(p, [p.lead.me.uid, stays.me.uid]));
   await refused(m.cloud.leave(p.space, m.me.uid), "a removed person deleting the record that says so");
   assert.equal(await roleOf(p, m.me.uid), "removed");
   await stays.cloud.leave(p.space, stays.me.uid, Vault.newId());
   assert.equal(await roleOf(p, stays.me.uid), undefined);
   assert.equal((await p.lead.cloud.log(p.space))[0].act, "leave");
+});
+
+test("a new key is refused if someone was given the last one while it was being made", async () => {
+  const p = await pantry();
+  const m = await asker(p);
+  const next = await nextKey(p, [p.lead.me.uid]);
+  await p.lead.cloud.approve(p.space, await asking(p, m), 1, { welcome: bytes(1), sealed: bytes(1), ...p.by() });
+  await assert.rejects(p.lead.cloud.newKey(p.space, 2, next), (e) => e.code === "FAILED_PRECONDITION");
+  assert.equal((await p.lead.cloud.pantry(p.space)).epoch, 1);
+  await p.lead.cloud.newKey(p.space, 2, await nextKey(p, [p.lead.me.uid, m.me.uid]));
 });
 
 test("a request that changed after the coordinator looked at it isn't approved", async () => {
