@@ -44,8 +44,8 @@ function browser({ files = {} } = {}) {
   const on = {};
   const did = (what) => async () => void me.done.push(what);
   const self = { registration: { scope: HOME }, clients: { claim: did("claim") }, skipWaiting: did("skipWaiting"), addEventListener: (type, fn) => (on[type] = fn) };
-  // Four seconds are over at once, unless the test says the network is quick.
-  const soon = (fn) => setTimeout(fn, me.wait / 2);
+  // The app's patience ends halfway through a slow answer, and never with a quick one.
+  const soon = (fn) => setTimeout(fn, me.wait ? me.wait / 2 : 60000).unref();
   vm.runInNewContext(read("sw.js").toString("utf8"), { self, caches, fetch, Request, Response, URL, Uint8Array, crypto: globalThis.crypto, setTimeout: soon });
   const run = async (type) => {
     let work;
@@ -64,6 +64,8 @@ function browser({ files = {} } = {}) {
   return me;
 }
 const text = async (r) => Buffer.from(await r.arrayBuffer()).toString("utf8");
+/** Compares without assert.equal, which can need gigabytes to show how two long texts differ. */
+const isFile = async (r, file, why = "") => assert.ok(Buffer.from(await r.arrayBuffer()).equals(read(file)), `this isn't ${file}. ${why}`);
 const app = `app.js?v=${version}`;
 const evil = (type = "text/javascript") => new Response("alert('mine now')", { headers: { "content-type": type } });
 /** What bad code could do if it ever ran on the page. */
@@ -73,7 +75,7 @@ const plant = async (b) => {
 
 test("the offline copy lists the fingerprint of every file as it is now, and the site's own headers", async () => {
   const { seal } = await import("../scripts/seal.mjs");
-  assert.equal(read("sw.js").toString("utf8"), seal(), "run: npm run seal");
+  assert.ok(read("sw.js").toString("utf8") === seal(), "sw.js is out of date. Run: npm run seal");
   const { FILES, HEADERS } = vm.runInNewContext(`${read("sw.js")};({ FILES, HEADERS })`, { self: { registration: {}, addEventListener() {} } });
   for (const [file, sum] of Object.entries(FILES)) assert.equal(sum, createHash("sha256").update(read(file)).digest("hex"), file);
   const sent = JSON.parse(read("firebase.json")).hosting.headers[0].headers;
@@ -86,13 +88,13 @@ test("without a connection the app comes from the saved copy, with its protectiv
   b.online = false;
   for (const [path, mode] of [["", "navigate"], ["index.html", "navigate"], ["?mode=verifyEmail&oobCode=secret", "navigate"]]) {
     const r = await b.get(path, mode);
-    assert.equal(await text(r), read("index.html").toString("utf8"));
+    await isFile(r, "index.html");
     assert.equal(r.headers.get("content-type"), "text/html; charset=utf-8");
     assert.match(r.headers.get("content-security-policy"), /default-src 'none'.*frame-ancestors 'none'/);
     assert.equal(r.headers.get("x-frame-options"), "DENY");
   }
   const script = await b.get(app);
-  assert.equal(await text(script), read("app.js").toString("utf8"));
+  await isFile(script, "app.js");
   assert.equal(script.headers.get("content-type"), "text/javascript; charset=utf-8");
   assert.ok((await b.get("vendor/zxing.min.js?v=" + version)).ok, "the barcode reader too");
 });
@@ -101,9 +103,9 @@ test("bad code that ran on the page once can't stay in the saved copy", async ()
   const b = browser();
   await b.install();
   await plant(b);
-  assert.equal(await text(await b.get(app)), read("app.js").toString("utf8"), "asked for again");
+  await isFile(await b.get(app), "app.js", "It should have been asked for again.");
   b.asked = [];
-  assert.equal(await text(await b.get(app)), read("app.js").toString("utf8"));
+  await isFile(await b.get(app), "app.js");
   assert.deepEqual(b.asked, [], "and the right one is saved in its place");
   b.online = false;
   await assert.rejects(b.get("", "navigate"), TypeError, "without a connection, no page is better than theirs");
@@ -120,7 +122,7 @@ test("the newest page is shown, but only files that belong together are saved", 
   b.files["index.html"] = "<p>version 5</p>";
   assert.equal(await text(await b.get("", "navigate")), "<p>version 5</p>");
   b.online = false;
-  assert.equal(await text(await b.get("", "navigate")), read("index.html").toString("utf8"));
+  await isFile(await b.get("", "navigate"), "index.html");
   // An update that is only half there isn't installed, so the one before stays in use.
   const next = browser({ files: { "team.js": "half an update" } });
   await assert.rejects(next.install(), /team\.js/);
@@ -131,7 +133,7 @@ test("a slow or broken server doesn't keep anyone waiting", async () => {
   await b.install();
   b.wait = 40;
   b.files["index.html"] = "<p>late</p>";
-  assert.equal(await text(await b.get("", "navigate")), read("index.html").toString("utf8"));
+  await isFile(await b.get("", "navigate"), "index.html");
   b.wait = 0;
   b.status = 503;
   assert.equal((await b.get("", "navigate")).status, 200);
@@ -147,8 +149,8 @@ test("codes in links are never saved, and requests that aren't for the app's own
   assert.ok(b.kept().length > 30);
   assert.deepEqual(b.kept().filter((k) => /[?#]/.test(k)), []);
   const lookalike = `${HOME.replace("pantry", "notour")}app.js`;
-  for (const other of ["https://firestore.googleapis.com/v1/x", lookalike, "../other-project/", "404.html", "app.js?v=9.9.9", "constructor"]) assert.equal(await b.get(other), undefined, other);
-  assert.equal(await b.get(app, "cors", "POST"), undefined);
+  for (const other of ["https://firestore.googleapis.com/v1/x", lookalike, "../other-project/", "404.html", "app.js?v=9.9.9", "constructor"]) assert.ok((await b.get(other)) === undefined, other);
+  assert.ok((await b.get(app, "cors", "POST")) === undefined, "sending something");
 });
 
 test("the last version's files go once this one is in use", async () => {
