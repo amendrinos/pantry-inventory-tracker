@@ -116,7 +116,7 @@ if is 'c.notification.sendEmail.callbackUri === home'; then ok "Links in emails 
 else todo "Links in emails: open https://console.firebase.google.com/project/$project/authentication/emails, tap the pencil, then Customize action URL, and enter $home/"; fi
 if is 'c.authorizedDomains.join() === site'; then ok "Sign-in only works for this one address"
 else todo "Sign-in for this one address only: open https://console.firebase.google.com/project/$project/authentication/settings, then Authorized domains, and keep only $site.web.app"; fi
-if is 'c.emailPrivacyConfig.enableImprovedEmailPrivacy'; then ok "Strangers can't find out who has an account"
+if is 'c.emailPrivacyConfig.enableImprovedEmailPrivacy'; then ok "Signing in doesn't reveal who has an account"
 else todo "Hiding who has an account: open https://console.firebase.google.com/project/$project/authentication/settings, then User actions, and turn on Email enumeration protection"; fi
 if is 'c.passwordPolicyConfig.passwordPolicyEnforcementState === "ENFORCE" && c.passwordPolicyConfig.passwordPolicyVersions[0].customStrengthOptions.minPasswordLength === 30'; then ok "Google refuses any password this site didn't scramble first"
 else todo "Password length: open https://console.firebase.google.com/project/$project/authentication/settings, then Password policy, and require 30 characters"; fi

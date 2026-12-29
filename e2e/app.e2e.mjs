@@ -561,6 +561,28 @@ describe("app", { concurrency: 3 }, () => {
     await context.close();
   });
 
+  test("a code from an email or an invite link isn't left behind in the address bar or the offline copy", async () => {
+    const { page, context, problems } = await freshPage(PHONE);
+    await page.evaluate(() => navigator.serviceWorker.ready);
+    await page.waitForFunction(() => navigator.serviceWorker.controller);
+    const secret = "SECRETCODE1234567890ab";
+    for (const link of [`?mode=somethingElse&oobCode=${secret}&apiKey=x&lang=en`, `#join=${secret}${secret}`]) {
+      await page.goto("about:blank");
+      await page.goto(base + link);
+      await page.waitForFunction(() => window.PantryUI && !location.href.includes("SECRET"));
+      await page.waitForTimeout(300);
+      const kept = await page.evaluate(async () => {
+        const urls = [];
+        for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) urls.push(r.url);
+        return urls;
+      });
+      assert.ok(kept.length > 30, "there is an offline copy");
+      assert.deepEqual(kept.filter((u) => u.includes("SECRET")), []);
+    }
+    assert.deepEqual(problems, []);
+    await context.close();
+  });
+
   test("works offline after the first visit", async () => {
     const { page, context, problems } = await freshPage(PHONE);
     await addItem(page, { name: "Rice", quantity: 5 });

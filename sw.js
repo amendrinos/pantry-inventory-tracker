@@ -26,7 +26,7 @@ self.addEventListener("install", (e) => {
   e.waitUntil(
     caches
       .open(CACHE)
-      .then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: "reload" }))))
+      .then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: "no-cache" }))))
       .then(() => self.skipWaiting())
   );
 });
@@ -43,8 +43,8 @@ self.addEventListener("activate", (e) => {
 async function fresh(request) {
   const cache = await caches.open(CACHE);
   const saved = await cache.match(request, { ignoreSearch: request.mode === "navigate" });
-  // An invite link's address ends in its code, so the page is saved under its plain address.
-  const name = request.mode === "navigate" ? request.url.split("#")[0] : request;
+  // Links from emails and invites have one-time codes in them, so the page is saved under its plain address.
+  const name = request.mode === "navigate" ? request.url.split(/[?#]/)[0] : request;
   const network = fetch(request).then((r) => {
     if (r.ok) cache.put(name, r.clone());
     return r;

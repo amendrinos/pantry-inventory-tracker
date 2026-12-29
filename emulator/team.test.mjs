@@ -511,6 +511,11 @@ test("weak and leaked passwords are refused before an account is made", async ()
   await fails(bad("aaaaaaaaaaaaaaaaaaaa"), "wrong", /same few characters/);
   await fails(bad(email), "wrong", /mostly your email/);
   await fails(bad(LEAKED), "wrong", /leaked/);
+  // Not being able to check isn't the same as being fine.
+  const { leaksHost } = google.config;
+  google.config.leaksHost = "http://127.0.0.1:9/";
+  await fails(bad("a perfectly good long one"), "offline", /couldn't be checked/);
+  google.config.leaksHost = leaksHost;
   assert.equal(d.team.who(), null);
   await account(d, "Dee", email);
 });

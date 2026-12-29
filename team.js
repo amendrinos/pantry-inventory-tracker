@@ -215,7 +215,9 @@
     async function checkNew(password, email) {
       const problem = Auth.problemWith(password, email);
       if (problem) throw wrong(problem);
-      if (await Auth.leaked(password, config.leaksHost)) throw wrong("That password is in a list of leaked ones that attackers try first. Choose a different one.");
+      const times = await Auth.leaked(password, config.leaksHost);
+      if (times === null) throw new CloudError("offline", "That password couldn't be checked against lists of leaked ones, so it wasn't used. Check your connection and try again.");
+      if (times) throw wrong("That password is in a list of leaked ones that attackers try first. Choose a different one.");
     }
 
     async function signUp({ name, email, password, borrowed }) {
