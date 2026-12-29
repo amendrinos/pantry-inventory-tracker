@@ -56,7 +56,7 @@ Proposed shape: Node.js + SQLite (or a managed Postgres), session-cookie auth wi
 ## D13. Barcode scanning with a bundled library, no online lookup — 2026-12-23 (changes D8)
 **Decision:** Use the browser's barcode reader where it exists, otherwise ZXing 0.21.3, copied into `vendor/` and loaded only when the scanner opens. A new barcode is named once by the volunteer.
 **Why:** Many browsers, including Safari on iPhones, have no usable built-in reader. Copying the file keeps the "no outside requests" policy (CSP `script-src 'self'`). An online product lookup would send what the pantry stocks to another company.
-**Trade-off:** One runtime library to keep an eye on. `npm audit` does not cover vendored files, so check for a new ZXing release by hand.
+**Trade-off:** One runtime library to keep an eye on. `npm audit` does not cover vendored files, so check for a new ZXing release by hand. (Since v4.0, known weaknesses are looked up every day: D34.)
 
 ## D14. Offline copy with a service worker — 2026-12-23 (each file checked since D32)
 **Decision:** `sw.js` keeps a copy of the app's own files, named by version. It never stores pantry data. The page asks the network first, so an update arrives on the next online visit.
@@ -123,7 +123,7 @@ Proposed shape: Node.js + SQLite (or a managed Postgres), session-cookie auth wi
   ```
   and run `npx esbuild entry.js --bundle --minify --format=iife --global-name=PantryAnthropic --platform=browser --target=safari15 --legal-comments=none --outfile=out.js`. The checked-in file adds a license notice at the top. A unit test checks its SHA-256 so that it can't change unnoticed.
 **Alternatives:** *A shared key on a server* would mean hosting, a bill for whoever runs the site, and pantry data passing through it. *A shared key in the page* would be stolen.
-**Trade-offs:** Few pantry volunteers have an API key, so most will use the copy-and-paste prompt. `npm audit` doesn't cover vendored files, so check for new releases by hand.
+**Trade-offs:** Few pantry volunteers have an API key, so most will use the copy-and-paste prompt. `npm audit` doesn't cover vendored files, so check for new releases by hand. (Since v4.0, known weaknesses are looked up every day: D34.)
 
 ## D23. New look, and a front page that shows the real thing — 2026-12-28
 **Decision:** A front page for first-time visitors runs the actual planner on made-up data, not a picture. Home is a list of things to do, with reasons. Desktop gets a side menu, phones keep the bottom one. Two open fonts (Bricolage Grotesque and Figtree, SIL OFL 1.1) are kept in `fonts/`, so no font service sees who visits.
@@ -177,7 +177,7 @@ Proposed shape: Node.js + SQLite (or a managed Postgres), session-cookie auth wi
 **Decision:** A script removes each condition from the access rules, one at a time, and runs the attack tests on what's left. A removal that no test notices fails the build.
 **Why:** The rules are the only thing between a stranger and the storage, and a condition nobody tests can be broken by the next edit without anyone knowing. The first run showed how much was assumed: 126 of 234 removals went unnoticed, with every test passing.
 **What it changed:** Conditions that another line already guaranteed were deleted, and a new set of tests takes a request that is allowed, spoils exactly one thing, and expects a refusal.
-**Cost:** About 3 minutes on every push.
+**Cost:** About 4 minutes on every push.
 
 ## D31. What two fresh reviewers found, and what changed — 2026-12-29 (changes D16, D26 and D27)
 **Context:** Two more copies of Claude, which hadn't seen the reasoning behind version 4, tried to break it before release. They found no way in for a stranger, and five real problems. Each one was turned into a test that failed, then fixed.
@@ -199,3 +199,9 @@ Proposed shape: Node.js + SQLite (or a managed Postgres), session-cookie auth wi
 **Decision:** Google's publishing tool has its own folder, `tools/firebase`, with the fingerprint of each of its 580 parts. The setup line installs exactly those, and runs none of their install scripts. If that fails, it uses the copy that Google keeps in Cloud Shell.
 **Why:** The usual way, `npx`, fetches whatever version of those parts is newest, and they then run signed in as the owner of the project. Popular packages do get taken over.
 **Trade-offs:** A minute more to publish, and a second list of parts to keep up to date. Dependabot proposes updates to both every week, after a week's wait.
+
+## D34. Known weaknesses in the bundled libraries are looked up every day — 2026-12-29 (changes D13 and D22)
+**Decision:** `vendor/package.json` names the two libraries built into the site and their versions, with a lock file for the parts they were made from. Nothing is installed from it. GitHub runs `npm audit` on it on every change and once a day, and any known weakness, however small, fails the check. A test makes sure that the list matches the files.
+**Why:** These two files run in every visitor's browser, and npm can't see inside them. Until now somebody had to remember to look.
+**What it found:** Nothing, on 29 December 2026.
+**What is accepted:** In Google's publishing tool, `npm audit` lists two packages with moderate weaknesses, `glob` and `minimatch`. With a hostile file pattern they can be slowed down or match too much. The tool uses them to pack server code, which this project doesn't have, and in the test emulator for sign-in. Neither reaches the site. A weakness rated high or critical there fails the check.

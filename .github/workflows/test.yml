@@ -23,6 +23,7 @@ jobs:
       - run: npm run test:e2e
       - run: npm audit --audit-level=high
       - run: npm audit --audit-level=high --prefix tools/firebase
+      - run: npm audit --prefix vendor
 
   # Sharing between devices, and every way in that has been thought of, against Google's own Firebase emulators.
   sharing:

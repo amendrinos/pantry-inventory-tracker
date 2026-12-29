@@ -1,0 +1,9 @@
+{
+  "name": "bundled-libraries",
+  "description": "What the two .min.js files here were made from. Nothing is installed from this list: it lets npm look up known weaknesses in them.",
+  "private": true,
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.25.0",
+    "@zxing/library": "0.21.3"
+  }
+}

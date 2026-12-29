@@ -114,7 +114,7 @@ Most ways to steal from a web app start with getting a script to run in it. Thes
 | Text is only ever added as text | A name like `<img src=x onerror=…>` shows up as those characters. The code checker fails the build on 17 ways of turning text into code, and [a test](../tests/lint.test.js) makes sure that it does. |
 | [Trusted Types](https://web.dev/articles/trusted-types) | The browser itself refuses those functions too, even if one slipped through. Chrome and Edge, Safari 26 and Firefox 148 or newer do this. |
 | Content Security Policy | Scripts only from the site itself, none written into the page, no `eval`. Ordinary requests only to the listed addresses of Google, the leaked-password list and Anthropic. |
-| No one else's code | No analytics, ads, fonts or scripts from elsewhere. Two libraries are kept in the repository, and a test compares them with their known fingerprints. |
+| No one else's code | No analytics, ads, fonts or scripts from elsewhere. Two libraries are kept in the repository. A test compares them with their known fingerprints, and known weaknesses in them are looked up every day. |
 | The offline copy is checked | A script that ran on the page could put itself in place of the saved files and be back the next day. So each saved file is only used if its fingerprint (SHA-256) is the expected one, every time. |
 | Can't be shown inside another site | `frame-ancestors 'none'` and `X-Frame-Options: DENY`, so another site can't lay buttons over it. |
 | Its own address | Browsers keep each address's data apart. The old address was shared with every other project on the same GitHub account, so the tracker moved, and nobody can sign in at the old one. |
@@ -201,7 +201,7 @@ This is not a certification or an audit. It shows what was followed and where to
 |---|---|
 | A01 Broken access control | Everything is refused unless a rule allows it, checked by Google. A test notices if any one condition is missing |
 | A02 Security misconfiguration | Headers and Google's settings are in code, and set by a script that lists what took effect. The headers, the password rule and the key's limits are checked daily |
-| A03 Software supply chain failures | Versions and fingerprints for everything built in or used to test and publish, a week's wait for updates, code scanning, no install scripts, no outside code in the page |
+| A03 Software supply chain failures | Versions and fingerprints for everything built in or used to test and publish, a week's wait for updates, a daily look for known weaknesses in the built-in libraries, code scanning, no install scripts, no outside code in the page |
 | A04 Cryptographic failures | Encryption on the device with standard parts, and a key that changes when someone leaves |
 | A05 Injection | Text is never read as code. Trusted Types and a strict policy back that up. Imported files are checked, and exported spreadsheet cells can't start a formula |
 | A06 Insecure design | This document. Nothing that identifies the people served |
@@ -212,9 +212,17 @@ This is not a certification or an audit. It shows what was followed and where to
 
 ## How it was tested
 
-TESTNUMBERS
+On 29 December 2026 these all passed:
 
-**Removing the protections on purpose.** Tests that pass can still miss things. So a script takes each condition out of the access rules, one at a time, and runs the attack tests against the weakened rules. If none fails, that condition wasn't really tested. The first time, 126 of 234 went unnoticed. That led to simpler rules, and to tests that start from a request that is allowed and spoil exactly one thing. MUTATIONNUMBERS GitHub repeats this on every change.
+| What was tested | Tests |
+| --- | --- |
+| The access rules and Google's sign-in, attacked directly in Google's own emulators | 49 |
+| Keys, approvals, changing the lock and the history, against the same emulators, with a storage service that lies and apps that have been altered | 57 |
+| Sharing between real browsers | 15 |
+| The rest of the app in a real browser, including its protections | 33 |
+| The parts on their own: encryption, password checks, the offline copy, the setup line, the sums | 210 |
+
+**Removing the protections on purpose.** Tests that pass can still miss things. So a script takes each condition out of the access rules, one at a time, and runs the attack tests against the weakened rules. If none fails, that condition wasn't really tested. The first time, 126 of 234 went unnoticed. That led to simpler rules, and to tests that start from a request that is allowed and spoil exactly one thing. Now there are 232 conditions, and no removal goes unnoticed. A test fails for 229 of them. The other 3 are checked in two places on purpose, and a test fails when both are gone. GitHub repeats this on every change.
 
 **Playing the attacker.** The sharing tests include a storage service that lies: it swaps public keys, brings back old ones, invents pantries and changes who wrote what. Others play a volunteer whose app has been altered to send anything it likes.
 

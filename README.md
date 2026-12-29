@@ -52,7 +52,7 @@ A pantry's records show what is on the shelf, who volunteers and how busy it is.
 - **Two-step sign-in** for coordinators, passwords of 15 characters or more checked against leaked ones, and sign-ins that run out.
 - **A page that is hard to attack.** No scripts from other sites, no cookies or tracking, a browser policy that refuses whatever isn't on a short list, and an offline copy that is checked file by file.
 
-**How that was tested.** The attack tests run against Google's own emulators, including tests where the attacker controls the whole database. To check the tests themselves, a script takes each of the RULECOUNT conditions out of the access rules, one at a time, and sees whether a test notices. At first 126 of 234 went unnoticed. Now none do. Two more copies of Claude, which hadn't seen the reasoning, then tried to break it. They found no way in for a stranger, but [five real problems](docs/SECURITY_DESIGN.md#what-the-reviews-found), which are fixed. Every day, GitHub also checks that the files of the live site are byte for byte the code you see here.
+**How that was tested.** The attack tests run against Google's own emulators, including tests where the attacker controls the whole database. To check the tests themselves, a script takes each of the 232 conditions out of the access rules, one at a time, and sees whether a test notices. At first 126 of 234 went unnoticed. Now none do. Two more copies of Claude, which hadn't seen the reasoning, then tried to break it. They found no way in for a stranger, but [five real problems](docs/SECURITY_DESIGN.md#what-the-reviews-found), which are fixed. Every day, GitHub also checks that the files of the live site are byte for byte the code you see here.
 
 **What it can't do.** No security professional has reviewed it, and no app can protect an unlocked phone or take back what someone already saw. The [security design](docs/SECURITY_DESIGN.md) has the full threat model and an honest list of limits.
 
@@ -136,11 +136,11 @@ No framework and no build step. Two libraries are bundled, and each loads only w
 npm ci --ignore-scripts             # install dev tools
 npx playwright install chromium     # once, for end-to-end tests
 npm run lint                        # ESLint (includes rules that ban innerHTML)
-npm test                            # UNITCOUNT unit tests (Node's built-in runner)
-npm run test:e2e                    # E2ECOUNT browser tests in headless Chromium
+npm test                            # 210 unit tests (Node's built-in runner)
+npm run test:e2e                    # 33 browser tests in headless Chromium
 npm run check                       # all of the above
 npm run firebase                    # once, Google's emulators for the next two (they need Java 25)
-npm run test:cloud                  # CLOUDCOUNT sharing and attack tests in those emulators
+npm run test:cloud                  # 121 sharing and attack tests in those emulators
 npm run test:mutations              # take out each access condition and see that a test notices (about 5 minutes)
 npm run seal                        # after changing a file of the site: update its fingerprint in the offline copy
 npm run check:live                  # is the live site exactly this code, with its protections on?
@@ -183,7 +183,7 @@ app.js            the other screens
 ui.js             small page helpers (elements, messages, dialogs)
 sw.js             offline copy of the app, each file checked by its fingerprint (never any pantry data)
 sample-data.js    fictional demo data built with the real ledger rules
-vendor/           the two bundled libraries and their licenses;  fonts/  two open fonts
+vendor/           the two bundled libraries, their licenses and versions;  fonts/  two open fonts
 scripts/firebase-setup.sh  publishes the site and sets up the Google project behind it
 scripts/site.mjs  which files make up the site;  build-site.mjs, seal.mjs, serve.mjs and check-live.mjs use it
 scripts/measure-forecast.js  the forecast measurements above

@@ -61,7 +61,7 @@ Living tracker so any session can pick up the work. Update it as tasks move. Dec
 - 2026-12-28, v3.0, found before release: a large pantry's bag plan stopped at 40 versions and said there wasn't enough food; expected households were too high in a pantry's first weeks; the forecast range held only 76% instead of 80%. A separate Claude review then found ten more, all fixed with tests: no shortage list for a pantry that doesn't log hand-outs; v2.2 phones silently dropping new fields; the setup answer for weeks ignored; slow items that are out missing from Home; untouched stock called waste too early; weeks with only out-of-date stock counted as no demand; the printed order list cut to 8; the weekly chart reaching outside its period; a typed question erased by a late answer; a finished delivery pulling the user off another screen.
 
 ## Test results
-- v4.0 (2026-12-29): TASKNUMBERS
+- v4.0 (2026-12-29): lint clean; 210/210 unit; 33/33 e2e (Chromium); 121/121 sharing and attack tests against the Firebase emulators; 232 of 232 removed access conditions noticed; npm audit 0 vulnerabilities in the bundled libraries and the test tools; in Google's publishing tool 0 high and 7 moderate entries, from 2 packages it doesn't use to publish (D34).
 - v3.0 (2026-12-28): lint clean; 149/149 unit; 29/29 e2e (Chromium); 37/37 sharing tests against the Firebase emulators.
 - v0.1: 13/13 unit; CI green on PR #1.
 - v1.0 (2026-12-17): lint clean; 40/40 unit; 11/11 e2e (Chromium); npm audit 0 vulnerabilities.

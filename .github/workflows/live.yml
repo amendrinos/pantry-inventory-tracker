@@ -1,5 +1,6 @@
 name: live site
 # Every day: is the live site exactly the code in this repository, with its protections on, and do strangers still get nothing?
+# And has a weakness become known in one of the two libraries built into it?
 on:
   push:
   schedule:
@@ -21,3 +22,5 @@ jobs:
         with:
           node-version: 22
       - run: npm run check:live
+      - run: npm audit --prefix vendor
+        if: ${{ !cancelled() }}

@@ -120,16 +120,26 @@ test("nothing in GitHub's automatic checks can change underneath, or change the 
   }
 });
 
+/** The file, the package it was made from, and the fingerprint of the file. */
+const BUNDLED = [
+  ["vendor/anthropic-sdk.min.js", "@anthropic-ai/sdk", "1.25.0", "e419944d1b57065cded54bd16b26c533e1f870e2c11bfe3d308f15c7b3002d66"],
+  ["vendor/zxing.min.js", "@zxing/library", "0.21.3", "d7cc8f69dd70bdcf3ac00c9ae572bf2acb9f4132ba379c72df842e4db918652d"],
+];
 test("the code from other people is exactly what was checked in", () => {
   // Anyone can rebuild these files from the versions named in DECISIONS.md and compare.
-  const sums = {
-    "vendor/anthropic-sdk.min.js": "e419944d1b57065cded54bd16b26c533e1f870e2c11bfe3d308f15c7b3002d66",
-    "vendor/zxing.min.js": "d7cc8f69dd70bdcf3ac00c9ae572bf2acb9f4132ba379c72df842e4db918652d",
-  };
   const { createHash } = require("node:crypto");
-  for (const [file, sum] of Object.entries(sums)) {
+  for (const [file, , , sum] of BUNDLED) {
     const body = readFileSync(join(__dirname, "..", file));
     assert.equal(createHash("sha256").update(body).digest("hex"), sum, file);
     assert.doesNotMatch(body.toString("utf8"), /\beval\(|new Function\(/, `${file} runs under the page's security policy`);
   }
+});
+
+test("a weakness that becomes known in a bundled library is noticed, though npm can't see inside the files", () => {
+  // The list has to name the versions that are really in the files, or the wrong ones are looked up.
+  assert.deepEqual(JSON.parse(read("vendor/package.json")).dependencies, Object.fromEntries(BUNDLED.map(([, name, version]) => [name, version])));
+  const locked = JSON.parse(read("vendor/package-lock.json")).packages;
+  for (const [, name, version] of BUNDLED) assert.equal(locked[`node_modules/${name}`].version, version, name);
+  // Looked up on every change, and every day in between.
+  for (const f of ["test.yml", "live.yml"]) assert.match(read(`.github/workflows/${f}`), /^ +- run: npm audit --prefix vendor$/m, f);
 });

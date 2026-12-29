@@ -59,9 +59,19 @@ Found by the two reviewers, and fixed: a removed person who got into a teammate'
 
 ## Testing results (29 December 2026)
 
-REPORTNUMBERS
+All of these ran on the version described here, and none failed:
 
-**Checking the tests.** A script takes each condition out of the access rules, one at a time, and runs the attack tests on what's left. The first time, 126 of 234 removals went unnoticed. MUTATIONNUMBERS
+| What | Tests |
+| --- | --- |
+| Unit tests | 210 |
+| The app in a real browser (Chromium) | 33 |
+| Access rules and sign-in, attacked directly in Google's emulators | 49 |
+| Team sharing against the emulators, including a storage service that lies | 57 |
+| Sharing between real browsers | 15 |
+
+The code checker reports nothing. `npm audit` knows of no weakness in the two libraries built into the site, or in the tools that test it. In Google's publishing tool it lists two packages with moderate ones, in parts that this project doesn't use to publish (DECISIONS.md D34).
+
+**Checking the tests.** A script takes each condition out of the access rules, one at a time, and runs the attack tests on what's left. The first time, 126 of 234 removals went unnoticed. Now there are 232, and none goes unnoticed: a test fails for 229 of them, and the other 3 are checked in two places on purpose.
 
 **Upgrades.** Data saved by v2.2 and by the real v1.0 page was loaded in the versions after them, with the same quantities and totals. v4.0 doesn't change how an inventory is saved.
 
