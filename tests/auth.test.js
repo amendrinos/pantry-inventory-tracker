@@ -1,6 +1,5 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createHash } = require("node:crypto");
 const A = require("../auth.js");
 
 /** Replace fetch for one test, and see what was asked. */
@@ -44,11 +43,13 @@ test("Google is told which site is asking and nothing more, and a refusal over t
   await assert.rejects(accounts.signIn("ana@example.org", "code"), (e) => e.kind === "refused" && /tracker's own site/.test(e.message));
 });
 
+/** A well-known phrase and its SHA-1, worked out outside this project (printf '…' | sha1sum). */
+const KNOWN = { phrase: "correct horse battery staple", print: "ABF7AAD6438836DBE526AA231ABDE2D0EEF74D42" };
+
 test("the leak check sends five characters of a fingerprint and nothing else", async (t) => {
-  const password = "correct horse battery staple";
-  const print = createHash("sha1").update(password).digest("hex").toUpperCase();
+  const { phrase, print } = KNOWN;
   const asked = pretend(t, () => new Response(`${"0".repeat(35)}:0\r\n${print.slice(5)}:81\r\n${"F".repeat(35)}:3`));
-  assert.equal(await A.leaked(password), 81);
+  assert.equal(await A.leaked(phrase), 81);
   assert.equal(asked.length, 1);
   assert.equal(asked[0].url, `https://api.pwnedpasswords.com/range/${print.slice(0, 5)}`);
   assert.equal(asked[0].headers["Add-Padding"], "true", "so the size of the answer says nothing");
@@ -58,13 +59,11 @@ test("the leak check sends five characters of a fingerprint and nothing else", a
 });
 
 test("a password that isn't in the list, and padding that isn't real, both count as clean", async (t) => {
-  const password = "correct horse battery staple";
-  const rest = createHash("sha1").update(password).digest("hex").toUpperCase().slice(5);
   let body = "";
   pretend(t, () => new Response(body));
-  assert.equal(await A.leaked(password), 0);
-  body = `${rest}:0`;
-  assert.equal(await A.leaked(password), 0);
+  assert.equal(await A.leaked(KNOWN.phrase), 0);
+  body = `${KNOWN.print.slice(5)}:0`;
+  assert.equal(await A.leaked(KNOWN.phrase), 0);
 });
 
 test("if the leak check can't be reached, that is not the same as clean", async (t) => {

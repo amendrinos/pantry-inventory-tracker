@@ -69,7 +69,7 @@ All of these ran on the version described here, and none failed:
 | Team sharing against the emulators, including a storage service that lies | 57 |
 | Sharing between real browsers | 15 |
 
-The code checker reports nothing. `npm audit` knows of no weakness in the two libraries built into the site, or in the tools that test it. In Google's publishing tool it lists two packages with moderate ones, in parts that this project doesn't use to publish (DECISIONS.md D34).
+The code checker reports nothing. GitHub's CodeQL scanner raised nothing about the site's scripts, and one thing about a test script that is meant to be that way (docs/SECURITY_DESIGN.md). `npm audit` knows of no weakness in the two libraries built into the site, or in the tools that test it. In Google's publishing tool it lists two packages with moderate ones, in parts that this project doesn't use to publish (DECISIONS.md D34).
 
 **Checking the tests.** A script takes each condition out of the access rules, one at a time, and runs the attack tests on what's left. The first time, 126 of 234 removals went unnoticed. Now there are 232, and none goes unnoticed: a test fails for 229 of them, and the other 3 are checked in two places on purpose.
 

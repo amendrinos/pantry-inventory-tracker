@@ -226,6 +226,8 @@ On 29 December 2026 these all passed:
 
 **Playing the attacker.** The sharing tests include a storage service that lies: it swaps public keys, brings back old ones, invents pantries and changes who wrote what. Others play a volunteer whose app has been altered to send anything it likes.
 
+**A scanner that isn't Claude.** GitHub's CodeQL reads all of the code on every pull request and once a week, with its larger set of security checks. It raised nothing about the site's own scripts. In the tests it pointed at four lines. Three were rewritten. The fourth is meant to be that way: the script that weakens the access rules has to send them to the emulator, and it refuses to talk to any other computer.
+
 **Not tested:** two-step sign-in and email against Google's real service before release (the tests use a stand-in), Safari and Firefox, and anything nobody has thought of yet.
 
 ## Check it yourself

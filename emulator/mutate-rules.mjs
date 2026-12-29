@@ -15,7 +15,10 @@ import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { cpus } from "node:os";
 
-const STORE = `http://${process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8080"}`;
+const host = process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8080";
+// It hands out weakened rules, so it may only ever talk to an emulator on this computer.
+if (!/^(127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(host)) throw new Error(`${host} isn't on this computer`);
+const STORE = `http://${host}`;
 const text = await readFile(new URL("../firestore.rules", import.meta.url), "utf8");
 // Comments and quoted text can hold anything, so blank them out for finding conditions. Positions stay the same.
 const plain = text.replace(/\/\/.*|'[^']*'/g, (m) => (m.startsWith("'") ? "'" + "_".repeat(m.length - 2) + "'" : " ".repeat(m.length)));

@@ -443,7 +443,7 @@ describe("sharing in real browsers", { concurrency: 3 }, () => {
     await says(thief.page, "#team-body .status", /is on its way/);
     await thief.page.goto(await mailLink(ana.email, "PASSWORD_RESET", "resetPassword"));
     await title(thief.page, "Set a new password");
-    assert.match(await thief.page.textContent("#team-body"), new RegExp(ana.email.replace(/[.+]/g, "\\$&")));
+    assert.ok((await thief.page.textContent("#team-body")).includes(ana.email));
     await thief.page.fill("#team-body [name=password]", "too short");
     await thief.page.click("#team-body button[type=submit]");
     await says(thief.page, "#team-body .status", /at least 15/);
