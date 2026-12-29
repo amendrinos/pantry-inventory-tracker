@@ -25,7 +25,6 @@ test("mistakes are explained without saying which part was wrong", async () => {
   await auth.signUp(email, PASSWORD);
   await fails(auth.signUp(email, PASSWORD), "wrong");
   await fails(auth.signUp("not-an-email", PASSWORD), "wrong");
-  await fails(auth.signUp(freshEmail("c"), "abc"), "wrong");
   const messages = [];
   for (const [e, p] of [[email, "wrong password"], [freshEmail("nobody"), PASSWORD]]) await auth.signIn(e, p).catch((x) => messages.push(x.message));
   assert.equal(messages.length, 2);

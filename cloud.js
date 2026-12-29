@@ -75,6 +75,10 @@
       }
     }
 
+    /** Up to `limit` of a pantry's documents, as Google sends them. Always a query, because its limit is what the access rules look at. */
+    const list = (space, kind, limit, more) => call(`/pantries/${space}:runQuery`, { structuredQuery: { from: [{ collectionId: kind }], limit, ...more } });
+    const found = (rows) => rows.filter((r) => r.document).map((r) => r.document);
+
     // ----- single steps, put together below so that either all of them happen or none -----
     const make = (name, fields) => ({ update: { name, fields }, currentDocument: { exists: false } });
     const edit = (name, fields, paths) => ({ update: { name, fields }, updateMask: { fieldPaths: paths || Object.keys(fields) }, currentDocument: { exists: true } });
@@ -174,15 +178,10 @@
         commit([edit(pantry(space), { epoch: num(n) }), make(epoch(space, n), { prev: blob(prev), boxes: map(boxes) }), note(space, log, by, "rotate")]),
 
       // ----- for coordinators -----
+      /** Everyone, or only those with one role. */
       async people(space, role) {
-        if (!role) {
-          const r = await call(`/pantries/${space}/members`, null, { pageSize: String(PEOPLE) });
-          return (r.documents || []).map((d) => readMember(lastPart(d.name), d.fields || {}, d.createTime));
-        }
-        const rows = await call(`/pantries/${space}:runQuery`, {
-          structuredQuery: { from: [{ collectionId: "members" }], where: { fieldFilter: { field: { fieldPath: "role" }, op: "EQUAL", value: text(role) } }, limit: PEOPLE },
-        });
-        return rows.filter((r) => r.document).map((r) => readMember(lastPart(r.document.name), r.document.fields || {}, r.document.createTime));
+        const rows = await list(space, "members", PEOPLE, role && { where: { fieldFilter: { field: { fieldPath: "role" }, op: "EQUAL", value: text(role) } } });
+        return found(rows).map((d) => readMember(lastPart(d.name), d.fields || {}, d.createTime));
       },
       approve: (space, uid, n, { welcome, sealed, by, log }) =>
         commit([edit(member(space, uid), { role: text("member"), welcome: blob(welcome), log: text(log) }), box(space, n, uid, sealed), note(space, log, by, "approve", uid)]),
@@ -211,8 +210,8 @@
       requireTwo: (space, { by, log }) => commit([edit(pantry(space), { two: flag(true) }), note(space, log, by, "two")]),
       /** The newest entries in the access log: [{ t, by, act, who }]. */
       async log(space) {
-        const rows = await call(`/pantries/${space}:runQuery`, { structuredQuery: { from: [{ collectionId: "log" }], orderBy: [{ field: { fieldPath: "t" }, direction: "DESCENDING" }], limit: LOG } });
-        return rows.filter((r) => r.document).map(({ document: d }) => ({ t: Date.parse(d.fields.t.timestampValue), by: d.fields.by.stringValue, act: d.fields.act.stringValue, who: d.fields.who.stringValue }));
+        const rows = await list(space, "log", LOG, { orderBy: [{ field: { fieldPath: "t" }, direction: "DESCENDING" }] });
+        return found(rows).map((d) => ({ t: Date.parse(d.fields.t.timestampValue), by: d.fields.by.stringValue, act: d.fields.act.stringValue, who: d.fields.who.stringValue }));
       },
       note: (space, by, act, log) => commit([note(space, log, by, act)]),
 
@@ -243,22 +242,18 @@
       async since(space, cursor) {
         const [from, last] = String(cursor || "").split("|");
         const start = { values: [{ timestampValue: from }, ...(last ? [{ referenceValue: change(space, last) }] : [])], before: !last };
-        const rows = await call(`/pantries/${space}:runQuery`, {
-          structuredQuery: {
-            from: [{ collectionId: "changes" }],
-            orderBy: [
-              { field: { fieldPath: "t" }, direction: "ASCENDING" },
-              { field: { fieldPath: "__name__" }, direction: "ASCENDING" },
-            ],
-            limit: PAGE,
-            ...(from ? { startAt: start } : {}),
-          },
+        const rows = await list(space, "changes", PAGE, {
+          orderBy: [
+            { field: { fieldPath: "t" }, direction: "ASCENDING" },
+            { field: { fieldPath: "__name__" }, direction: "ASCENDING" },
+          ],
+          ...(from ? { startAt: start } : {}),
         });
-        const found = rows.filter((r) => r.document).map((r) => r.document);
-        const changes = found.map((d) => ({ id: lastPart(d.name), k: Number(d.fields?.k?.integerValue || 0), by: d.fields?.by?.stringValue || "", bytes: readBlob(d.fields?.c) }));
+        const page = found(rows);
+        const changes = page.map((d) => ({ id: lastPart(d.name), k: Number(d.fields?.k?.integerValue || 0), by: d.fields?.by?.stringValue || "", bytes: readBlob(d.fields?.c) }));
         const time = Date.parse(rows.map((r) => r.readTime).filter(Boolean).pop()) || 0;
-        if (found.length === PAGE) {
-          const end = found[PAGE - 1];
+        if (page.length === PAGE) {
+          const end = page[PAGE - 1];
           return { changes, cursor: `${end.fields.t.timestampValue}|${lastPart(end.name)}`, more: true, time };
         }
         const upTo = time ? new Date(time - LOOK_BACK_MS).toISOString() : "";
@@ -276,9 +271,8 @@
         };
         for (const kind of ["changes", "log", "members"]) {
           for (;;) {
-            // Asking for a field that isn't there brings back names alone.
-            const r = await call(`/pantries/${space}/${kind}`, null, { pageSize: String(PAGE), "mask.fieldPaths": "none" });
-            const names = (r.documents || []).map((d) => d.name).filter((n) => n !== member(space, uid));
+            const rows = await list(space, kind, PAGE, { select: { fields: [{ fieldPath: "__name__" }] } });
+            const names = found(rows).map((d) => d.name).filter((n) => n !== member(space, uid));
             if (!names.length) break;
             await gone(names);
           }

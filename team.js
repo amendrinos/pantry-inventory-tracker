@@ -179,12 +179,26 @@
       if (!team || team.uid !== c.uid || team.confirmed !== c.confirmed || team.email !== c.email) keep({ uid: c.uid, email: c.email, confirmed: c.confirmed });
       return c;
     }
+    /** Another tab of this browser may have signed in again or changed the password. True if it left newer keys. */
+    async function catchUp() {
+      const kept = await keychain.get();
+      if (!kept?.priv || kept.uid !== team?.uid) return false;
+      if (kept.refreshToken === mine?.refreshToken && Vault.toText(kept.pub) === Vault.toText(mine?.pub || [])) return false;
+      mine = kept;
+      own = null;
+      return true;
+    }
+    /** Do something that needs what is in the keychain, and once more if another tab has left something newer. */
+    const orNewer = (fn) => fn().catch(async (e) => {
+      if (!(await catchUp())) throw e;
+      return fn();
+    });
     async function token(fresh) {
       if (!idToken || fresh || now() >= tokenUntil) {
         if (!team?.uid) throw new CloudError("signed-out", "Please sign in again.");
         if (mine?.uid !== team.uid) mine = await keychain.get();
         if (mine?.uid !== team.uid || !mine.refreshToken) throw new CloudError("signed-out", "Please sign in again.");
-        await useSession(await auth.refresh(mine.refreshToken));
+        await useSession(await orNewer(() => auth.refresh(mine.refreshToken)));
       }
       if (now() - typedAt > SESSION_MS) throw new CloudError("signed-out", "It has been a month, so please sign in again.");
       return idToken;
@@ -444,7 +458,7 @@
           if (!box) throw new CloudError("no-key", "The pantry's key was just changed. You'll get the new one as soon as a coordinator opens the app.");
           let mineNow;
           try {
-            mineNow = await Vault.openSeal(await me(), rootKey, keyLabel(space, p.epoch, team.uid), box);
+            mineNow = await orNewer(async () => Vault.openSeal(await me(), rootKey, keyLabel(space, p.epoch, team.uid), box));
           } catch {
             // Sealed to a newer key pair than the one here, unless the password was typed just now.
             if (proved()) throw new CloudError("problem", "The copy of this pantry's key that was sent to you doesn't open. Ask a coordinator to remove you and let you in again.");
@@ -848,10 +862,10 @@
       if (pending()) throw new CloudError("offline", "Some changes from this device haven't been sent yet. Connect to the internet and try again.");
     }
     /** Sign this device out and clear the inventory from it. The person stays on the team. */
-    async function signOut(anyway) {
+    async function signOut({ anyway, why } = {}) {
       if (on()) {
         if (!anyway) await allSent();
-        if (on()) await clearDevice("You're signed out, and the inventory was cleared from this device. Sign in to open it again.");
+        if (on()) await clearDevice(why || "You're signed out, and the inventory was cleared from this device. Sign in to open it again.");
       } else {
         await signedOut();
         host.changed();
@@ -891,9 +905,14 @@
       const list = await cloud.people(team.space);
       const out = [];
       for (const m of list) out.push({ uid: m.uid, role: m.role, email: m.email, since: m.since, me: m.uid === team.uid, name: await readName(r, m) });
-      asked = list.filter((m) => m.role === "waiting").length;
+      countWaiting(list.filter((m) => m.role === "waiting").length);
       const rank = { waiting: 0, lead: 1, member: 2, removed: 3 };
       return out.sort((a, b) => rank[a.role] - rank[b.role] || (a.name || a.email).localeCompare(b.name || b.email));
+    }
+    function countWaiting(n) {
+      if (n === asked) return;
+      asked = n;
+      host.changed();
     }
     /** How many people are waiting to be let in. */
     async function countAsked() {
@@ -901,10 +920,7 @@
       const r = await keys();
       if (r.two && !second) return 0;
       const n = (await cloud.people(team.space, "waiting")).length;
-      if (n !== asked) {
-        asked = n;
-        host.changed();
-      }
+      countWaiting(n);
       return n;
     }
     /** Let someone in: hand them the pantry's key, sealed so that only they can open it. */
@@ -1016,7 +1032,12 @@
     function touch() {
       if (team?.borrowed && now() - team.used > MINUTE) keep({ used: now() });
     }
-    const idleTooLong = () => !!(team?.borrowed && team.uid && now() - team.used > IDLE_MS);
+    /** How long a shared computer has gone unused, in milliseconds. Always 0 on a person's own device. */
+    function unused() {
+      if (!team?.borrowed || !team.uid) return 0;
+      const ms = now() - team.used;
+      return ms < -MINUTE ? Infinity : Math.max(0, ms); // if its clock was set back, nobody can say
+    }
 
     return {
       available,
@@ -1043,7 +1064,12 @@
         const old = team;
         load();
         if (team?.uid !== old?.uid) forgetPerson();
-        else if (team?.space !== old?.space || team?.role !== old?.role) forgetPantry();
+        else if (["confirmed", "space", "role"].some((k) => team?.[k] !== old?.[k])) {
+          // This page's keys and sign-in are from before that, so read both again when they're next needed.
+          mine = own = null;
+          tokenUntil = 0;
+          if (team?.space !== old?.space || team?.role !== old?.role) forgetPantry();
+        }
         host.changed();
       },
       /** Before version 4 the pantry's key was kept as text. Sharing starts over with the new sign-in. */
@@ -1061,9 +1087,9 @@
       start, openLink, dropLink, ask, takeBack, checkIn, enter, leave, stopForAll,
       record, recordUndo, sync, release: takeIn,
       people, countAsked, approve, turnAway, remove, setRole, invite, newInvite, cancelInvite, rename, history,
-      touch, idleTooLong,
+      touch, unused,
     };
   }
 
-  return { create, cleanTeam, cleanShared, MAX_NAME, IDLE_MS };
+  return { create, cleanTeam, cleanShared, IDLE_MS };
 });

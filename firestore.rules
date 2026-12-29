@@ -37,7 +37,7 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/approved/$(request.auth.token.email))
         && space.matches('^[A-Za-z0-9_-]{22}$')
         && after() == {'owner': request.auth.uid, 'epoch': 1, 'two': false, 'closing': ''}
-        && getAfter(member(space, request.auth.uid)).data.role == 'lead'
+        && existsAfter(member(space, request.auth.uid))
         && existsAfter(epochDoc(space, 1));
       allow update: if isLead(space) && (
         // A new key: always the next number, stored in the same step.
@@ -55,10 +55,11 @@ service cloud.firestore {
         // Volunteers don't see each other's email addresses. Only a lead does.
         allow get: if (isSelf(uid) && confirmed()) || isLead(space);
         allow list: if isLead(space) && request.query.limit <= 200;
-        allow create: if isSelf(uid) && confirmed() && recent() && goodMember()
+        // Coordinators approve an email address, so a record always carries its owner's confirmed one.
+        allow create: if isSelf(uid) && confirmed() && recent() && goodMember(request.auth.token.email)
           && ((after().role == 'lead' && startsPantry(space) && logged(space, uid, 'start'))
             || (after().role == 'waiting' && hasInvite(space) && logged(space, uid, 'ask')));
-        allow update: if confirmed() && recent() && goodMember() && (
+        allow update: if confirmed() && recent() && goodMember(isSelf(uid) ? request.auth.token.email : before().email) && (
           // Asking to join, or asking again with a new key. Whatever someone was before, they wait.
           (isSelf(uid) && after().role == 'waiting' && hasInvite(space) && logged(space, uid, 'ask'))
           // Your own name, and tidying up after being let in.
@@ -85,9 +86,7 @@ service cloud.firestore {
         allow get: if isActive(space);
         allow create: if goodEpoch() && (
           (n == '1' && startsPantry(space) && request.auth.uid in after().boxes)
-          || (isLead(space) && after().prev.size() > 0
-            && getAfter(pantry(space)).data.epoch == get(pantry(space)).data.epoch + 1
-            && n == string(getAfter(pantry(space)).data.epoch)));
+          || (isLead(space) && after().prev.size() > 0 && n == string(getAfter(pantry(space)).data.epoch)));
         // Only the current key can be sealed to more people. A volunteer can only replace their own copy.
         allow update: if isActive(space) && goodEpoch() && onlyChanges(['boxes'])
           && n == string(get(pantry(space)).data.epoch)
@@ -103,7 +102,6 @@ service cloud.firestore {
         // `k` must be the current key, so a device that missed a key change can't use the old one.
         allow create: if isActive(space)
           && change.matches('^[A-Za-z0-9_-]{20}$')
-          && after().keys().hasAll(['v', 'k', 'c', 't', 'by'])
           && after().keys().hasOnly(['v', 'k', 'c', 't', 'by'])
           && after().v == 2
           && after().c is bytes
@@ -120,13 +118,10 @@ service cloud.firestore {
         allow get: if isLead(space);
         allow list: if isLead(space) && request.query.limit <= 100;
         // No one can change an entry, and an entry about access can't be made without the change it describes.
-        allow create: if confirmed() && recent()
-          && entry.matches('^[A-Za-z0-9_-]{20}$')
-          && after().keys().hasAll(['t', 'by', 'act', 'who'])
+        allow create: if entry.matches('^[A-Za-z0-9_-]{20}$')
           && after().keys().hasOnly(['t', 'by', 'act', 'who'])
           && after().t == request.time
           && after().by == request.auth.uid
-          && after().who is string && after().who.matches('^[A-Za-z0-9_-]{1,128}$')
           && (after().act in ['start', 'ask', 'approve', 'refuse', 'remove', 'lead', 'member', 'rekey']
             ? getAfter(member(space, after().who)).data.log == entry
             : after().who == request.auth.uid
@@ -195,7 +190,7 @@ service cloud.firestore {
     // The log entry named in the member's record was made in this same step, and says this.
     function logged(space, uid, act) {
       let entry = getAfter(/databases/$(database)/documents/pantries/$(space)/log/$(after().log)).data;
-      return entry.t == request.time && entry.by == request.auth.uid && entry.who == uid && entry.act == act;
+      return entry.t == request.time && entry.who == uid && entry.act == act;
     }
     function startsPantry(space) {
       return !exists(pantry(space)) && getAfter(pantry(space)).data.owner == request.auth.uid;
@@ -236,35 +231,31 @@ service cloud.firestore {
     }
 
     // ---------- shapes and sizes ----------
+    // Every field is looked at here or by the rule itself, and looking at a missing one is an error, which refuses.
     function goodPerson() {
-      return after().keys().hasAll(['box', 'was', 'home'])
-        && after().keys().hasOnly(['box', 'was', 'home'])
+      return after().keys().hasOnly(['box', 'was', 'home'])
         && after().box is bytes && after().box.size() > 0 && after().box.size() <= 1000
         && after().was is bytes && after().was.size() <= 1000
         && after().home is bytes && after().home.size() <= 1000;
     }
-    function goodMember() {
-      return after().keys().hasAll(['role', 'email', 'pub', 'invite', 'name', 'k', 'welcome', 'log'])
-        && after().keys().hasOnly(['role', 'email', 'pub', 'invite', 'name', 'k', 'welcome', 'log'])
-        && (after().email == request.auth.token.email || (resource != null && after().email == before().email && request.auth.uid != resource.id))
+    function goodMember(email) {
+      return after().keys().hasOnly(['role', 'email', 'pub', 'invite', 'name', 'k', 'welcome', 'log'])
+        && after().email == email
         && after().pub is bytes && after().pub.size() == 65
         && after().invite is string && after().invite.size() <= 20
         && after().name is bytes && after().name.size() <= 400
         && after().k is int
-        && after().welcome is bytes && after().welcome.size() <= 600
-        && after().log is string && after().log.matches('^[A-Za-z0-9_-]{20}$');
+        && after().welcome is bytes && after().welcome.size() <= 600;
     }
     function goodInvite() {
-      return after().keys().hasAll(['id', 'until', 'code', 'k'])
-        && after().keys().hasOnly(['id', 'until', 'code', 'k'])
-        && after().id is string && after().id.matches('^([A-Za-z0-9_-]{20})?$')
-        && after().until is timestamp && after().until <= request.time + duration.value(8, 'd')
+      return after().keys().hasOnly(['id', 'until', 'code', 'k'])
+        && after().id.matches('^([A-Za-z0-9_-]{20})?$')
+        && after().until <= request.time + duration.value(8, 'd')
         && after().code is bytes && after().code.size() <= 400
         && after().k is int;
     }
     function goodEpoch() {
-      return after().keys().hasAll(['prev', 'boxes'])
-        && after().keys().hasOnly(['prev', 'boxes'])
+      return after().keys().hasOnly(['prev', 'boxes'])
         && after().prev is bytes && after().prev.size() <= 400
         && after().boxes is map && after().boxes.size() <= 200;
     }

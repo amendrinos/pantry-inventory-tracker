@@ -25,12 +25,12 @@ globalThis.fetch = (...args) => {
   return realFetch(...args);
 };
 
-/** A phone or laptop. Turn `online` off to cut its connection. */
-function device() {
-  const m = new Map();
+/** A phone or laptop, or another tab of the browser on `same`. Turn `online` off to cut its connection. */
+function device(same) {
+  const m = same?.m || new Map();
   const backend = { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) };
   const store = S.createStore(backend);
-  const d = { m, store, keychain: Keychain.inMemory(), data: S.emptyData(), shared: null, told: [], busy: false, online: true, ahead: 0 };
+  const d = { m, store, keychain: same?.keychain || Keychain.inMemory(), data: S.emptyData(), shared: null, told: [], busy: false, online: true, ahead: 0 };
   const save = (data, shared) => {
     const r = store.save(data, shared);
     if (r.ok) ((d.data = data), (d.shared = shared));
@@ -399,6 +399,38 @@ test("a change passed off as someone else's is ignored", async () => {
   assert.equal(ben.item("Rice").quantity, 20);
 });
 
+test("two tabs of one browser keep up with each other's sign-in, approval and new password", async () => {
+  const ana = await coordinator();
+  const one = device();
+  one.team.openLink((await ana.team.newInvite(PAGE)).link);
+  one.email = freshEmail("ben");
+  await one.team.signUp({ name: "Ben", email: one.email, password: PASSWORD });
+  // The link in the email opens in another tab, which also asks to join.
+  const two = device(one);
+  two.restart();
+  await confirmEmail(one.email);
+  assert.equal(await two.team.checkConfirmed(), true);
+  await two.team.ask();
+  one.team.reread();
+  assert.deepEqual([one.team.who().confirmed, one.team.who().role], [true, "waiting"]);
+  await ana.team.approve((await find(ana, one)).uid);
+  assert.equal(await one.team.checkIn(), true, "the first tab finds out by itself");
+  await one.team.enter();
+  two.restart();
+  await two.team.signIn({ email: one.email, password: PASSWORD });
+  await two.team.changePassword("a different password for ben");
+  // Google cancels every sign-in from before, and the first tab only knows the old one.
+  one.ahead = 61 * 60000;
+  add(one, "Peas", 7);
+  assert.equal(await one.sync(), "ok", one.team.status().message);
+  // A new key is sealed to the newest key pair, which the other tab made.
+  const cy = await volunteer(ana, "Cy");
+  await ana.team.remove((await find(ana, cy)).uid);
+  assert.equal(await one.sync(), "ok", one.team.status().message);
+  await settle(ana);
+  assert.equal(ana.item("Peas").quantity, 7);
+});
+
 test("a forgotten password: a device that was signed in opens the pantry again by itself", async () => {
   const ana = await coordinator();
   const ben = await volunteer(ana, "Ben");
@@ -673,16 +705,18 @@ test("on a shared computer, nobody using it for half an hour counts as too long"
   const desk = device();
   await desk.team.signIn({ email: ana.email, password: PASSWORD, borrowed: true });
   await desk.team.enter();
-  assert.equal(desk.team.idleTooLong(), false);
+  const minutes = (d) => Math.round(d.team.unused() / 60000);
   desk.ahead = 20 * 60000;
+  assert.equal(minutes(desk), 20);
   desk.team.touch();
+  assert.equal(minutes(desk), 0);
   desk.ahead = 45 * 60000;
   desk.restart();
-  assert.equal(desk.team.idleTooLong(), false);
+  assert.equal(minutes(desk), 25, "closing the page doesn't start the count again");
   desk.ahead = 51 * 60000;
-  assert.equal(desk.team.idleTooLong(), true);
+  assert.ok(desk.team.unused() > Team.IDLE_MS);
   ana.ahead = 51 * 60000;
-  assert.equal(ana.team.idleTooLong(), false, "a person's own phone stays signed in");
+  assert.equal(minutes(ana), 0, "a person's own phone stays signed in");
 });
 
 test("a big pantry is sent in pieces and arrives whole", async () => {

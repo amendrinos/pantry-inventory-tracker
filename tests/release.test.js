@@ -9,8 +9,7 @@ const VERSION = JSON.parse(read("package.json")).version;
 
 test("every file agrees on the version", () => {
   assert.match(read("sw.js"), new RegExp(`const VERSION = "${VERSION}"`));
-  assert.match(read("scan.js"), new RegExp(`const VERSION = "${VERSION}"`));
-  const tags = [...read("index.html").matchAll(/(?:src|href)="([\w./-]+\.(?:js|css))(\?v=[^"]*)?"/g)];
+  const tags = [...(read("index.html") + read("404.html")).matchAll(/(?:src|href)="([\w./-]+\.(?:js|css))(\?v=[^"]*)?"/g)];
   assert.ok(tags.length > 8);
   for (const [, file, v] of tags) assert.equal(v, `?v=${VERSION}`, file);
 });
@@ -28,16 +27,62 @@ test("no script uses a regular expression that older iPhones can't load", () => 
   for (const [, file] of read("index.html").matchAll(/src="([\w-]+\.js)/g)) assert.doesNotMatch(read(file), /\(\?<[=!]/, file);
 });
 
-test("the page can only talk to Claude, and to Google's three addresses if sharing is on", () => {
-  const config = {};
-  require("node:vm").runInNewContext(read("team-config.js"), { self: config });
-  const { projectId, apiKey } = config.PantryTeamConfig;
-  assert.equal(!projectId, !apiKey, "both filled in, or neither");
-  const csp = read("index.html").match(/content="(default-src [^"]*)"/)[1];
-  const allowed = csp.match(/connect-src ([^;]*);/)[1];
-  const { ACCOUNTS, TOKENS } = require("../auth.js");
+const config = {};
+require("node:vm").runInNewContext(read("team-config.js"), { self: config });
+const { projectId, apiKey, home } = config.PantryTeamConfig;
+const csp = read("index.html").match(/content="(default-src [^"]*)"/)[1];
+const { hosting } = JSON.parse(read("firebase.json"));
+const sent = Object.fromEntries(hosting.headers.find((r) => r.source === "**").headers.map((h) => [h.key, h.value]));
+
+test("the page can only talk to the addresses it needs", () => {
+  const { ACCOUNTS, TOKENS, LEAKS } = require("../auth.js");
   const { HOST } = require("../cloud.js");
-  assert.equal(allowed, ["https://api.anthropic.com", ...(projectId ? [HOST, ACCOUNTS, TOKENS] : [])].join(" "));
+  const allowed = csp.match(/connect-src ([^;]*);/)[1].split(" ");
+  assert.deepEqual(allowed, ["'self'", "https://api.anthropic.com/v1/messages", "https://api.anthropic.com/v1/models/", `${HOST}/v1/projects/${projectId}/`, `${ACCOUNTS}/v1/`, `${ACCOUNTS}/v2/accounts/`, `${TOKENS}/v1/token`, LEAKS]);
+  assert.ok(projectId && apiKey);
+});
+
+test("the page's rules shut everything off first, and allow nothing written into the page", () => {
+  const rules = Object.fromEntries(csp.split(";").map((r) => r.trim().split(/\s+(.*)/s).slice(0, 2)));
+  assert.equal(rules["default-src"], "'none'");
+  assert.equal(rules["script-src"], "'self'");
+  assert.equal(rules["style-src"], "'self'");
+  for (const r of ["base-uri", "form-action"]) assert.equal(rules[r], "'none'");
+  assert.equal(rules["require-trusted-types-for"], "'script'");
+  assert.equal(rules["trusted-types"], "pantry-files", "one policy, and no way to add another");
+  assert.doesNotMatch(csp, /unsafe|data:|blob:|\*|http:/);
+  // Nothing in the page would need them either.
+  assert.doesNotMatch(read("index.html"), /<script(?![^>]*src=)|\son\w+=|\sstyle=|javascript:/i);
+});
+
+test("the real site sends the same rules as a header, with the ones only a header can carry", () => {
+  assert.equal(sent["Content-Security-Policy"], `${csp}; frame-ancestors 'none'`);
+  assert.equal(sent["X-Frame-Options"], "DENY");
+  assert.equal(sent["X-Content-Type-Options"], "nosniff");
+  assert.equal(sent["Referrer-Policy"], "no-referrer");
+  assert.equal(sent["Cross-Origin-Opener-Policy"], "same-origin");
+  assert.match(sent["Permissions-Policy"], /camera=\(self\).*microphone=\(\)/);
+  assert.match(sent["Permissions-Policy"], /geolocation=\(\)/);
+});
+
+test("only the site's own files are published, and all of them exist", async () => {
+  const { FILES } = await import("../scripts/site.mjs");
+  for (const f of FILES) assert.ok(existsSync(join(__dirname, "..", f)), f);
+  for (const f of FILES) assert.doesNotMatch(f, /test|emulator|scripts|package|\.md$|\.rules$|firebase|\.git|env/i);
+});
+
+test("the site's address is the same everywhere it is written", () => {
+  assert.equal(home, `https://${hosting.site}.web.app/`);
+  for (const f of ["index.html", ".well-known/security.txt", "README.md"]) {
+    const found = [...read(f).matchAll(/https:\/\/([\w-]+)\.web\.app/g)].map((m) => m[1]);
+    assert.ok(found.length, f);
+    for (const name of found) assert.equal(name, hosting.site, f);
+  }
+});
+
+test("the contact for security reports hasn't expired", () => {
+  const until = new Date(read(".well-known/security.txt").match(/^Expires: (.*)$/m)[1]);
+  assert.ok(until - Date.now() > 30 * 86400000, "renew it in .well-known/security.txt");
 });
 
 test("the code from other people is exactly what was checked in", () => {

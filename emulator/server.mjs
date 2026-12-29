@@ -2,13 +2,14 @@
 import { startServer } from "../scripts/serve.mjs";
 import { CONFIG } from "./helpers.mjs";
 
-export async function teamServer(port = 0) {
-  const origins = [...new Set([CONFIG.accountsHost, CONFIG.storageHost].map((u) => new URL(u).origin))].join(" ");
+/** The real site's rules for the page, with only the addresses swapped. */
+export async function teamServer(config = CONFIG, port = 0) {
+  const origins = [...new Set([config.accountsHost, config.storageHost, config.leaksHost].filter(Boolean).map((u) => new URL(u).origin))].join(" ");
   return startServer(port, (path, text) => {
-    if (path === "/team-config.js") return `self.PantryTeamConfig = ${JSON.stringify(CONFIG)};`;
-    if (path !== "/index.html") return text;
-    const out = text.replace(/(content="default-src [^"]*connect-src )[^;]*;/, `$1${origins};`);
-    if (out === text) throw new Error("index.html has no connect-src to change");
+    if (path === "/team-config.js") return `self.PantryTeamConfig = ${JSON.stringify(config)};`;
+    if (path !== "/index.html" && path !== "csp") return text;
+    const out = text.replace(/connect-src 'self' [^;]*;/, `connect-src 'self' ${origins};`);
+    if (out === text) throw new Error("no connect-src to change");
     return out;
   });
 }

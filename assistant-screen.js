@@ -8,27 +8,17 @@
 (function (root) {
   "use strict";
   const A = root.PantryAssistant;
-  const { $, el, fill, toast, announce } = root.PantryUI;
-  // The same version tag as this file, so an update never mixes old and new.
-  const here = document.currentScript.src;
-  const SDK_FILE = new URL(`vendor/anthropic-sdk.min.js${new URL(here).search}`, here).href;
+  const { $, el, fill, toast, announce, loadScript } = root.PantryUI;
   const EXAMPLES = ["What should we give out first this week?", "Are we serving more households than last month?", "What can we put in bags for 40 families?", "What should I ask the food bank for, and why?"];
   const MAX_EDGE = 1568; // pixels; bigger photos cost more and read no better
 
   const money = (c) => (c < 0.01 ? "under 1¢" : `about ${c < 1 ? `${Math.round(c * 100)}¢` : `$${c.toFixed(2)}`}`);
 
-  let loading = null;
-  function loadSdk() {
-    loading ??= new Promise((ok, fail) => {
-      const s = el("script", { src: SDK_FILE });
-      s.onload = () => (root.PantryAnthropic ? ok(root.PantryAnthropic) : fail(new Error("not loaded")));
-      s.onerror = () => {
-        loading = null;
-        fail(new A.AssistantError("Couldn't load the assistant. Check the internet connection."));
-      };
-      document.head.append(s);
+  async function loadSdk() {
+    await loadScript("vendor/anthropic-sdk.min.js").catch(() => {
+      throw new A.AssistantError("Couldn't load the assistant. Check the internet connection.");
     });
-    return loading;
+    return root.PantryAnthropic;
   }
 
   /** A photo small enough to send, as JPEG. */

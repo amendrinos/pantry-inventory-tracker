@@ -1,7 +1,8 @@
 node_modules/
+dist/
+test-results/
 .DS_Store
 *.log
 .env
 .env.*
 !.env.example
-test-results/

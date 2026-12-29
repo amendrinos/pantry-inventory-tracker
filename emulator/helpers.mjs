@@ -6,7 +6,8 @@ export const Auth = require("../auth.js");
 export const Cloud = require("../cloud.js");
 export const Vault = require("../vault.js");
 
-export const PROJECT = "demo-pantry";
+const ACCOUNTS_PROJECT = "demo-pantry";
+export const PROJECT = process.env.PANTRY_PROJECT || ACCOUNTS_PROJECT; // see mutate-rules.mjs
 export const AUTH = `http://${process.env.FIREBASE_AUTH_EMULATOR_HOST || "127.0.0.1:9099"}`;
 const STORE = `http://${process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8080"}`;
 export const CONFIG = {
@@ -24,7 +25,7 @@ export const freshEmail = (who) => `${who}-${process.pid}-${Date.now().toString(
 
 /** The code inside the newest email of one kind: "VERIFY_EMAIL" or "PASSWORD_RESET". */
 export async function emailedCode(email, kind) {
-  const { oobCodes } = await (await fetch(`${AUTH}/emulator/v1/projects/${PROJECT}/oobCodes`)).json();
+  const { oobCodes } = await (await fetch(`${AUTH}/emulator/v1/projects/${ACCOUNTS_PROJECT}/oobCodes`)).json();
   const found = oobCodes.filter((c) => c.email === email && c.requestType === kind).pop();
   if (!found) throw new Error(`no ${kind} email to ${email}`);
   return found.oobCode;

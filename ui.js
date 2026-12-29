@@ -6,6 +6,7 @@
  */
 (function (root) {
   "use strict";
+  const here = document.currentScript.src;
   const $ = (sel, from) => (from || document).querySelector(sel);
 
   function el(tag, props, ...children) {
@@ -159,10 +160,39 @@
     }, 1000);
   }
 
+  // The only scripts that may be added once the page has opened. Browsers with
+  // Trusted Types refuse any other, because of the policy in index.html.
+  const LATER = ["vendor/zxing.min.js", "vendor/anthropic-sdk.min.js", "sw.js"].map((f) => new URL(f, here).href);
+  const rules = {
+    createScriptURL(file) {
+      const url = new URL(file, here).href;
+      if (LATER.includes(url.split("?")[0])) return url;
+      throw new TypeError("not one of this app's files");
+    },
+  };
+  const policy = root.trustedTypes ? root.trustedTypes.createPolicy("pantry-files", rules) : rules;
+  const scriptUrl = (file) => policy.createScriptURL(file);
+  const loading = {};
+  /** Load one of the bigger files when it is first needed, with the same version tag as this one. */
+  function loadScript(file) {
+    loading[file] ??= new Promise((ok, fail) => {
+      const s = document.createElement("script");
+      s.src = scriptUrl(file + new URL(here).search);
+      s.onload = () => ok();
+      s.onerror = () => {
+        delete loading[file];
+        s.remove();
+        fail(new Error("not loaded"));
+      };
+      document.head.append(s);
+    });
+    return loading[file];
+  }
+
   /** Open a <dialog>. The browser keeps focus inside it and gives focus back on close. */
   function openDialog(dlg) {
     if (!dlg.open) dlg.showModal();
   }
 
-  root.PantryUI = { $, el, fill, svg, icon, fmtNum, plural, fmtDate, flash, announce, showBanner, toast, clearToast, armed, download, openDialog, stepper };
+  root.PantryUI = { $, el, fill, svg, icon, fmtNum, plural, fmtDate, flash, announce, showBanner, toast, clearToast, armed, download, openDialog, stepper, scriptUrl, loadScript };
 })(window);

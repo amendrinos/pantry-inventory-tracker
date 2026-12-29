@@ -9,4 +9,6 @@
 (typeof self !== "undefined" ? self : globalThis).PantryTeamConfig = {
   projectId: "pantry-tracker-eb8da",
   apiKey: "AIzaSyD_kkWH4-uSpVuorJeqR6eOA-upkqQFMPA",
+  // The site's own address. The old one on github.io sends people here and has no sign-in.
+  home: "https://foodpantrytracker.web.app/",
 };

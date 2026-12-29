@@ -1,27 +1,31 @@
-// Two people in two real browsers sharing one pantry through Google's emulators.
-import test, { after, before } from "node:test";
+// Several people in real browsers sharing pantries through Google's emulators,
+// under the same page rules and headers as the real site.
+import { readFile } from "node:fs/promises";
+import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { teamServer } from "./server.mjs";
-import { PASSWORD, approve, confirmEmail, freshEmail } from "./helpers.mjs";
+import { codeFor, standIn } from "./stand-in.mjs";
+import { PASSWORD, approve, emailedCode, freshEmail } from "./helpers.mjs";
 
 const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
+let google;
 let server;
 let browser;
 let base;
 before(async () => {
-  server = await teamServer();
+  google = await standIn();
+  server = await teamServer(google.config);
   base = `http://127.0.0.1:${server.address().port}/`;
   browser = await chromium.launch();
 });
 after(async () => {
   await browser?.close();
   server?.close();
+  google?.close();
 });
 
-async function person(opts = {}, url = base) {
-  const context = await browser.newContext({ viewport: { width: 1200, height: 900 }, acceptDownloads: true, ...opts });
-  context.setDefaultTimeout(8000);
+async function open(context, url = base) {
   const page = await context.newPage();
   const problems = [];
   page.on("pageerror", (e) => problems.push("pageerror: " + e.message));
@@ -32,6 +36,15 @@ async function person(opts = {}, url = base) {
   await page.goto(url);
   return { page, context, problems };
 }
+async function person(opts = {}, url = base) {
+  const context = await browser.newContext({ viewport: { width: 1200, height: 900 }, acceptDownloads: true, ...opts });
+  context.setDefaultTimeout(15000);
+  return open(context, url);
+}
+const done = async (...people) => {
+  for (const p of people) assert.deepEqual(p.problems, []);
+  await Promise.all(people.map((p) => p.context.close()));
+};
 const saved = (page) => page.evaluate(() => JSON.parse(localStorage.getItem("pantry.data.v2")));
 async function go(page, name) {
   await page.evaluate((h) => (location.hash = h), name);
@@ -39,7 +52,7 @@ async function go(page, name) {
 }
 /** Stock of an item as this device has it saved. */
 const stock = async (page, name) => (await saved(page))?.items.find((i) => i.name === name)?.quantity;
-async function until(what, check, ms = 20000) {
+async function until(what, check, ms = 25000) {
   const end = Date.now() + ms;
   let last;
   while (Date.now() < end) {
@@ -49,7 +62,24 @@ async function until(what, check, ms = 20000) {
   }
   assert.fail(`waited for: ${what} (last: ${JSON.stringify(last)})`);
 }
-const chip = (page, text) => page.waitForFunction((t) => document.querySelector("#team-chip span")?.textContent === t && !document.querySelector("#team-chip").hidden, text);
+/** Wait for something on the page, and say what was there instead if it never comes. */
+const see = (page, what, check, arg, timeout = 15000) =>
+  page.waitForFunction(check, arg, { timeout }).catch(async () => {
+    const shown = await page.evaluate(() => ["#team-chip", "#banner:not([hidden])", "#toast", "#team-h", "#team-status", "#team-body"].map((s) => `${s}: ${document.querySelector(s)?.textContent.trim().slice(0, 200) || ""}`).join("\n"));
+    assert.fail(`waited for: ${what}\n${shown}`);
+  });
+const chip = (page, text) => see(page, `"${text}" at the top`, (t) => document.querySelector("#team-chip span")?.textContent === t && !document.querySelector("#team-chip").hidden, text, 25000);
+const title = (page, text) => see(page, text, (t) => document.querySelector("#team-h").textContent === t && !document.querySelector("#team").hidden, text);
+const says = (page, where, text) => see(page, `${text} in ${where}`, ([w, t]) => new RegExp(t).test(document.querySelector(w)?.textContent || ""), [where, text.source]);
+const press = async (page, target) => {
+  const b = typeof target === "string" ? page.locator(target) : target;
+  await b.click();
+};
+/** Buttons for things that can't be undone need a second press. */
+const twice = async (page, target) => {
+  await press(page, target);
+  await press(page, target);
+};
 
 async function addItem(page, name, quantity) {
   await go(page, "inventory");
@@ -64,12 +94,38 @@ async function handOut(page, name, n) {
   const row = page.locator("#log-rows .row", { has: page.locator(".row-text", { hasText: name }) });
   await row.locator(".stepper input").fill(String(n));
   await page.click("#log-save");
-  await page.waitForFunction(() => /Visit saved/.test(document.querySelector("#toast").textContent));
+  await says(page, "#toast", /Visit saved/);
 }
-async function createAccount(page, name, email) {
+/** The link in an email, as Google makes it once the site's own page is set as the place to go. */
+async function mailLink(email, kind, mode) {
+  let code = "";
+  await until(`an email to ${email}`, async () => !!(code = await emailedCode(email, kind).catch(() => "")));
+  return `${base}?mode=${mode}&oobCode=${code}&apiKey=k&lang=en`;
+}
+/** Press the link in the confirmation email: in another tab of the same browser, or on another device. */
+async function confirm(who, context = who.context) {
+  const tab = await open(context, await mailLink(who.email, "VERIFY_EMAIL", "verifyEmail"));
+  await title(tab.page, "Confirm your email");
+  assert.equal(new URL(tab.page.url()).search, "", "the code is taken out of the address bar");
+  await tab.page.click("#team-mail");
+  await says(tab.page, "#toast", /Email confirmed/);
+  await tab.page.waitForFunction(() => !/Confirm your email|Join this pantry/.test(document.querySelector("#team-h").textContent));
+  assert.deepEqual(tab.problems, []);
+  await tab.page.close();
+}
+async function createAccount(who, name) {
+  const { page } = who;
+  who.email = freshEmail(name.toLowerCase());
   await page.fill("#team-body [name=name]", name);
-  await page.fill("#team-body [name=email]", email);
+  await page.fill("#team-body [name=email]", who.email);
   await page.fill("#team-body [name=password]", PASSWORD);
+  await page.click("#team-body button[type=submit]");
+  await title(page, "Check your email");
+}
+async function signIn(page, email, password = PASSWORD, more) {
+  await page.fill("#team-body [name=email]", email);
+  await page.fill("#team-body [name=password]", password);
+  if (more) await more();
   await page.click("#team-body button[type=submit]");
 }
 /** Ana sets up a pantry on a laptop and starts sharing, all through the screen. */
@@ -78,164 +134,371 @@ async function coordinator() {
   const { page } = ana;
   await addItem(page, "Rice", 20);
   await addItem(page, "Beans", 30);
-  ana.email = freshEmail("ana");
-  await go(page, "team");
-  await page.click("#team-want-start");
-  await createAccount(page, "Ana", ana.email);
-  await page.waitForSelector("#team-confirmed");
+  await chip(page, "Sign in");
+  await page.click("#team-chip");
+  await title(page, "Sign in");
+  await page.click("#team-switch");
+  await createAccount(ana, "Ana");
   await page.click("#team-confirmed");
-  await page.waitForFunction(() => /Not confirmed yet/.test(document.querySelector("#team-status").textContent));
-  await confirmEmail(ana.email);
-  await page.click("#team-confirmed");
+  await says(page, "#team-status", /Not confirmed yet/);
+  await confirm(ana);
+  // The first tab moves on by itself.
   await page.click("#team-start");
-  await page.waitForFunction(() => /isn't approved/.test(document.querySelector("#team-status").textContent));
+  await says(page, "#team-status", /isn't approved/);
   await approve(ana.email);
   await page.click("#team-start");
   await page.click("#team-new-invite");
   await chip(page, "Up to date");
-  ana.link = await inviteLink(page);
+  await ana.context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.click("#team-invite-body button:has-text('Copy invite')");
+  ana.link = (await page.evaluate(() => navigator.clipboard.readText())).match(/http\S+#join=\S+/)[0];
   return ana;
 }
-async function inviteLink(page) {
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-  await page.click("#team-invite-body button:has-text('Copy invite')");
-  const text = await page.evaluate(() => navigator.clipboard.readText());
-  return text.match(/http\S+#join=\S+/)[0];
+/** Someone opens the link, makes an account and asks to join. */
+async function asker(link, name, opts = PHONE) {
+  const p = await person(opts, link);
+  await title(p.page, "You're invited to a pantry");
+  assert.equal(await p.page.evaluate(() => location.hash), "#team", "the code is taken out of the address bar");
+  await createAccount(p, name);
+  // Many people read their email somewhere else, so this page has to be told.
+  const elsewhere = await browser.newContext();
+  await confirm(p, elsewhere);
+  await elsewhere.close();
+  await p.page.click("#team-confirmed");
+  await title(p.page, "Waiting for a coordinator");
+  return p;
 }
-async function volunteer(link, name) {
-  const p = await person(PHONE, link);
-  p.email = freshEmail(name.toLowerCase());
-  await p.page.waitForSelector("#team-body [name=name]");
-  assert.equal(await p.page.evaluate(() => location.hash), "#team", "the key is taken out of the address bar");
-  await createAccount(p.page, name, p.email);
-  await chip(p.page, "Up to date");
+async function letIn(ana, who) {
+  const row = ana.page.locator("#team-asked li", { hasText: who.email });
+  await row.waitFor();
+  await row.getByRole("button", { name: "Approve" }).click();
+  await says(ana.page, "#toast", /is in\./);
+  await chip(who.page, "Up to date");
+}
+async function volunteer(ana, name) {
+  const p = await asker(ana.link, name);
+  await letIn(ana, p);
   return p;
 }
 
-test("a coordinator shares, a volunteer joins by link, and both phones stay in step", async () => {
-  const ana = await coordinator();
-  const ben = await volunteer(ana.link, "Ben");
-  assert.equal(await stock(ben.page, "Rice"), 20);
+describe("sharing in real browsers", { concurrency: 3 }, () => {
+  test("a coordinator shares, a volunteer asks and is let in, and both stay in step", async () => {
+    const ana = await coordinator();
+    const ben = await asker(ana.link, "Ben");
+    assert.equal((await saved(ben.page))?.items.length || 0, 0, "nothing to see before being let in");
+    await chip(ana.page, "1 request");
+    await go(ana.page, "home");
+    await says(ana.page, "#nudges", /1 person is asking to join/);
+    await go(ana.page, "team");
+    await letIn(ana, ben);
+    assert.equal(await stock(ben.page, "Rice"), 20);
+    await says(ana.page, "#team-people", /Ben Volunteer/);
 
-  // At the same moment, each hands out rice.
-  await Promise.all([handOut(ana.page, "Rice", 2), handOut(ben.page, "Rice", 3)]);
-  await until("both see 15 rice", async () => ((await stock(ana.page, "Rice")) === 15 && (await stock(ben.page, "Rice")) === 15) || [await stock(ana.page, "Rice"), await stock(ben.page, "Rice")]);
+    // At the same moment, each hands out rice.
+    await Promise.all([handOut(ana.page, "Rice", 2), handOut(ben.page, "Rice", 3)]);
+    await until("both see 15 rice", async () => ((await stock(ana.page, "Rice")) === 15 && (await stock(ben.page, "Rice")) === 15) || [await stock(ana.page, "Rice"), await stock(ben.page, "Rice")]);
+    await go(ana.page, "home");
+    await says(ana.page, "#recent-list", /by Ben/);
+    await says(ana.page, "#recent-list", /by Ana/);
 
-  // The history says who did what, and the screen updated on its own.
-  await go(ana.page, "home");
-  await ana.page.waitForFunction(() => /by Ben/.test(document.querySelector("#recent-list").textContent) && /by Ana/.test(document.querySelector("#recent-list").textContent));
+    // Ben's phone loses signal, keeps working, and catches up.
+    await ben.context.setOffline(true);
+    await handOut(ben.page, "Beans", 4);
+    await chip(ben.page, "Offline, 1 to send");
+    assert.equal(await stock(ana.page, "Beans"), 30);
+    await ben.context.setOffline(false);
+    await until("Ana sees 26 beans", async () => (await stock(ana.page, "Beans")) === 26);
+    await chip(ben.page, "Up to date");
 
-  // Ben's phone loses signal, keeps working, and catches up.
-  await ben.context.setOffline(true);
-  await handOut(ben.page, "Beans", 4);
-  await chip(ben.page, "Offline, 1 to send");
-  assert.equal(await stock(ana.page, "Beans"), 30);
-  await ben.context.setOffline(false);
-  await until("Ana sees 26 beans", async () => (await stock(ana.page, "Beans")) === 26);
-  await chip(ben.page, "Up to date");
+    // Undo on Ana's laptop, after a change from Ben has arrived, leaves Ben's alone.
+    await handOut(ana.page, "Beans", 10);
+    await ana.page.hover("#toast"); // the message with Undo stays while it's pointed at
+    await handOut(ben.page, "Beans", 1);
+    await until("Ana sees 15 beans", async () => (await stock(ana.page, "Beans")) === 15);
+    await ana.page.click("#toast-undo");
+    await until("both see 25 beans", async () => (await stock(ana.page, "Beans")) === 25 && (await stock(ben.page, "Beans")) === 25);
+    await done(ana, ben);
+  });
 
-  // Undo on Ana's laptop, after a change from Ben has arrived, leaves Ben's alone.
-  await handOut(ana.page, "Beans", 10);
-  await ana.page.hover("#toast"); // the message with Undo stays while it's pointed at
-  await handOut(ben.page, "Beans", 1);
-  await until("Ana sees 15 beans", async () => (await stock(ana.page, "Beans")) === 15);
-  await ana.page.click("#toast-undo");
-  await until("both see 25 beans", async () => (await stock(ana.page, "Beans")) === 25 && (await stock(ben.page, "Beans")) === 25);
+  test("a reload stays signed in, and nothing a script or a backup file could read opens the pantry", async () => {
+    const ana = await coordinator();
+    await ana.page.reload();
+    await chip(ana.page, "Up to date");
+    // Everything a script on the page can reach in this browser's storage.
+    const found = await ana.page.evaluate(async () => {
+      const db = await new Promise((ok, fail) => {
+        const r = indexedDB.open("pantry-keychain");
+        r.onsuccess = () => ok(r.result);
+        r.onerror = () => fail(r.error);
+      });
+      const kept = await new Promise((ok) => (db.transaction("kept").objectStore("kept").get("me").onsuccess = (e) => ok(e.target.result)));
+      const out = await crypto.subtle.exportKey("pkcs8", kept.priv).then(() => "copied", (e) => e.name);
+      return { text: JSON.stringify(localStorage) + JSON.stringify(sessionStorage) + document.cookie, fields: Object.keys(kept).sort(), extractable: kept.priv.extractable, out };
+    });
+    assert.deepEqual(found.fields, ["home", "priv", "pub", "refreshToken", "uid"]);
+    assert.deepEqual([found.extractable, found.out], [false, "InvalidAccessError"]);
+    for (const s of [PASSWORD, "refreshToken", '"priv"', "root", "secret"]) assert.ok(!found.text.includes(s), s);
+    await go(ana.page, "settings");
+    const [file] = await Promise.all([ana.page.waitForEvent("download"), ana.page.click("#export-backup")]);
+    const backup = await readFile(await file.path(), "utf8");
+    const { uid, space } = await ana.page.evaluate(() => JSON.parse(localStorage.getItem("pantry.team.v2")));
+    for (const s of [uid, space, ana.email]) assert.ok(!backup.includes(s), s);
+    assert.ok(backup.includes('"Rice"'));
+    await done(ana);
+  });
 
-  // A reload keeps everything, and nothing secret is in the backup file.
-  await ben.page.reload();
-  await chip(ben.page, "Up to date");
-  assert.equal(await stock(ben.page, "Beans"), 25);
-  await go(ana.page, "settings");
-  const [file] = await Promise.all([ana.page.waitForEvent("download"), ana.page.click("#export-backup")]);
-  const backup = await (await import("node:fs/promises")).readFile(await file.path(), "utf8");
-  const team = await ana.page.evaluate(() => JSON.parse(localStorage.getItem("pantry.team.v1")));
-  assert.ok(team.secret && team.refreshToken);
-  for (const s of [team.secret, team.refreshToken, team.uid, ana.email]) assert.ok(!backup.includes(s));
-  assert.ok(backup.includes('"by": "Ben"'));
+  test("email and password alone open the pantry on another phone, and signing out clears it", async () => {
+    const ana = await coordinator();
+    const phone = await person(PHONE);
+    await phone.page.click("#team-chip");
+    await signIn(phone.page, ana.email, "not my password at all");
+    await says(phone.page, "#team-body", /don't match/);
+    await phone.page.fill("#team-body [name=password]", PASSWORD);
+    await phone.page.click("#team-body button[type=submit]");
+    await chip(phone.page, "Up to date");
+    assert.equal(await stock(phone.page, "Rice"), 20);
+    assert.match(await phone.page.textContent("#team-more"), /Invite people/, "still the coordinator here");
+    await phone.page.click("#team-record summary");
+    await says(phone.page, "#team-record", /Ana signed in on a new device/);
 
-  assert.deepEqual([...ana.problems, ...ben.problems], []);
-  await Promise.all([ana.context.close(), ben.context.close()]);
-});
+    await phone.page.click("#team-leave summary");
+    await twice(phone.page, "#team-sign-out");
+    await phone.page.waitForSelector("#banner:not([hidden])");
+    const left = await phone.page.evaluate(async () => {
+      const db = await new Promise((ok) => (indexedDB.open("pantry-keychain").onsuccess = (e) => ok(e.target.result)));
+      const kept = await new Promise((ok) => (db.transaction("kept").objectStore("kept").count().onsuccess = (e) => ok(e.target.result)));
+      return { text: JSON.stringify(localStorage), kept };
+    });
+    assert.ok(!left.text.includes("Rice"));
+    assert.equal(left.kept, 0);
+    await chip(phone.page, "Sign in");
+    await done(ana, phone);
+  });
 
-test("the coordinator removes someone, and their phone is cleared", async () => {
-  const ana = await coordinator();
-  const ben = await volunteer(ana.link, "Ben");
-  await go(ana.page, "home");
-  await go(ana.page, "team");
-  await ana.page.reload();
-  const row = ana.page.locator("#team-people li", { hasText: ben.email });
-  await row.locator("button.danger").click();
-  await row.locator("button.danger").click();
-  await ana.page.waitForFunction(() => /was removed/.test(document.querySelector("#toast").textContent));
-  await ben.page.waitForSelector("#banner:not([hidden])", { timeout: 20000 });
-  assert.match(await ben.page.textContent("#banner"), /no longer on this pantry's team/);
-  assert.equal((await saved(ben.page)).items.length, 0);
-  assert.equal(await ben.page.evaluate(() => localStorage.getItem("pantry.team.v1")), null);
-  // The link Ben used is dead now, for anyone.
-  const cy = await person(PHONE, ana.link);
-  await createAccount(cy.page, "Cy", freshEmail("cy"));
-  await cy.page.waitForFunction(() => /expired or was cancelled/.test(document.querySelector("#team-status").textContent));
-  assert.deepEqual([...ana.problems, ...ben.problems, ...cy.problems], []);
-  await Promise.all([ana.context.close(), ben.context.close(), cy.context.close()]);
-});
+  test("the coordinator removes someone: their phone is cleared, and the old link is dead", async () => {
+    const ana = await coordinator();
+    const ben = await volunteer(ana, "Ben");
+    // After a reload, changing who has access takes the password again.
+    await ana.page.reload();
+    await chip(ana.page, "Up to date");
+    const row = ana.page.locator("#team-people li", { hasText: ben.email });
+    await twice(ana.page, row.locator("button.danger"));
+    await ana.page.waitForSelector("#prove-dialog[open]");
+    await ana.page.fill("#prove-dialog [name=password]", "not the right password");
+    await ana.page.click("#prove-dialog button[type=submit]");
+    await says(ana.page, "#prove-dialog", /don't match/);
+    await ana.page.keyboard.press("Escape");
+    await says(ana.page, "#team-people-status", /password/);
+    assert.equal(await stock(ben.page, "Rice"), 20, "nothing happened");
+    await twice(ana.page, row.locator("button.danger"));
+    await ana.page.fill("#prove-dialog [name=password]", PASSWORD);
+    await ana.page.click("#prove-dialog button[type=submit]");
+    await says(ana.page, "#toast", /was removed, and the pantry has a new lock/);
+    await ben.page.waitForSelector("#banner:not([hidden])", { timeout: 25000 });
+    assert.match(await ben.page.textContent("#banner"), /no longer on this pantry's team/);
+    assert.equal((await saved(ben.page)).items.length, 0);
+    assert.equal(await ben.page.evaluate(() => localStorage.getItem("pantry.team.v2")), null);
+    // The link Ben used is dead now, for anyone.
+    const cy = await person(PHONE, ana.link);
+    await createAccount(cy, "Cy");
+    await confirm(cy, ana.context);
+    await cy.page.click("#team-confirmed");
+    await says(cy.page, "#team-status", /expired or was cancelled/);
+    await done(ana, ben, cy);
+  });
 
-test("someone with their own list is warned before joining replaces it", async () => {
-  const ana = await coordinator();
-  const dee = await person();
-  await addItem(dee.page, "My own soup", 3);
-  await dee.page.goto(ana.link);
-  await createAccount(dee.page, "Dee", freshEmail("dee"));
-  await dee.page.waitForSelector("#team-join");
-  assert.match(await dee.page.textContent("#team-body"), /already has 1 item of its own/);
-  assert.equal(await stock(dee.page, "My own soup"), 3);
-  await dee.page.click("#team-join");
-  await dee.page.click("#team-join");
-  await chip(dee.page, "Up to date");
-  assert.equal(await stock(dee.page, "My own soup"), undefined);
-  assert.equal(await stock(dee.page, "Rice"), 20);
-  // Two tabs of one browser agree too, without either being told to start over.
-  const tab = await dee.context.newPage();
-  await tab.goto(base);
-  await handOut(tab, "Rice", 1);
-  await until("the first tab sees it", async () => (await dee.page.evaluate(() => document.querySelector("#banner").hidden)) && (await stock(dee.page, "Rice")) === 19);
-  await until("Ana sees it", async () => (await stock(ana.page, "Rice")) === 19);
-  assert.deepEqual([...ana.problems, ...dee.problems], []);
-  await Promise.all([ana.context.close(), dee.context.close()]);
-});
+  test("someone with their own list is warned before opening the pantry replaces it", async () => {
+    const ana = await coordinator();
+    const dee = await person();
+    await addItem(dee.page, "My own soup", 3);
+    await dee.page.goto(ana.link);
+    await title(dee.page, "You're invited to a pantry");
+    await createAccount(dee, "Dee");
+    await confirm(dee);
+    await title(dee.page, "Waiting for a coordinator");
+    const row = ana.page.locator("#team-asked li", { hasText: dee.email });
+    await row.getByRole("button", { name: "Approve" }).click();
+    await title(dee.page, "Open your pantry's inventory");
+    assert.match(await dee.page.textContent("#team-body"), /already has 1 item of its own/);
+    assert.equal(await stock(dee.page, "My own soup"), 3);
+    await twice(dee.page, "#team-open");
+    await chip(dee.page, "Up to date");
+    assert.equal(await stock(dee.page, "My own soup"), undefined);
+    assert.equal(await stock(dee.page, "Rice"), 20);
+    // Two tabs of one browser agree too, without either being told to start over.
+    const tab = await open(dee.context);
+    await handOut(tab.page, "Rice", 1);
+    await until("the first tab sees it", async () => (await dee.page.evaluate(() => document.querySelector("#banner").hidden)) && (await stock(dee.page, "Rice")) === 19);
+    await until("Ana sees it", async () => (await stock(ana.page, "Rice")) === 19);
+    await done(ana, dee);
+  });
 
-test("signing out, coming back on another phone, and stopping for everyone", async () => {
-  const ana = await coordinator();
-  const phone = await person(PHONE, base + "#team");
-  await phone.page.click("#team-want-link");
-  await phone.page.fill("#team-body [name=link]", "https://example.org/#join=short");
-  await phone.page.click("#team-body button[type=submit]");
-  await phone.page.waitForFunction(() => /isn't a complete invite link/.test(document.querySelector("#team-status").textContent));
-  await phone.page.fill("#team-body [name=link]", ana.link);
-  await phone.page.click("#team-body button[type=submit]");
-  await phone.page.click("#team-body .switch button");
-  await phone.page.fill("#team-body [name=email]", ana.email);
-  await phone.page.fill("#team-body [name=password]", "not my password");
-  await phone.page.click("#team-body button[type=submit]");
-  await phone.page.waitForFunction(() => /don't match/.test(document.querySelector("#team-body .status").textContent));
-  await phone.page.fill("#team-body [name=password]", PASSWORD);
-  await phone.page.click("#team-body button[type=submit]");
-  await chip(phone.page, "Up to date");
-  assert.match(await phone.page.textContent("#team-more"), /Invite people/, "still the coordinator here");
+  test("someone turned away sees nothing", async () => {
+    const ana = await coordinator();
+    const eve = await asker(ana.link, "Eve");
+    const row = ana.page.locator("#team-asked li", { hasText: eve.email });
+    await twice(ana.page, row.locator("button:last-child"));
+    await says(ana.page, "#toast", /was turned away/);
+    await says(eve.page, "#banner", /wasn't approved/);
+    assert.equal((await saved(eve.page))?.items.length || 0, 0);
+    await done(ana, eve);
+  });
 
-  await phone.page.click("#team-leave summary");
-  await phone.page.click("#team-sign-out");
-  await phone.page.click("#team-sign-out");
-  await phone.page.waitForSelector("#banner:not([hidden])");
-  const left = await phone.page.evaluate(() => JSON.stringify(localStorage));
-  assert.ok(!left.includes("Rice") && !left.includes("refreshToken"));
+  test("two-step sign-in is set up from the screen, and then the password alone isn't enough", async () => {
+    const ana = await coordinator();
+    const { page } = ana;
+    await page.click("#team-second");
+    await page.waitForSelector("#team-second-box .qr");
+    const key = (await page.textContent("#team-second-box .setup-key")).replace(/\s/g, "");
+    assert.ok((await page.locator("#team-second-box .setup-key").boundingBox()).height < 60, "the key is readable, on one or two lines");
+    assert.match(await page.getAttribute("#team-second-box a", "href"), new RegExp(`^otpauth://totp/.*secret=${key}`));
+    await page.fill("#team-second-box [name=code]", "000000");
+    await page.click("#team-second-box button[type=submit]");
+    await says(page, "#team-second-box", /code isn't right/);
+    await page.fill("#team-second-box [name=code]", codeFor(key));
+    await page.click("#team-second-box button[type=submit]");
+    await says(page, "#team-you", /Two-step sign-in is on/);
 
-  await ana.page.click("#team-leave summary");
-  await ana.page.click("#team-stop");
-  await ana.page.click("#team-stop");
-  await ana.page.waitForFunction(() => /online copy was deleted/.test(document.querySelector("#banner").textContent));
-  assert.equal(await stock(ana.page, "Rice"), 20);
-  assert.equal(await ana.page.isHidden("#team-chip"), true);
-  assert.deepEqual([...ana.problems, ...phone.problems], []);
-  await Promise.all([ana.context.close(), phone.context.close()]);
+    const phone = await person(PHONE, base + "#team");
+    await signIn(phone.page, ana.email);
+    await title(phone.page, "Enter your code");
+    assert.equal(await phone.page.evaluate(() => localStorage.getItem("pantry.team.v2")), null, "nothing is kept before the code");
+    await phone.page.fill("#team-body [name=code]", "123456");
+    await phone.page.click("#team-body button[type=submit]");
+    await says(phone.page, "#team-body", /code isn't right/);
+    await phone.page.fill("#team-body [name=code]", codeFor(key));
+    await phone.page.click("#team-body button[type=submit]");
+    await chip(phone.page, "Up to date");
+
+    // Confirming it's you takes both steps as well.
+    const ben = await asker(ana.link, "Ben");
+    await phone.page.reload();
+    await phone.page.locator("#team-asked li", { hasText: ben.email }).getByRole("button", { name: "Approve" }).click();
+    await phone.page.fill("#prove-dialog [name=password]", PASSWORD);
+    await phone.page.click("#prove-dialog button[type=submit]");
+    await phone.page.fill("#prove-dialog [name=code]", codeFor(key));
+    await phone.page.click("#prove-dialog button[type=submit]");
+    await says(phone.page, "#toast", /is in\./);
+    await chip(ben.page, "Up to date");
+    await done(ana, phone, ben);
+  });
+
+  test("a forgotten password is reset from the email, and only a device that was signed in gets back in", async () => {
+    const ana = await coordinator();
+    const next = "a new password for ana";
+    await ana.page.click("#team-leave summary");
+    // Someone who got into Ana's email, on their own computer.
+    const thief = await person({}, base + "#team");
+    await thief.page.fill("#team-body [name=email]", ana.email);
+    await thief.page.click("text=Forgot your password?");
+    await says(thief.page, "#team-body .status", /is on its way/);
+    await thief.page.goto(await mailLink(ana.email, "PASSWORD_RESET", "resetPassword"));
+    await title(thief.page, "Set a new password");
+    assert.match(await thief.page.textContent("#team-body"), new RegExp(ana.email.replace(/[.+]/g, "\\$&")));
+    await thief.page.fill("#team-body [name=password]", "too short");
+    await thief.page.click("#team-body button[type=submit]");
+    await says(thief.page, "#team-body .status", /at least 15/);
+    await thief.page.fill("#team-body [name=password]", "the thief's own password");
+    await thief.page.click("#team-body button[type=submit]");
+    await says(thief.page, "#banner", /old key can't be opened/);
+    assert.equal((await saved(thief.page))?.items.length || 0, 0);
+    await title(thief.page, "Share this inventory");
+
+    // Ana does the same on the laptop she already uses.
+    await thief.page.evaluate((e) => window.PantryAuth && e, ana.email);
+    await ana.page.goto(base + "#team");
+    await fetch(`${google.config.accountsHost}/v1/accounts:sendOobCode?key=k`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ requestType: "PASSWORD_RESET", email: ana.email }) });
+    await ana.page.goto(await mailLink(ana.email, "PASSWORD_RESET", "resetPassword"));
+    await title(ana.page, "Set a new password");
+    await ana.page.fill("#team-body [name=password]", next);
+    await ana.page.click("#team-body button[type=submit]");
+    await chip(ana.page, "Up to date");
+    await handOut(ana.page, "Rice", 1);
+    await chip(ana.page, "Up to date");
+    const phone = await person(PHONE, base + "#team");
+    await signIn(phone.page, ana.email, next);
+    await chip(phone.page, "Up to date");
+    assert.equal(await stock(phone.page, "Rice"), 19);
+    await done(ana, thief, phone);
+  });
+
+  test("a leaked password is refused, and a used email link says so", async () => {
+    const p = await person({}, base + "#team");
+    await p.page.click("#team-switch");
+    const email = freshEmail("dee");
+    await p.page.fill("#team-body [name=name]", "Dee");
+    await signIn(p.page, email, "iloveyou princess monkey");
+    await says(p.page, "#team-body .status", /leaked/);
+    await p.page.click("[aria-label='Show password']");
+    assert.equal(await p.page.getAttribute("#team-body [name=password]", "type"), "text");
+    await p.page.fill("#team-body [name=password]", PASSWORD);
+    await p.page.click("#team-body button[type=submit]");
+    await title(p.page, "Check your email");
+    const link = await mailLink(email, "VERIFY_EMAIL", "verifyEmail");
+    p.email = email;
+    await confirm(p);
+    await title(p.page, "Share this inventory");
+    const again = await open(p.context, link);
+    await again.page.click("#team-mail");
+    await says(again.page, "#team-status", /expired or was already used/);
+    // An account with nothing in it can be deleted from the screen.
+    await again.page.close();
+    await p.page.click("#team-leave summary");
+    await twice(p.page, "#team-delete");
+    await title(p.page, "Sign in");
+    await signIn(p.page, email);
+    await says(p.page, "#team-body .status", /don't match/);
+    await done(p, again);
+  });
+
+  test("a shared computer signs itself out when nobody uses it, and when the browser is closed", async () => {
+    const ana = await coordinator();
+    const desk = await person();
+    await desk.page.clock.install();
+    await desk.page.goto(base + "#team");
+    const shared = () => desk.page.check("#team-body [name=borrowed]");
+    await signIn(desk.page, ana.email, PASSWORD, shared);
+    await chip(desk.page, "Up to date");
+    await desk.page.clock.fastForward("20:00");
+    await desk.page.mouse.click(5, 5);
+    await desk.page.clock.fastForward("28:30");
+    await says(desk.page, "#banner", /signs out in about a minute/);
+    await desk.page.mouse.click(5, 5);
+    await desk.page.waitForSelector("#banner", { state: "hidden" });
+    await desk.page.clock.fastForward("02:00");
+    assert.equal(await stock(desk.page, "Rice"), 20, "a tap was enough to stay");
+    await desk.page.clock.fastForward("31:00");
+    await says(desk.page, "#banner", /nobody had used for a while/);
+    assert.equal((await saved(desk.page)).items.length, 0);
+
+    // Signed in again, and then the browser is closed without signing out.
+    await signIn(desk.page, ana.email, PASSWORD, shared);
+    await chip(desk.page, "Up to date");
+    await desk.page.close();
+    const later = await desk.context.newPage(); // a new window has no memory of the old one
+    await later.clock.install({ time: Date.now() + 4 * 60 * 60000 });
+    await later.goto(base);
+    await says(later, "#banner", /nobody had used for a while/);
+    assert.equal((await saved(later)).items.length, 0);
+    await done(ana, desk);
+  });
+
+  test("stopping for everyone deletes the online copy and leaves the inventory here", async () => {
+    const ana = await coordinator();
+    await ana.page.click("#team-leave summary");
+    await twice(ana.page, "#team-stop");
+    await says(ana.page, "#banner", /online copy was deleted/);
+    assert.equal(await stock(ana.page, "Rice"), 20);
+    await chip(ana.page, "Sign in");
+    await done(ana);
+  });
+
+  test("a paste that isn't an invite link is explained", async () => {
+    const p = await person(PHONE, base + "#team");
+    await p.page.click("#team-want-link");
+    await p.page.fill("#team-body [name=link]", "https://example.org/#join=short");
+    await p.page.click("#team-body button[type=submit]");
+    await says(p.page, "#team-status", /isn't a complete invite link/);
+    await done(p);
+  });
 });

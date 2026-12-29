@@ -24,7 +24,7 @@
   const P = window.PantryPlan;
   const N = window.PantryNutrition;
   const C = window.PantryCharts;
-  const { $, el, fill, icon, fmtNum, plural, fmtDate, flash, showBanner, toast, clearToast, armed, download, openDialog } = window.PantryUI;
+  const { $, el, fill, icon, fmtNum, plural, fmtDate, flash, showBanner, toast, clearToast, armed, download, openDialog, scriptUrl } = window.PantryUI;
 
   // ---------- storage ----------
   function memoryBackend() {
@@ -136,8 +136,8 @@
   // ---------- the team ----------
   let lastTouch = 0;
   let lastTyped = 0;
-  for (const type of ["pointerdown", "wheel", "touchmove"]) window.addEventListener(type, () => (lastTouch = Date.now()), { capture: true, passive: true });
-  window.addEventListener("input", () => (lastTyped = Date.now()), { capture: true, passive: true });
+  for (const type of ["pointerdown", "wheel", "touchmove"]) window.addEventListener(type, () => ((lastTouch = Date.now()), team.touch()), { capture: true, passive: true });
+  for (const type of ["input", "keydown"]) window.addEventListener(type, () => ((lastTyped = Date.now()), team.touch()), { capture: true, passive: true });
   /** True while redrawing would get in someone's way: mid-tap, mid-word, or with a form open. */
   function busy() {
     if ($("#confirm-restore") || $("#confirm-import")) return true;
@@ -145,9 +145,13 @@
     const typing = document.activeElement?.matches?.("input:not([type=checkbox]):not([type=radio]), textarea, select");
     return Date.now() - lastTouch < 1500 || (typing && Date.now() - lastTyped < 15000);
   }
+  // The old address, on github.io, is shared with other projects, so nobody signs in there.
+  const { home: newAddress, ...teamConfig } = window.PantryTeamConfig;
+  const moved = !!newAddress && location.hostname.endsWith(".github.io");
   const team = Team.create({
-    config: window.PantryTeamConfig,
+    config: moved ? null : teamConfig,
     store,
+    keychain: window.PantryKeychain.browser(),
     host: {
       data: () => state.data,
       shared: () => state.shared,
@@ -223,14 +227,14 @@
   const dateWords = (item, expires) => `${item.dateType === "use-by" ? "use by" : "best by"} ${fmtDate(expires)}`;
 
   // ---------- screens ----------
-  const PANELS = ["home", "plan", "log", "inventory", "reports", "donations", "settings", "setup", "team", "assistant", "how", "more"];
+  const PANELS = ["home", "plan", "log", "inventory", "reports", "donations", "settings", "setup", "team", "assistant", "how", "security", "more"];
   const LOG_MODES = ["receive", "handout", "count", "discard"];
   // Links from before the Log screen existed still work.
   const OLD_NAMES = { dashboard: "home", stock: "receive" };
   let current = "home";
 
   function show(name, focus) {
-    // An invite link. The key in it is taken out of the address bar and the history right away.
+    // An invite link. The code in it is taken out of the address bar and the history right away.
     if (name.startsWith("join=")) {
       const good = team.openLink("#" + name);
       history.replaceState(null, "", good || team.available ? "#team" : "#home");
@@ -242,7 +246,7 @@
     const mode = LOG_MODES.includes(name) ? name : name === "log" ? log.mode() : "";
     current = mode ? "log" : PANELS.includes(name) ? name : "home";
     document.querySelectorAll(".panel").forEach((p) => (p.hidden = p.id !== current));
-    const underMore = ["reports", "donations", "settings", "setup", "team", "assistant", "how"].includes(current);
+    const underMore = ["reports", "donations", "settings", "setup", "assistant", "how", "security"].includes(current);
     document.querySelectorAll(".tab").forEach((t) => {
       const on = t.dataset.tab === current;
       if (on) t.setAttribute("aria-current", "page");
@@ -349,6 +353,8 @@
     if (Setup.hasSample(state.data)) {
       out.push(nudge("You're looking at a made-up pantry. Change anything you like.", el("button", { type: "button", id: "leave-sample", class: "primary", text: "Start my own pantry", onclick: leaveSample })));
     }
+    const asking = team.status().asked;
+    if (team.on() && asking) out.push(nudge(`${plural(asking, "person is", "people are")} asking to join your pantry.`, el("a", { class: "button primary", href: "#team", text: "See who" })));
     const part = setup.unfinished();
     if (part) out.push(nudge(`You stopped at step ${part.step} of ${part.of} of the setup questions.`, el("a", { class: "button primary", href: "#setup", text: "Continue" })));
     for (const u of log.unfinished()) {
@@ -1193,14 +1199,36 @@
 
   // ---------- start ----------
   loadState();
+  // Nothing of theirs is here, so there is nothing to read first.
+  if (moved && !state.data.items.length && !state.readOnly && navigator.onLine) return location.replace(newAddress + location.hash);
   fillSettings();
-  teamScreen.start();
+  team.dropOld();
+  // A shared computer signs out when the browser is closed. This mark goes away when that happens.
+  let closed = false;
+  try {
+    closed = !sessionStorage.getItem("pantry.open");
+    sessionStorage.setItem("pantry.open", "1");
+  } catch {
+    // without storage nothing was kept anyway
+  }
+  teamScreen.start(closed);
+  // A link from an email. Like an invite, its code is taken out of the address bar right away.
+  const asked = new URLSearchParams(location.search);
+  if (asked.has("oobCode") && team.available) {
+    history.replaceState(null, "", location.pathname + "#team");
+    teamScreen.openMail(asked.get("mode") || "", asked.get("oobCode")).then(() => show("team"));
+  }
   // The browser would otherwise come back to the old scroll position before the page is drawn.
   if (location.hash) show(location.hash.slice(1));
   else show("home");
+  if (moved) {
+    $("#moved").hidden = false;
+    $("#moved-link").href = newAddress;
+    $("#moved-backup").addEventListener("click", () => exportBackup());
+  }
 
   // Works without a connection after the first visit (needs https or localhost).
   if ("serviceWorker" in navigator && window.isSecureContext && location.protocol !== "file:") {
-    navigator.serviceWorker.register("sw.js").catch(() => {});
+    navigator.serviceWorker.register(scriptUrl("sw.js")).catch(() => {});
   }
 })();

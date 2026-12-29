@@ -7,25 +7,9 @@
  */
 (function (root) {
   "use strict";
-  const { $, el, openDialog } = root.PantryUI;
+  const { $, openDialog, loadScript } = root.PantryUI;
   const FORMATS = ["ean_13", "ean_8", "upc_a", "upc_e"];
-  const VERSION = "3.0.0";
-  let zxingLoading = null;
-
-  function loadZXing() {
-    if (root.ZXing) return Promise.resolve(root.ZXing);
-    zxingLoading ??= new Promise((ok, fail) => {
-      const s = el("script", { src: `vendor/zxing.min.js?v=${VERSION}` });
-      s.onload = () => ok(root.ZXing);
-      s.onerror = () => {
-        zxingLoading = null;
-        s.remove();
-        fail(new Error("library"));
-      };
-      document.head.append(s);
-    });
-    return zxingLoading;
-  }
+  const loadZXing = () => loadScript("vendor/zxing.min.js").then(() => root.ZXing);
 
   /** Returns an async function (video) => barcode text or "". */
   async function makeReader() {
@@ -70,7 +54,7 @@
   }
 
   function cameraProblem(e) {
-    if (e && e.message === "library") return "The barcode reader didn't load. Check the connection once, then try again. You can type the number below.";
+    if (e && e.message === "not loaded") return "The barcode reader didn't load. Check the connection once, then try again. You can type the number below.";
     if (e && (e.name === "NotAllowedError" || e.name === "SecurityError")) {
       return "The camera is blocked for this site. Allow it in your browser's settings, or type the number below.";
     }
