@@ -173,6 +173,7 @@ async function typeCode(page, who, change = (code) => code) {
   const code = who.page.locator("#team-code", { hasText: /^\d{4} \d{4} \d{4}$/ });
   await code.waitFor();
   const row = page.locator("#team-asked li", { hasText: who.email });
+  await row.locator("input").waitFor({ timeout: 25000 }); // the coordinator's page looks every 12 seconds or so
   await row.locator("input").fill(change(await code.textContent()));
   await row.getByRole("button", { name: "Approve" }).click();
 }

@@ -884,7 +884,7 @@
     clearTimeout(timer);
     timer = 0;
     await team.sync();
-    if (team.on() && team.who().role === "lead" && Date.now() - askedAt > (ctx.visible() ? 10000 : 2 * MINUTE)) {
+    if (team.on() && team.who().role === "lead" && Date.now() - askedAt > (ctx.visible() ? 5000 : 2 * MINUTE)) {
       askedAt = Date.now();
       const before = team.status().asked;
       const n = await team.countAsked().catch(() => before);

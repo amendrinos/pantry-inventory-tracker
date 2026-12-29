@@ -570,7 +570,7 @@
     const errors = [];
     rows.slice(1).forEach((r, n) => {
       const raw = {};
-      for (const col of CSV_COLUMNS) if (idx[col] !== -1) raw[col] = r[idx[col]];
+      for (const col of CSV_COLUMNS) if (idx[col] !== -1) raw[col] = csvPlain(r[idx[col]]);
       const { item, errors: errs } = normalizeItem(raw);
       if (errs.length) return errors.push(`row ${n + 2}: ${errs.join("; ")}`);
       const hasId = String(raw.id ?? "").trim() !== "";
@@ -585,12 +585,17 @@
     return { items: [...found.values()].map((f) => (f.noId ? { ...f.item, noId: true } : f.item)), errors };
   }
 
+  /**
+   * Excel and others run a cell as a formula if it starts with one of these signs (CSV injection). A cell
+   * can also start after a semicolon or a tab, depending on the country, so every such place gets a quote mark.
+   */
   function csvEscape(value) {
     let v = String(value ?? "");
-    // Defuse spreadsheet formula injection (CSV injection) when opened in Excel/Sheets.
-    if (/^[=+\-@\t\r]/.test(v) && !/^-?\d+(\.\d+)?$/.test(v)) v = "'" + v;
-    return /[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+    if (!/^-?\d+(\.\d+)?$/.test(v)) v = v.replace(/(^|[;,\t\r\n])(?='*[=+\-@＝＋－＠])/g, "$1'");
+    return /[",;\t\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
   }
+  /** Take those quote marks off again. */
+  const csvPlain = (v) => v?.replace(/(^|[;,\t\r\n])'(?='*[=+\-@＝＋－＠])/g, "$1");
 
   function toCSV(items) {
     const lines = [CSV_COLUMNS.join(",")];
