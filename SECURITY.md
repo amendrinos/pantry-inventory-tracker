@@ -17,7 +17,9 @@ Use your own accounts and made-up data. Better still, run it on your own compute
 
 ```bash
 npm ci --ignore-scripts
-npm run test:cloud        # the whole sign-in and sharing system in Google's emulators
+npx playwright install chromium
+npm run firebase          # Google's emulators. They need Java 25
+npm run test:cloud        # the whole sign-in and sharing system, attacked
 ```
 
 Please don't try to use up the live site's daily limits, guess other people's passwords, or send email through it.

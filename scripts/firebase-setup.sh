@@ -45,7 +45,7 @@ if [[ -z "$project" ]]; then
 $found"
   project="$found"
 fi
-say "Setting up $project as $email. This takes about three minutes."
+say "Setting up $project as $email. This takes a few minutes."
 
 # The tool that was tested with this version. The fingerprint of every part is in tools/firebase, so npm refuses
 # a part that somebody tampered with. If it can't be fetched, or can't sign in, the tool that Google keeps on

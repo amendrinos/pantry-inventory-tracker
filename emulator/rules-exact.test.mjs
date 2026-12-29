@@ -26,14 +26,18 @@ const send = async (...args) => (await ask(...args)).status;
 /** The log entry that someone's record points at. */
 const lastEntry = async (lead, space, uid) => (await (await ask(lead, `/pantries/${space}/members/${uid}`)).json()).fields.log.stringValue;
 const drop = (who, path) => send(who, path, null, "DELETE");
-/** Save several things in one step. `set` is { name: { path, fields, only, stamp } }, where `only` limits which fields change. */
+/** Save several things in one step. `set` is { name: { path, fields, only, stamp } or { path, gone } }, where `only` limits which fields change. */
 const save = (who, set) =>
   send(who, ":commit", {
-    writes: Object.values(set).map(({ path, fields, only, stamp }) => ({
-      update: { name: docs + path, fields },
-      ...(only ? { updateMask: { fieldPaths: only } } : {}),
-      ...(stamp ? { updateTransforms: [{ fieldPath: "t", setToServerValue: "REQUEST_TIME" }] } : {}),
-    })),
+    writes: Object.values(set).map(({ path, fields, only, stamp, gone }) =>
+      gone
+        ? { delete: docs + path }
+        : {
+            update: { name: docs + path, fields },
+            ...(only ? { updateMask: { fieldPaths: only } } : {}),
+            ...(stamp ? { updateTransforms: [{ fieldPath: "t", setToServerValue: "REQUEST_TIME" }] } : {}),
+          }
+    ),
   });
 /** Try every spoiled version of what `make` builds, then the real thing. A case is [why, spoil, as someone else]. */
 async function exactly(who, make, cases) {
@@ -184,10 +188,13 @@ describe("one thing wrong at a time", { concurrency: 4 }, () => {
     assert.equal(await drop(p.lead, mine), 403, "a coordinator deleting it, instead of removing them");
     assert.equal(await drop(m.as((t) => void (t.email_verified = false)), mine), 403, "leaving with an unconfirmed email");
     assert.equal(await drop(m.aged(16 * MIN), mine), 403, "leaving without typing the password");
-    const goodbye = () => ({ entry: entry(p.space, Vault.newId(), uid, "leave") });
-    assert.equal(await save(m, goodbye()), 403, "saying goodbye and staying");
-    assert.equal(await drop(m, mine), 200);
-    assert.equal(await save(m, goodbye()), 403, "saying goodbye when already gone");
+    const goodbye = () => ({ record: { path: mine, gone: true }, entry: entry(p.space, Vault.newId(), uid, "leave") });
+    await exactly(m, goodbye, [
+      ["saying goodbye and staying", (s) => void delete s.record],
+      ["and writing in the log that someone changed the lock", (s) => void (s.entry.fields.act = text("rotate"))],
+      ["and writing something made up in the log", (s) => void (s.entry.fields.act = text("won"))],
+    ]);
+    assert.equal(await save(m, { entry: goodbye().entry }), 403, "saying goodbye when already gone");
     assert.equal(await drop(w.aged(16 * MIN), `/pantries/${p.space}/members/${w.me.uid}`), 200, "taking back a request doesn't need it");
     await p.lead.cloud.remove(p.space, other.me.uid, 2, await nextKey(p, [p.lead.me.uid]));
     assert.equal(await drop(other, `/pantries/${p.space}/members/${other.me.uid}`), 403, "a removed person deleting the record that says so");

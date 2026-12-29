@@ -1,33 +1,35 @@
 # Project report: Pantry Inventory Tracker v4.0
 
-_28 December 2026. Replaces the v3.0 report of the same day (in the git history)._
+_29 December 2026. Replaces the v3.0 report of the day before (in the git history)._
 
 ## Executive summary
 
 The Pantry Inventory Tracker is a free web app for small food pantries. Volunteers log deliveries, household visits, shelf counts and throw-outs on a phone. From that log it forecasts how fast each item goes, says what to ask donors for and how much, warns about food that won't be handed out before its date, plans the bags, and reports meals, pounds and households. It keeps no data about the people served. One person can use it entirely in the browser with no account. A team can share one inventory, with a sign-in for each person.
 
-Version 4.0 is about security. Alexandros asked for the tracker to be as secure as possible and to have its own web address. The review of v3.0 found twelve weaknesses, listed below with what replaced them. Writing the threat model and re-reading the code against it found two more.
+Version 4.0 is about security. Alexandros asked for the tracker to be as secure as possible and to have its own web address. The review of v3.0 found twelve weaknesses, listed below with what replaced them. Writing the threat model and re-reading the code against it found two more. Two fresh copies of Claude then attacked the result. They found no way in for a stranger, and five more problems. All nineteen are fixed.
 
-The design, who might attack it and how, and what it can't stop are in [docs/SECURITY_DESIGN.md](docs/SECURITY_DESIGN.md). It has **not** had an independent security review, no pantry has used it yet, and some things can only be tried on the real service (see [Not tested](#not-tested)).
+The design, who might attack it and how, and what it can't stop are in [docs/SECURITY_DESIGN.md](docs/SECURITY_DESIGN.md). **No security professional has reviewed it**, no pantry has used it yet, and some things can only be tried on the real service (see [Not tested](#not-tested)).
 
 ## What v4.0 changes
 
 | In v3.0 | In v4.0 |
 |---|---|
 | The address was shared with every other project on the same GitHub account, so a hole in one could have read the tracker's data | Its own address, foodpantrytracker.web.app, which browsers keep apart from all others |
-| No protective headers, because GitHub Pages can't send them | Headers on every file: scripts from the site only, no framing, HTTPS only, 23 browser features switched off |
-| The invite link held the key to the inventory, and whoever had an open link was in | The link holds no key. It lets someone ask. A coordinator sees their confirmed email and decides |
+| No protective headers, because GitHub Pages can't send them | Headers on every file: scripts from the site only, no framing, 23 browser features switched off. Browsers open `.app` addresses over HTTPS only |
+| The invite link held the key to the inventory, and whoever had an open link was in | The link holds no key. It lets someone ask. A coordinator sees their confirmed email, hears 12 digits from them and decides |
 | Removing someone left the key as it was | The pantry gets a new key that the removed person never receives |
 | A second phone needed the invite link again | Email and password are enough |
-| A script in the page could have copied the key and the sign-in from the browser's storage | The private key can be used but not copied out, and everything else that is kept is locked with it |
+| A script in the page could have copied the pantry's key from the browser's storage and used it from anywhere | The key that opens everything can be used there but not copied out |
 | A sign-in never ran out | 30 days at most, or 30 minutes without use on a shared computer |
 | Changing who has access asked for nothing | The password again, unless it was typed in the last 12 minutes. Google refuses after 15 |
 | A password was the only step | Codes from an authenticator app. Once one coordinator uses it, all of that pantry's coordinators must |
 | Passwords of 10 characters or more, sent to Google | 15 or more, checked against leaked ones, and never sent. Google gets a code made from it |
-| No record of who gave access to whom | A log that nobody can change or delete |
-| The project's key worked from any site. Nothing scanned the code, and the build tools could change without notice | The key works from this site only. Every tool is pinned to an exact version, every change is scanned, and the live site is compared with the code every day |
+| No record of who gave access to whom | A log that nobody on the team can change or delete |
+| Other websites could use the project's key. Nothing scanned the code, and the tools could change without notice | Other websites are refused. Every tool is fixed by its fingerprint, every change is scanned, and the live site is compared with the code every day |
 
 Found while writing it up, and fixed: the check for leaked passwords let a password through when the list couldn't be reached, and the one-time code in an email link stayed behind in the offline copy.
+
+Found by the two reviewers, and fixed: a removed person who got into a teammate's email was handed the new key, deleting single lines from the access log was possible for a coordinator, an old invite link could be misused by whoever controls the storage, the history hid who undid an entry or changed stock without one, and one change dated far ahead made everyone's counts wrong. [The full list](docs/SECURITY_DESIGN.md#what-the-reviews-found) says how each works now. Their smaller finds were fixed too. The biggest: every saved file is now checked before it is used, so bad code can't stay in the offline copy.
 
 ## Status of functionality
 
@@ -35,10 +37,11 @@ Found while writing it up, and fixed: the check for leaked passwords let a passw
 |---|---|---|
 | Sign in, create an account, confirm the email, reset the password, change it, delete the account | Completed, verified against Google's emulators | `tests/auth.test.js`, `emulator/auth.test.mjs`, `emulator/browser.test.mjs` |
 | Two-step sign-in | Completed, verified with a stand-in for the part Google's emulator doesn't have. **Not yet tried against the real service** | `emulator/browser.test.mjs` |
-| Asking to join, approving, promoting, removing with a new key, leaving, the access log | Completed, verified with several real browsers at once | `emulator/` |
+| Asking to join, the 12-digit check code, letting in, promoting, removing with a new key, leaving, the access log | Completed, verified with several real browsers at once | `emulator/` |
 | Offline and simultaneous changes from several devices | Completed, verified | `tests/sync.test.js`, `emulator/` |
 | Access rules | Completed, every condition shown to matter | `emulator/rules.test.mjs`, `rules-exact.test.mjs`, `mutate-rules.mjs` |
 | Page policy, headers, framing | Completed, verified in Chromium | `e2e/app.e2e.mjs` |
+| An offline copy that can't be tampered with | Completed, verified in Chromium | `tests/sw.test.js`, `e2e/app.e2e.mjs` |
 | Publishing at foodpantrytracker.web.app | Script completed, verified against a pretend Google. **Runs for real when Alexandros pastes the line** | `tests/setup-script.test.js`, `tests/check-live.test.js` |
 | Log screen (four jobs, list saved as one event, undo, unfinished list kept) | Completed, verified | unit + e2e |
 | Typed, pasted and spoken lists | Completed, verified. Speech comes from the phone keyboard's microphone, so what is tested is the text | `tests/quicklog.test.js`, e2e |
@@ -54,7 +57,7 @@ Found while writing it up, and fixed: the check for leaked passwords let a passw
 | Print views | Completed, not tested on paper | |
 | Real-pantry pilot | **Not started**: one pantry emailed 23 December 2026 | |
 
-## Testing results (28 December 2026)
+## Testing results (29 December 2026)
 
 REPORTNUMBERS
 
@@ -77,9 +80,9 @@ REPORTNUMBERS
 
 **Method.** A list of what is worth protecting and who might want it, checked against the code, NIST SP 800-63B-4 for passwords, OWASP's password advice and Top 10 (2025), and Firebase's own security checklist. Then attack tests: strangers, invited people, volunteers, removed people, a stolen inbox, a planted script and a storage service that lies. The full tables are in [docs/SECURITY_DESIGN.md](docs/SECURITY_DESIGN.md#threat-model).
 
-**Who reviewed it.** The Claude session that wrote it, plus an automated security review by Claude before release. v1.0 and v3.0 had separate Claude reviews. No security professional has looked at it. That should happen before a pantry relies on sharing.
+**Who reviewed it.** The Claude session that wrote it, and two more copies of Claude that hadn't seen its reasoning. v1.0 and v3.0 had separate Claude reviews. No security professional has looked at it. That should happen before a pantry relies on sharing.
 
-**Accepted risks**, each explained in [what it can't protect against](docs/SECURITY_DESIGN.md#what-it-cant-protect-against): an unlocked or infected device, people who were let in, whoever controls the site or the accounts behind it, a coordinator's inbox being taken over without two-step sign-in, limits of the free plan being used up on purpose, and backup files that aren't encrypted.
+**Accepted risks**, each explained in [what it can't protect against](docs/SECURITY_DESIGN.md#what-it-cant-protect-against): an unlocked or infected device, people who were let in, whoever controls the site or the accounts behind it, a coordinator's inbox being taken over without two-step sign-in, a script that gets into the page anyway, limits of the free plan being used up on purpose, and backup files that aren't encrypted.
 
 **Parts that sharing doesn't touch**
 
@@ -132,15 +135,16 @@ index.html ── styles.css
     ├─ setup-screen.js the setup questions
     ├─ team-screen.js signing in, the team, the access log
     └─ app.js         the other screens; the only place that saves
-sw.js                 offline copy of the files above
+sw.js                 offline copy of the files above, each checked by its fingerprint
 firebase.json         headers and hosting ──► foodpantrytracker.web.app
+tools/firebase/       Google's publishing tool and emulators, every part fixed by its fingerprint
 ```
 
 The pure modules run unchanged in the browser and under Node tests. The data model is `{ schemaVersion: 3, items[], transactions[], bags[], settings }`. An item's quantity is the sum of its lots. Transactions (signed `delta`) are the history that reports read.
 
-**Built with** HTML, CSS and vanilla JavaScript, with no build step. Two bundled libraries, each loaded only when needed (ZXing 0.21.3 for barcodes, Anthropic SDK 1.25.0 for the assistant), and two bundled fonts. For development: Node.js 22's test runner, ESLint 9, Playwright 1.63 (Chromium), Firebase's emulators, GitHub Actions and CodeQL.
+**Built with** HTML, CSS and vanilla JavaScript, with no build step. Two bundled libraries, each loaded only when needed (ZXing 0.21.3 for barcodes, Anthropic SDK 1.25.0 for the assistant), and two bundled fonts. For development: Node.js 22's test runner, ESLint 9, Playwright 1.63 (Chromium), Firebase's tool and emulators 16.0 (which need Java 25), GitHub Actions and CodeQL.
 
-**Why it is built this way** is in [DECISIONS.md](DECISIONS.md). New in v4.0: D25 its own address, D26 the split password and personal keys, D27 invites and removal, D28 what Google enforces, D29 the page policy, D30 testing the tests.
+**Why it is built this way** is in [DECISIONS.md](DECISIONS.md). New in v4.0: D25 its own address, D26 the split password and personal keys, D27 invites and removal, D28 what Google enforces, D29 the page policy, D30 testing the tests, D31 what the reviewers found, D32 the checked offline copy, D33 the publishing tool.
 
 ## Known limitations
 
@@ -157,7 +161,7 @@ The pure modules run unchanged in the browser and under Node tests. The data mod
 ## Recommendations
 
 1. Try sharing on two real phones, with two-step sign-in, before showing it to a pantry.
-2. Get a security review from someone who didn't build it: a professor, a class or a professional.
+2. Get a security review from a person: a professor, a class or a professional.
 3. Try the scanner and home screen install on one iPhone and one Android phone.
 4. Recruit a pilot pantry and time a real delivery being logged.
 5. Try the assistant with a real key before showing it to anyone.

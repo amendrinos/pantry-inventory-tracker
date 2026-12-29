@@ -19,7 +19,9 @@ Open Cloud Shell, the `>_` icon at the top of the Firebase console, paste this, 
 rm -rf pantry-tracker-publish; git clone --depth 1 https://github.com/amendrinos/pantry-inventory-tracker pantry-tracker-publish; bash pantry-tracker-publish/scripts/firebase-setup.sh
 ```
 
-[The script](../scripts/firebase-setup.sh) takes about three minutes and ends with a list of what is done. It deletes nothing, turns on nothing that costs money, and is safe to run again. If something is marked ✗, the list says what to tap.
+[The script](../scripts/firebase-setup.sh) takes a few minutes and ends with a list of what is done. If something is marked ✗, the list says what to tap. It deletes no data, turns on nothing that costs money, and is safe to run again. It does replace the project's access rules and sign-in settings, so use a project that has nothing else in it.
+
+It publishes with the exact version of Google's tool that the tracker was tested with. If any part of that isn't the expected one, it uses the copy that Google keeps in Cloud Shell instead.
 
 Run it again to publish a new version, or after changing `firestore.rules` or `firebase.json`.
 
@@ -28,13 +30,13 @@ Run it again to publish a new version, or after changing `firestore.rules` or `f
 | The database and its access rules | Only the right people get anything, whatever app they use |
 | The site at its own address, with its headers | Browsers keep its data apart from other sites and enforce its limits |
 | Links in emails open your site | A new password is stretched and split on the device, as it should be |
-| Sign-in for this one address only | Links from Google can't lead anywhere else |
+| This address as the only one that links in emails may lead to | Nobody can use your project to send people to a fake site |
 | Hiding who has an account | Signing in and resetting a password don't reveal whether an email has one |
 | At least 30 characters for what the app sends as a password | The app always sends a 43-character code made from the real one. Anything shorter didn't come from it |
 | Codes from an authenticator app | Coordinators can turn on two-step sign-in |
 | Your own email on the approved list | You can start a pantry |
 | Protection against deleting the database | One wrong tap can't erase it |
-| The site's key limited to this site and three services | The key can't be used for anything else on your account |
+| The site's key limited to this site and three services | Other websites can't use it, and it opens no other Google service |
 
 The database goes in Northern Virginia, which can't be changed later. For another place, edit `location` in `firebase.json` first.
 
@@ -52,12 +54,12 @@ To stop a coordinator from starting another pantry, delete the document. It does
 ## 5. Protect what protects it
 - **Your Google account** can publish the site, change the rules and delete everything. Turn on [2-Step Verification](https://myaccount.google.com/signinoptions/two-step-verification).
 - **Your GitHub account** holds the code that gets published. Turn on [two-factor authentication](https://github.com/settings/security).
-- **On GitHub,** open Settings → Advanced Security and turn on **Private vulnerability reporting**, so that people can tell you about a problem without telling everyone.
-- **Read what changed** before you publish a new version.
+- **On GitHub,** open the repository's **Settings**. Under "Security and quality", tap **Advanced Security**, and next to "Private vulnerability reporting" tap **Enable**. Then people can tell you about a problem without telling everyone.
+- **Read what changed** before you publish a new version. Whatever is in the code at that moment goes live.
 
 ## What you can see, and what you're responsible for
-- **You can see** the email address of each person with an account, who manages whom, and when each account made changes.
-- **You can't see** the inventory, the history, or people's names. They are locked with a key that only the pantry's own people have.
+- **You can see** the email address of each person with an account, who manages whom, the log of who was given access, and when each account made changes.
+- **You can't see** the inventory, the history, or people's names. They are locked with a key that only the pantry's own people have. You could only get at them by publishing a changed version of the site. That is why the code is public, and why the site's files are compared with it every day.
 - **You can't reset** someone's access. If they forget their password and have no signed-in device left, a coordinator lets them in again.
 - **If someone wants their account deleted,** they can do it themselves at the bottom of the Team screen, or you can under Authentication → Users.
 - **If a coordinator loses their authenticator app,** another coordinator can let them in with a different email. To use the same one, delete the old account first, under Authentication → Users.

@@ -200,7 +200,7 @@ This is not a certification or an audit. It shows what was followed and where to
 | [OWASP Top 10:2025](https://top10.owasp.org/2025/0x00_2025-Introduction/) | Here |
 |---|---|
 | A01 Broken access control | Everything is refused unless a rule allows it, checked by Google. A test notices if any one condition is missing |
-| A02 Security misconfiguration | Headers and Google's settings are in code and set by a script that reads each one back. The headers, the password rule and the key's limits are checked daily |
+| A02 Security misconfiguration | Headers and Google's settings are in code, and set by a script that lists what took effect. The headers, the password rule and the key's limits are checked daily |
 | A03 Software supply chain failures | Versions and fingerprints for everything built in or used to test and publish, a week's wait for updates, code scanning, no install scripts, no outside code in the page |
 | A04 Cryptographic failures | Encryption on the device with standard parts, and a key that changes when someone leaves |
 | A05 Injection | Text is never read as code. Trusted Types and a strict policy back that up. Imported files are checked, and exported spreadsheet cells can't start a formula |

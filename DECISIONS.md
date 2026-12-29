@@ -58,7 +58,7 @@ Proposed shape: Node.js + SQLite (or a managed Postgres), session-cookie auth wi
 **Why:** Many browsers, including Safari on iPhones, have no usable built-in reader. Copying the file keeps the "no outside requests" policy (CSP `script-src 'self'`). An online product lookup would send what the pantry stocks to another company.
 **Trade-off:** One runtime library to keep an eye on. `npm audit` does not cover vendored files, so check for a new ZXing release by hand.
 
-## D14. Offline copy with a service worker — 2026-12-23
+## D14. Offline copy with a service worker — 2026-12-23 (each file checked since D32)
 **Decision:** `sw.js` keeps a copy of the app's own files, named by version. It never stores pantry data. The page asks the network first, so an update arrives on the next online visit.
 **Why:** Pantries are often in basements and church halls with poor signal. On iPhones, a site added to the home screen is also exempt from Safari's rule that can clear a site's data after 7 days of use without a visit.
 **Trade-off:** The version number must be raised with each release (a unit test checks that the files agree).
@@ -140,7 +140,7 @@ Proposed shape: Node.js + SQLite (or a managed Postgres), session-cookie auth wi
 - GitHub Pages can't send security headers. Firebase Hosting can (D29).
 - It is the company and project that sign-in already uses, so there is nobody new to trust.
 
-**Publishing:** the owner of the Google project pastes one line. GitHub holds no key that could publish, so someone who got into the repository couldn't change the live site by themselves.
+**Publishing:** the owner of the Google project pastes one line. GitHub holds no key that could publish, so someone who got into the repository couldn't change the live site directly. They could still get a change into the code and wait for the owner to publish it, so read what changed first.
 **The old address** sends new visitors on and has no sign-in. Someone with an inventory saved there still sees it, with a way to take it along.
 **Trade-offs:** Publishing isn't automatic after a merge. The free plan sends 360 MB a day, enough for several hundred first visits. An own domain would look better still, costs about $10 to $15 a year, and can be added later without changing anything else.
 
@@ -156,25 +156,46 @@ Proposed shape: Node.js + SQLite (or a managed Postgres), session-cookie auth wi
 **Trade-offs:** Google can't restore access. Someone who forgets their password and has no signed-in device left needs a coordinator, and if that happens to everyone at once, the online copy can't be opened (each device's own copy and the backups still can). Sharing started in v2.2 or v3.0 isn't carried over; no pantry was known to be using it. Accounts made there need "Forgot your password?" once.
 
 ## D27. An invite is permission to ask, and removing someone changes the key — 2026-12-28 (changes D16)
-**Decision:** Opening a link and signing in makes a request. A coordinator sees the person's confirmed email and approves it. Removing someone, in one step, takes their access, gives the pantry a new key they never get, closes the open invite and writes to a log nobody can edit.
+**Decision:** Opening a link and signing in makes a request. A coordinator sees the person's confirmed email, hears 12 digits from them, and lets them in. Removing someone, in one step, takes their access, gives the pantry a new key they never get, closes the open invite and writes to a log nobody on the team can edit.
 **Why:** Links get forwarded and posted in group chats. And before this, someone who was removed still knew the key, so only Google's rules stood between them and new data.
-**The hard part:** with public keys kept on Google's servers, whoever controls the servers could swap in their own key and be approved instead. So the code from the invite link, which Google never sees, is mixed into the first thing sealed to a new person. The tests play a server that tries this.
-**Trade-off:** One more tap for coordinators, and the newcomer waits for it.
+**The hard part:** with public keys kept on Google's servers, whoever controls the servers could swap in their own key and be let in instead. The code from the invite link is mixed into the first thing sealed to a new person, but links go through email, and an old one can leak. So the newcomer also reads out 12 digits worked out from their key, the idea behind Signal's safety numbers. They only match if nobody swapped it. The tests play a server that tries.
+**Trade-offs:** A step more for both, and it only works if the coordinator hears the digits from the person, not in an email or a text.
 
 ## D28. What Google is told to enforce — 2026-12-28
-**Decision:** Sign-ins count for 30 days, and for 15 minutes when changing who has access. Two-step sign-in with an authenticator app, which a pantry's coordinators all need once one of them turns it on. Email links go to this site only. The project's key works only from this site, for three services. Signing in and resetting a password don't show whether an email has an account. All of it is set by a script that reads each setting back.
+**Decision:** Sign-ins count for 30 days, and for 15 minutes when changing who has access. Two-step sign-in with an authenticator app, which a pantry's coordinators all need once one of them turns it on. Links in emails can lead to this site only. Other websites can't use the project's key, and it opens three services. (A program can pretend to be this site, so the key's limits aren't what protects the data.) Signing in and resetting a password don't show whether an email has an account. All of it is set by a script that lists what took effect.
 **Cost:** Two-step sign-in needs the project upgraded to Identity Platform. That is free up to 3,000 people a day on the plan without a card. D16 had assumed it needed a paid plan, which was wrong.
 **Left out:**
 - *Codes by text message:* they cost money, and phone numbers get hijacked.
 - *Firebase App Check:* it would make it harder to use the service without the site, but it needs Google's reCAPTCHA script in the page, and running no one else's code is worth more here (D29). The access rules, not the app, are what protect the data.
 
 ## D29. The page refuses everything it doesn't need — 2026-12-28
-**Decision:** A Content Security Policy that starts from "nothing" and lists what is allowed, Trusted Types, no framing, HTTPS only, and 23 browser features switched off. One file (`scripts/site.mjs`) lists what gets published, and the headers live in `firebase.json`, which the test server reads too, so the tests run under the real ones.
+**Decision:** A Content Security Policy that starts from "nothing" and lists what is allowed, Trusted Types, no framing, and 23 browser features switched off. HTTPS comes with the address: browsers don't open `.app` sites without it. One file (`scripts/site.mjs`) lists what gets published, and the headers live in `firebase.json`, which the test server reads too, so the tests run under the real ones.
 **Why:** The locks run in the page. A script that got into it would be past all of them, so this is the wall that matters most.
-**Limit:** A policy like this can't stop a script from opening another page with stolen data in the address. The work goes into not letting one in.
+**Limit:** A policy like this can't stop a script from opening another page with stolen data in the address, or from making a direct connection like the ones video calls use. The work goes into not letting one in.
 
 ## D30. Test the tests — 2026-12-28
 **Decision:** A script removes each condition from the access rules, one at a time, and runs the attack tests on what's left. A removal that no test notices fails the build.
 **Why:** The rules are the only thing between a stranger and the storage, and a condition nobody tests can be broken by the next edit without anyone knowing. The first run showed how much was assumed: 126 of 234 removals went unnoticed, with every test passing.
 **What it changed:** Conditions that another line already guaranteed were deleted, and a new set of tests takes a request that is allowed, spoils exactly one thing, and expects a refusal.
 **Cost:** About 3 minutes on every push.
+
+## D31. What two fresh reviewers found, and what changed — 2026-12-29 (changes D16, D26 and D27)
+**Context:** Two more copies of Claude, which hadn't seen the reasoning behind version 4, tried to break it before release. They found no way in for a stranger, and five real problems. Each one was turned into a test that failed, then fixed.
+**Decisions:**
+- *Teammates vouch for each other's keys.* When the pantry's key changes, the app hands the new one only to public keys that someone on the team has locked a record of. Before, it took the storage's word. A person who was removed and then got into a teammate's email was handed the new key.
+- *Twelve digits, read out* (D27). Before, whoever controlled the storage and had any old invite link could get the keys the next time someone was let in. Invites now also end on a day that the storage can't change.
+- *Turning sharing off can't be taken back once it has begun.* Otherwise a coordinator could begin, delete single lines from the access log, and carry on.
+- *The history shows what was undone and what changed without an entry,* with the account. Volunteers can still undo and correct, because that is how mistakes get fixed. Leaving that to coordinators would leave wrong numbers standing until one is around.
+- *Changes dated more than 10 minutes ahead of Google's clock are refused.* The latest edit wins, so one dated next year would have won for good. The app sets its own changes by Google's clock, so a phone with a wrong one still counts right.
+
+**Trade-offs:** Letting someone in takes a conversation. Someone whose public key nobody vouched for has to be let in again after the next key change.
+
+## D32. The offline copy is checked every time it's used — 2026-12-29 (changes D14)
+**Decision:** `sw.js` holds the fingerprint (SHA-256) of every file. A saved file is only used if it matches, and always with the site's own headers. `npm run seal` writes the list. A unit test and the publishing step both stop if it is out of date.
+**Why:** Browsers let any script on a page write to the saved copy. One that got in once could have replaced the app there and been back the next day, after the hole was closed.
+**Trade-off:** One more command after changing a file of the site.
+
+## D33. Publish with the tool that was tested — 2026-12-29 (changes D25)
+**Decision:** Google's publishing tool has its own folder, `tools/firebase`, with the fingerprint of each of its 580 parts. The setup line installs exactly those, and runs none of their install scripts. If that fails, it uses the copy that Google keeps in Cloud Shell.
+**Why:** The usual way, `npx`, fetches whatever version of those parts is newest, and they then run signed in as the owner of the project. Popular packages do get taken over.
+**Trade-offs:** A minute more to publish, and a second list of parts to keep up to date. Dependabot proposes updates to both every week, after a week's wait.

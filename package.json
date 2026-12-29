@@ -18,7 +18,7 @@
     "check": "npm run lint && npm test && npm run test:e2e"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "devDependencies": {
     "@eslint/js": "9.39.5",

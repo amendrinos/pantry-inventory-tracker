@@ -19,7 +19,7 @@ Questions to ask the pantry coordinator:
 7. Do you report anything to the Foodbank (pounds, households)? What would make that easier?
 8. Would one person keep the inventory, or several volunteers on their own phones? If several, who should be the coordinator (they invite and remove people)? Who is the second one, in case the first loses their phone? Is everyone comfortable signing in with an email?
 
-Ground rules to state up front: the tool never stores anything about the people the pantry serves, and it hasn't had an independent security review (see [SECURITY_DESIGN.md](SECURITY_DESIGN.md) for what protects it and what doesn't).
+Ground rules to state up front: the tool never asks who the pantry serves, so please keep names out of the notes, and no security professional has reviewed it (see [SECURITY_DESIGN.md](SECURITY_DESIGN.md) for what protects it and what doesn't).
 
 ## Pilot (2–3 weeks)
 
