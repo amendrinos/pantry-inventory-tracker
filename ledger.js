@@ -450,7 +450,11 @@
       groupId: str(raw.groupId, 40),
       householdSize: Number.isInteger(size) && size >= 0 && size <= MAX_HOUSEHOLD ? size : 0,
       note: str(raw.note, MAX_NOTE),
-      ...(raw.by ? { by: str(raw.by, 40) } : {}), // who logged it, when a team shares the inventory
+      ...(raw.type === "adjust" && Number.isFinite(raw.to) && raw.to >= 0 ? { to: round2(raw.to) } : {}), // what the count came to
+      // When a team shares the inventory: see enter() in sync.js.
+      ...(raw.by ? { by: str(raw.by, 40) } : {}), // who logged it
+      ...(raw.before ? { before: 1 } : {}), // or brought it in, when sharing began
+      ...(Number.isFinite(raw.sent) && raw.sent > 0 ? { sent: raw.sent } : {}), // when it arrived, if that was long after
     };
   }
 
