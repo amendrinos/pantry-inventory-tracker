@@ -16,7 +16,8 @@ test("every file agrees on the version", () => {
 
 test("the offline copy includes every file the page uses", () => {
   const sw = read("sw.js");
-  const listed = [...sw.slice(sw.indexOf("const FILES"), sw.indexOf("];")).matchAll(/"([\w./-]+\.\w+)"/g)].map((m) => m[1]);
+  const listed = [...sw.slice(sw.indexOf("const FILES"), sw.indexOf("const TYPES")).matchAll(/"([\w./-]+)": "[0-9a-f]{64}"/g)].map((m) => m[1]);
+  assert.ok(listed.length > 30);
   for (const f of listed) assert.ok(existsSync(join(__dirname, "..", f)), `${f} exists`);
   const used = [...read("index.html").matchAll(/(?:src|href)="([\w./-]+\.(?:js|css|png|webmanifest))/g)].map((m) => m[1]);
   for (const f of used) assert.ok(listed.includes(f), `${f} is saved for offline use`);

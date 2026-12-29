@@ -2,29 +2,34 @@
 // It sends the same files and headers as the real site: see site.mjs.
 // Usage: node scripts/serve.mjs [port]
 import { createServer } from "node:http";
-import { readFile } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
+import { seal } from "./seal.mjs";
 import { FILES, ROOT, TYPES, headersFor } from "./site.mjs";
 
 const ALLOWED = new Set(FILES.map((f) => "/" + f));
 
 /** `change(path, text)` can alter a file or the "csp" on its way out, which the team tests use to point the app at the emulators. */
 export function startServer(port = 0, change = null) {
-  const server = createServer(async (req, res) => {
+  const contents = (file) => {
+    const body = readFileSync(join(ROOT, file));
+    return change && [".html", ".js"].includes(extname(file)) ? Buffer.from(change(file, body.toString("utf8"))) : body;
+  };
+  const headers = (file) => {
+    const out = headersFor(file);
+    if (change) out["content-security-policy"] = change("csp", out["content-security-policy"]);
+    return out;
+  };
+  const server = createServer((req, res) => {
     try {
       let path = decodeURIComponent(new URL(req.url, "http://x").pathname);
       if (path === "/") path = "/index.html";
       const known = ALLOWED.has(path) && req.method === "GET";
       const file = known ? path : "/404.html";
-      const type = extname(file);
-      let body = await readFile(join(ROOT, file));
-      const headers = { ...headersFor(file), "content-type": TYPES[type] || "application/octet-stream", "cache-control": "no-store" };
-      if (change) {
-        if ([".html", ".js"].includes(type)) body = change(file, body.toString("utf8"));
-        headers["content-security-policy"] = change("csp", headers["content-security-policy"]);
-      }
-      res.writeHead(known ? 200 : 404, headers).end(body);
+      // Files that were changed on the way out have other fingerprints.
+      const body = change && file === "/sw.js" ? seal((f) => contents(`/${f}`), headers("/index.html")) : contents(file);
+      res.writeHead(known ? 200 : 404, { ...headers(file), "content-type": TYPES[extname(file)] || "application/octet-stream", "cache-control": "no-store" }).end(body);
     } catch {
       res.writeHead(400).end();
     }

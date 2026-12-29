@@ -583,6 +583,38 @@ describe("app", { concurrency: 3 }, () => {
     await context.close();
   });
 
+  test("bad code that got onto the page once can't stay in the offline copy", async () => {
+    const { page, context, problems } = await freshPage();
+    await page.evaluate(() => navigator.serviceWorker.ready);
+    await page.waitForFunction(() => navigator.serviceWorker.controller);
+    // What a script could do if it ever ran here: put itself in place of every saved file.
+    const changed = await page.evaluate(async () => {
+      let n = 0;
+      for (const name of await caches.keys()) {
+        const cache = await caches.open(name);
+        for (const r of await cache.keys()) {
+          const js = /\.js/.test(r.url);
+          await cache.put(r, new Response(js ? "window.hacked = true;" : "<title>hacked</title>", { headers: { "content-type": js ? "text/javascript" : "text/html" } }));
+          n += 1;
+        }
+      }
+      return n;
+    });
+    assert.ok(changed > 30);
+    await page.reload();
+    await page.waitForSelector("#home:not([hidden])");
+    assert.equal(await page.evaluate(() => window.hacked), undefined);
+    // Those files were fetched again and saved, so it still opens without a connection, and with the site's own rules.
+    await context.setOffline(true);
+    await page.reload();
+    await page.waitForSelector("#home:not([hidden])");
+    assert.equal(await page.evaluate(() => window.hacked), undefined);
+    const rules = await page.evaluate(() => fetch("index.html").then((r) => r.headers.get("content-security-policy")));
+    assert.match(rules || "", /default-src 'none'.*frame-ancestors 'none'/);
+    assert.deepEqual(problems, []);
+    await context.close();
+  });
+
   test("works offline after the first visit", async () => {
     const { page, context, problems } = await freshPage(PHONE);
     await addItem(page, { name: "Rice", quantity: 5 });
