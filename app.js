@@ -180,11 +180,38 @@
         render();
       },
       waiting: busy,
-      changed: () => teamScreen?.changed(),
+      changed() {
+        guard();
+        teamScreen?.changed();
+        const { asked, stale } = team.status();
+        if (current === "home" && nudged !== `${asked} ${stale}`) renderNudges();
+      },
       told: (message, tone) => showBanner(message, tone),
     },
   });
   let teamScreen = null;
+
+  // Once Google has cancelled a sign-in, or it's a month old, this device shows none of the
+  // inventory until the password is typed. These screens don't show any.
+  const NO_DATA = ["team", "security", "how"];
+  const shut = () => !!team.who()?.over;
+  let shutSince = 0;
+  let cameFrom = "";
+  function guard() {
+    if (shut() === document.body.classList.contains("shut")) return;
+    if (!shut()) {
+      shutSince = 0;
+      document.body.classList.remove("shut");
+      if (cameFrom) go(cameFrom);
+      cameFrom = "";
+      return;
+    }
+    shutSince = shutSince || Date.now();
+    // Someone may be halfway through typing something. What they save is kept, and sent after they sign in.
+    if (busy() && Date.now() - shutSince < 2 * 60000) return void setTimeout(guard, 2000);
+    document.querySelectorAll("dialog[open]").forEach((d) => d.close());
+    show(location.hash.slice(1) || "home", true);
+  }
 
   // Another tab changed the data: reload so tabs don't overwrite each other.
   window.addEventListener("storage", (e) => {
@@ -244,6 +271,12 @@
     }
     name = OLD_NAMES[name] || name;
     if (name === "team" && !team.available) name = "home";
+    if (shut() && !NO_DATA.includes(name)) {
+      cameFrom = name;
+      name = "team";
+      history.replaceState(null, "", "#team");
+    }
+    document.body.classList.toggle("shut", shut());
     const mode = LOG_MODES.includes(name) ? name : name === "log" ? log.mode() : "";
     current = mode ? "log" : PANELS.includes(name) ? name : "home";
     document.querySelectorAll(".panel").forEach((p) => (p.hidden = p.id !== current));
@@ -346,6 +379,7 @@
     window.scrollTo(0, 0);
   }
 
+  let nudged = "";
   /** At most a couple of short reminders: unfinished work first, then safety. */
   function renderNudges() {
     const { items, settings } = state.data;
@@ -354,8 +388,10 @@
     if (Setup.hasSample(state.data)) {
       out.push(nudge("You're looking at a made-up pantry. Change anything you like.", el("button", { type: "button", id: "leave-sample", class: "primary", text: "Start my own pantry", onclick: leaveSample })));
     }
-    const asking = team.status().asked;
+    const { asked: asking, stale } = team.status();
+    nudged = `${asking} ${stale}`;
     if (team.on() && asking) out.push(nudge(`${plural(asking, "person is", "people are")} asking to join your pantry.`, el("a", { class: "button primary", href: "#team", text: "See who" })));
+    if (team.on() && stale) out.push(nudge("Someone who left your team still has a copy of the pantry's key.", el("a", { class: "button primary", href: "#team", text: "Change the lock" })));
     const part = setup.unfinished();
     if (part) out.push(nudge(`You stopped at step ${part.step} of ${part.of} of the setup questions.`, el("a", { class: "button primary", href: "#setup", text: "Continue" })));
     for (const u of log.unfinished()) {
@@ -1194,6 +1230,7 @@
     else if (current === "settings") renderBagList();
     else if (current === "setup") setup.render();
     else if (current === "team") teamScreen.render();
+    if (shut()) return;
     $("#location-list").replaceChildren(...[...new Set(state.data.items.map((i) => i.location).filter(Boolean))].sort().map((x) => el("option", { value: x })));
     renderItem();
   }

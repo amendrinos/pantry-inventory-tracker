@@ -1099,9 +1099,9 @@
      * their screen, which they read out. It proves that the public key the storage has for them is really theirs.
      */
     async function approve(uid, typed) {
-      needProof();
       const digits = String(typed ?? "").replace(/\D/g, "");
       if (digits.length !== 12) throw wrong("Ask them for the 12 digits on their screen, and type them here.");
+      needProof();
       const { space } = team;
       const r = await keys();
       await steady(r, async () => {

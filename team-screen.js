@@ -81,6 +81,7 @@
     return el("div", { class: "field" }, el("label", { for: id, text: label }), el("div", { class: "withbtn" }, input, show));
   }
   const passwordHint = () => el("p", { class: "hint", text: `At least ${MIN_PASSWORD} characters. Four or more random words work well, or let your phone suggest one. It is checked against lists of leaked passwords, without being sent.` });
+  const nameField = () => field("Your name", { name: "name", maxlength: "40", autocomplete: "name", required: true });
   const codeField = () => field("6-digit code", { name: "code", inputmode: "numeric", autocomplete: "one-time-code", maxlength: "7", required: true });
 
   async function copyText(text, done) {
@@ -180,7 +181,7 @@
     const form = formOf(
       { class: "account" },
       [
-        isNew && field("Your name", { name: "name", maxlength: "40", autocomplete: "name", required: true }),
+        isNew && nameField(),
         field("Email", { name: "email", type: "email", maxlength: "320", autocomplete: "username", inputmode: "email", value: fixed ? me.email : typedEmail, readonly: fixed, required: true }),
         passwordField(isNew ? "Choose a password" : "Password", isNew),
         isNew && passwordHint(),
@@ -225,8 +226,8 @@
   async function proceed() {
     const w = team.who();
     if (!w?.uid || !w.confirmed || team.needsCode()) return;
-    if (w.link) await team.ask();
-    else if (w.closed && !own().items.length) await enter();
+    if (w.link && w.name) await team.ask();
+    else if (!w.link && w.closed && !own().items.length) await enter();
     plan();
   }
 
@@ -295,13 +296,15 @@
       title: "Join this pantry",
       body: [
         el("p", { text: `Signed in as ${team.who().email}. A coordinator has to approve you before you can see anything.` }),
-        el("div", { class: "actions" }, button("Ask to join", (btn) => work(btn, "Asking…", proceed), { class: "primary", id: "team-ask" }), button("Not now", () => team.dropLink())),
+        formOf({ class: "account" }, [!team.who().name && nameField(), el("div", { class: "actions" }, el("button", { type: "submit", class: "primary", id: "team-ask", text: "Ask to join" }), button("Not now", () => team.dropLink()))], "Asking…", async (f) => (await team.ask(f.name?.value), plan())),
       ],
     }),
     waiting: () => ({
       title: "Waiting for a coordinator",
       body: [
-        el("p", null, "Your request was sent as ", el("strong", { text: team.who().email }), ". Tell a coordinator, so they know it's really you. The inventory opens here as soon as they approve it."),
+        el("p", null, "You asked to join as ", el("strong", { text: team.who().email }), ". Now read these digits to a coordinator, in person or by phone:"),
+        el("p", { class: "readout", id: "team-code", role: "img", text: "One moment…" }),
+        el("p", { text: "They type them in to let you in, and the inventory opens here by itself. That way they know it's you, and that nobody got in between." }),
         el(
           "div",
           { class: "actions" },
@@ -310,7 +313,7 @@
         ),
       ],
       more: [account()],
-      after: plan,
+      after: () => (plan(), showCode()),
     }),
     open: () => {
       const n = own().items.length;
@@ -338,14 +341,17 @@
           el("p", { text: "You're signed in, and not on a pantry's team yet. Start one here, or join with an invite link." }),
           el("p", { text: d.items.length ? `Your team will get everything on this device: ${things.join(", ").replace(/, ([^,]*)$/, " and $1")}.` : "There's nothing in the inventory yet. You can share now and fill it in together." }),
           Setup.hasSample(ctx.data()) ? el("p", { class: "hint", text: "The made-up sample data is cleared first." }) : null,
-          el(
-            "div",
-            { class: "actions" },
-            button("Start sharing", (btn) => work(btn, "Starting…", async () => {
-              await team.start(own());
+          formOf(
+            { class: "account" },
+            [
+              !team.who().name && nameField(),
+              el("div", { class: "actions" }, el("button", { type: "submit", class: "primary", id: "team-start", text: "Start sharing" }), button("I have an invite link", () => ((want = "link"), draw()))),
+            ],
+            "Starting…",
+            async (f) => {
+              await team.start(own(), f.name?.value);
               toast("Your inventory is shared. Now invite your team.");
-            }), { class: "primary", id: "team-start" }),
-            button("I have an invite link", () => ((want = "link"), draw()))
+            }
           ),
         ],
         more: [account(), protection()],
@@ -354,7 +360,8 @@
     again: () => ({
       title: "Please sign in again",
       body: [
-        el("p", { text: team.status().message }),
+        el("p", { text: team.status().message || "Your sign-in on this device has ended. That happens after a month, and when your password is changed." }),
+        team.who().over ? el("p", { text: "The inventory is hidden here until you type your password." }) : null,
         team.pending() ? el("p", { text: `${plural(team.pending(), "change")} on this device will be sent as soon as you do. Nothing is lost.` }) : null,
         accountForm({ fixed: true }),
         button("Sign out instead", (btn) => armed(btn, team.pending() ? `Press again to lose ${plural(team.pending(), "change")}` : "Press again to sign out") && work(btn, "Signing out…", () => team.signOut({ anyway: true })), { class: "link" }),
@@ -368,9 +375,10 @@
         body: [el("p", { id: "team-now", class: "teamnow" }), el("div", { class: "actions", id: "team-now-actions" })],
         more: [
           lead && el("div", { class: "box attention", id: "team-asked", hidden: true }),
+          lead && lockBox(),
           lead && !second && el("div", { class: "box", id: "team-second-box" }, el("h2", { text: "Turn on two-step sign-in" }), el("p", { text: "Coordinators decide who gets in, so yours is the account worth protecting most. With two steps, a stolen password isn't enough. Make someone else a coordinator too: if you lose the app with the codes, only they can let you back in." }), secondStep()),
           lead && el("div", { class: "box", id: "team-invite" }, el("h2", { text: "Invite people" }), el("div", { id: "team-invite-body" }, el("p", { class: "hint", text: "Loading…" }))),
-          lead && el("div", { class: "box" }, el("h2", { text: "People" }), el("ul", { class: "plainlist", id: "team-people" }, el("li", { class: "hint", text: "Loading…" })), el("p", { class: "status", role: "status", id: "team-people-status" }), record()),
+          lead && el("div", { class: "box" }, el("h2", { text: "People" }), el("ul", { class: "plainlist", id: "team-people" }, el("li", { class: "hint", text: "Loading…" })), el("p", { class: "status", role: "status", id: "team-people-status" }), el("p", { class: "hint", text: "A coordinator can let people in and remove them. Ask someone to turn on two-step sign-in, further down on their own Team screen, before you make them one." }), record()),
           account(),
         ],
         after: lead ? () => (loadInvite(), loadPeople()) : null,
@@ -436,6 +444,20 @@
   async function enter(btn) {
     await team.enter((n) => btn && (btn.textContent = `Opening… ${fmtNum(n)} changes`));
     if (team.on()) toast(`This device now shows ${pantryName() || "the pantry"}'s inventory.`);
+  }
+  /** Digits in groups of four, which are easier to read out and to check. */
+  const grouped = (s) => s.replace(/\D/g, "").slice(0, 12).replace(/(\d{4})(?=\d)/g, "$1 ");
+  /** The code someone waiting reads out. It takes a moment to work out, on purpose: see vault.js. */
+  async function showCode() {
+    const box = $("#team-code");
+    try {
+      const code = await team.checkCode();
+      box.textContent = code;
+      box.setAttribute("aria-label", `Your code: ${code.replace(/ /g, ",").split("").join(" ")}`);
+    } catch (e) {
+      box.hidden = true;
+      if (box.isConnected) flash(status(), e.kind ? e.message : "Your code couldn't be shown. Reload the page.", "error");
+    }
   }
   /** Has a coordinator said yes yet? If so, open the inventory. */
   async function lookIn() {
@@ -516,7 +538,8 @@
           p.me ? " (you)" : "",
           " ",
           el("span", { class: `badge ${p.role === "lead" ? "new" : ""}`, text: { lead: "Coordinator", member: "Volunteer", removed: "Removed" }[p.role] }),
-          p.name ? el("div", { class: "meta", text: p.email }) : null
+          p.name ? el("div", { class: "meta", text: p.email }) : null,
+          p.unsure ? el("div", { class: "meta warn", text: "This account's key doesn't match what your team knows, so it won't be given a new one. Talk to them, then remove them here and invite them again." }) : null
         ),
         p.me || p.role === "removed"
           ? null
@@ -537,29 +560,65 @@
     if (!box) return;
     box.hidden = !waiting.length;
     if (!waiting.length) return fill(box);
-    const out = say();
-    return fill(
-      box,
-      el("h2", { text: `${plural(waiting.length, "person is", "people are")} asking to join` }),
-      el("p", { text: "Approve only people you know. Check the email address with them first, in person or by phone." }),
-      el(
-        "ul",
-        { class: "plainlist" },
-        ...waiting.map((p) =>
+    if (!box.childNodes.length) {
+      fill(box, el("h2"), el("p", { text: "Approve only people you know. Talk to each one, in person or by phone, and type the 12 digits they read out from their screen. The digits prove that this request is theirs." }), el("ul", { class: "plainlist" }), say());
+    }
+    const [heading, , list, out] = box.children;
+    heading.textContent = `${plural(waiting.length, "person is", "people are")} asking to join`;
+    // Rows stay as they are, so digits someone is typing survive when another person asks.
+    const known = (p) => [...list.children].find((li) => li.dataset.who === `${p.uid} ${p.email}`);
+    const rows = waiting.map((p) => known(p) || askRow(p, out));
+    for (const li of [...list.children]) if (!rows.includes(li)) li.remove();
+    for (const li of rows) if (!li.isConnected) list.append(li);
+    return undefined;
+  }
+  function askRow(p, out) {
+    const digits = el("input", {
+      name: "digits",
+      inputmode: "numeric",
+      autocomplete: "off",
+      placeholder: "0000 0000 0000",
+      maxlength: "20",
+      oninput: () => {
+        // Only at the end, so the cursor doesn't jump while someone corrects a digit.
+        if (digits.selectionStart === digits.value.length) digits.value = grouped(digits.value);
+      },
+    });
+    return el(
+      "li",
+      { "data-who": `${p.uid} ${p.email}` },
+      el("strong", { class: "alert-text", text: p.email }),
+      formOf(
+        { class: "digits" },
+        [
+          el("label", null, "The 12 digits on their screen", digits),
           el(
-            "li",
-            null,
-            el("strong", { class: "alert-text", text: p.email }),
-            el(
-              "div",
-              { class: "actions" },
-              button("Approve", (btn) => work(btn, "Approving…", async () => (await team.approve(p.uid), toast(`${p.email} is in. The inventory opens on their device by itself.`), loadPeople()), out), { class: "primary small" }),
-              button("Turn away", (btn) => armed(btn, "Press again") && work(btn, "Saving…", async () => (await team.turnAway(p.uid), toast(`${p.email} was turned away.`), loadPeople()), out), { class: "small" })
-            )
-          )
-        )
-      ),
-      out
+            "div",
+            { class: "actions" },
+            el("button", { type: "submit", class: "primary", text: "Approve" }),
+            button("Turn away", (btn) => armed(btn, "Press again") && work(btn, "Saving…", async () => (await team.turnAway(p.uid), toast(`${p.email} was turned away.`), loadPeople()), out))
+          ),
+        ],
+        "Approving…",
+        async () => (await team.approve(p.uid, digits.value), toast(`${p.email} is in. The inventory opens on their device by itself.`), loadPeople()),
+        out
+      )
+    );
+  }
+  /** Shown to coordinators after someone has left, who still has a copy of the pantry's key. */
+  function lockBox() {
+    const out = say();
+    return el(
+      "div",
+      { class: "box attention", id: "team-lock", hidden: true },
+      el("h2", { text: "Someone left, so change the lock" }),
+      el("p", { text: "They can't get at the pantry online any more, but they still have a copy of its key. Changing it takes a moment, and nobody else on the team has to do anything." }),
+      out,
+      el("div", { class: "actions" }, button("Change the lock", (btn) => work(btn, "Changing…", async () => {
+        // Typing the password may have done it already.
+        if (team.status().stale) await team.changeLock();
+        toast("The pantry has a new lock.");
+      }, out), { class: "primary" }))
     );
   }
 
@@ -578,7 +637,7 @@
     invite: (by) => `${by} made an invite link`,
     cancel: (by) => `${by} cancelled the invite link`,
     two: (by) => `${by} turned on two-step sign-in`,
-    rotate: () => "The lock was changed after someone left",
+    rotate: (by) => `${by} changed the lock after someone left`,
   };
   function record() {
     const box = el("div");
@@ -590,7 +649,7 @@
         const entries = await team.history();
         fill(
           box,
-          el("p", { class: "hint", text: "Nobody can change or delete these, not even a coordinator." }),
+          el("p", { class: "hint", text: "Nobody can change these or take one out, not even a coordinator. They are only deleted when sharing is turned off for good." }),
           el("ul", { class: "plainlist" }, ...entries.map((e) => el("li", null, el("span", { text: (DID[e.act] || (() => e.act))(e.by, e.who) }), el("span", { class: "meta", text: new Date(e.t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) }))))
         );
       } catch (e) {
@@ -685,8 +744,8 @@
           ? [
               el("p", { class: "gap", text: "Leaving takes you off the team for good, unless you're invited again." }),
               el("label", { class: "check" }, also, "Also delete my account"),
-              el("div", { class: "actions" }, button("Leave the team", (btn) => armed(btn, "Press again to leave") && leaving(btn, () => team.leave(also.checked), "Leaving…"), { class: "danger" })),
-              lead && el("p", { class: "gap", text: "Stopping deletes the online copy. Each device keeps the inventory it has, and no longer hears from the others." }),
+              el("div", { class: "actions" }, button("Leave the team", (btn) => armed(btn, "Press again to leave") && leaving(btn, () => team.leave(also.checked), "Leaving…"), { class: "danger", id: "team-quit" })),
+              lead && el("p", { class: "gap", text: "Stopping deletes the online copy. Each person's device keeps the inventory it has and no longer hears from the others. Shared computers are cleared." }),
               lead && el("div", { class: "actions" }, button("Stop sharing for everyone", (btn) => armed(btn, "Press again to stop for everyone") && leaving(btn, () => team.stopForAll(), "Stopping…"), { class: "danger", id: "team-stop" })),
             ]
           : !me.role && el("div", { class: "actions" }, button("Delete my account", (btn) => armed(btn, "Press again to delete it") && work(btn, "Deleting…", async () => (await team.deleteAccount(), toast("Your account was deleted.")), out), { class: "danger", id: "team-delete" }))
@@ -700,7 +759,7 @@
     const w = team.who();
     if (mail) return "mail";
     if (team.needsCode() && !proving) return "code";
-    if (team.on()) return team.status().state === "signed-out" ? "again" : "on";
+    if (team.on()) return w.over || team.status().state === "signed-out" ? "again" : "on";
     if (!w?.uid) return w?.link ? "invited" : want === "link" ? "link" : "signin";
     if (!w.confirmed) return "confirm";
     if (w.link) return "ask";
@@ -715,7 +774,7 @@
     // Most people who open an invite link are new.
     if (v === "invited" && !drawn.startsWith("invited")) creating = true;
     if (!["signin", "invited", "link", "mail"].includes(v)) creating = false;
-    const key = [v, v === "mail" ? [mail.mode, mail.loading] : "", w ? [w.role, w.second, w.mustSecond] : "", ["signin", "invited"].includes(v) ? creating : ""].join();
+    const key = [v, v === "mail" ? [mail.mode, mail.loading] : "", w ? [w.role, w.second, w.mustSecond, w.over] : "", ["signin", "invited"].includes(v) ? creating : ""].join();
     if (key === drawn && $("#team-body").childNodes.length) return drawNow();
     const moved = drawn && drawn.split(",")[0] !== v;
     drawn = key;
@@ -741,14 +800,13 @@
   /** { short, long, tone, reload } for the header and the screen. */
   function words() {
     const s = team.status();
+    if (team.who().over) return { short: "Sign in", long: s.message, tone: "error" };
     const waiting = s.pending ? `${plural(s.pending, "change")} saved on this device ${s.pending === 1 ? "is" : "are"} waiting to be sent.` : "";
     switch (s.state) {
       case "offline":
         return { short: s.pending ? `Offline, ${s.pending} to send` : "Offline", long: `No connection. Keep working as usual. ${waiting || "New changes will arrive when you're back online."}`, tone: "warn" };
       case "busy":
         return { short: "Waiting", long: `The online storage is busy, so this will be tried again soon. ${waiting}`, tone: "warn" };
-      case "no-key":
-        return { short: "Waiting", long: `${s.message} ${waiting}`, tone: "warn" };
       case "signed-out":
         return { short: "Sign in", long: s.message, tone: "error" };
       case "update":
@@ -781,6 +839,8 @@
       if (on) chip.setAttribute("aria-label", `Team sharing: ${w.short}`);
       else chip.removeAttribute("aria-label");
     }
+    const lock = $("#team-lock");
+    if (lock) lock.hidden = !team.status().stale;
     const now = $("#team-now");
     if (!now || !on) return;
     if (now.textContent !== w.long.trim()) now.textContent = w.long.trim();

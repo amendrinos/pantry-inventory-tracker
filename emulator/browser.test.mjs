@@ -168,10 +168,16 @@ async function asker(link, name, opts = PHONE) {
   await title(p.page, "Waiting for a coordinator");
   return p;
 }
-async function letIn(ana, who) {
-  const row = ana.page.locator("#team-asked li", { hasText: who.email });
-  await row.waitFor();
+/** The newcomer reads out the code on their screen, and the coordinator types it beside their email. */
+async function typeCode(page, who, change = (code) => code) {
+  const code = who.page.locator("#team-code", { hasText: /^\d{4} \d{4} \d{4}$/ });
+  await code.waitFor();
+  const row = page.locator("#team-asked li", { hasText: who.email });
+  await row.locator("input").fill(change(await code.textContent()));
   await row.getByRole("button", { name: "Approve" }).click();
+}
+async function letIn(ana, who) {
+  await typeCode(ana.page, who);
   await says(ana.page, "#toast", /is in\./);
   await chip(who.page, "Up to date");
 }
@@ -190,6 +196,10 @@ describe("sharing in real browsers", { concurrency: 3 }, () => {
     await go(ana.page, "home");
     await says(ana.page, "#nudges", /1 person is asking to join/);
     await go(ana.page, "team");
+    // Someone who isn't the person Ana is talking to has another code.
+    await typeCode(ana.page, ben, (code) => code.replace(/\d$/, (d) => (Number(d) + 1) % 10));
+    await says(ana.page, "#team-asked", /doesn't match/);
+    assert.equal((await saved(ben.page))?.items.length || 0, 0);
     await letIn(ana, ben);
     assert.equal(await stock(ben.page, "Rice"), 20);
     await says(ana.page, "#team-people", /Ben Volunteer/);
@@ -316,8 +326,7 @@ describe("sharing in real browsers", { concurrency: 3 }, () => {
     await createAccount(dee, "Dee");
     await confirm(dee);
     await title(dee.page, "Waiting for a coordinator");
-    const row = ana.page.locator("#team-asked li", { hasText: dee.email });
-    await row.getByRole("button", { name: "Approve" }).click();
+    await typeCode(ana.page, dee);
     await title(dee.page, "Open your pantry's inventory");
     assert.match(await dee.page.textContent("#team-body"), /already has 1 item of its own/);
     assert.equal(await stock(dee.page, "My own soup"), 3);
@@ -373,7 +382,7 @@ describe("sharing in real browsers", { concurrency: 3 }, () => {
     // Confirming it's you takes both steps as well.
     const ben = await asker(ana.link, "Ben");
     await phone.page.reload();
-    await phone.page.locator("#team-asked li", { hasText: ben.email }).getByRole("button", { name: "Approve" }).click();
+    await typeCode(phone.page, ben);
     await phone.page.fill("#prove-dialog [name=password]", PASSWORD);
     await phone.page.click("#prove-dialog button[type=submit]");
     await phone.page.fill("#prove-dialog [name=code]", codeFor(key));
@@ -403,6 +412,7 @@ describe("sharing in real browsers", { concurrency: 3 }, () => {
     await says(thief.page, "#banner", /old key can't be opened/);
     assert.equal((await saved(thief.page))?.items.length || 0, 0);
     await title(thief.page, "Share this inventory");
+    assert.equal(await thief.page.inputValue("#team-body [name=name]"), "", "not even Ana's name is known here");
 
     // Ana does the same on the laptop she already uses.
     await thief.page.evaluate((e) => window.PantryAuth && e, ana.email);
@@ -420,6 +430,57 @@ describe("sharing in real browsers", { concurrency: 3 }, () => {
     await chip(phone.page, "Up to date");
     assert.equal(await stock(phone.page, "Rice"), 19);
     await done(ana, thief, phone);
+  });
+
+  test("a phone whose sign-in was cancelled shows nothing until the new password is typed", async () => {
+    const ana = await coordinator();
+    const phone = await person(PHONE, base + "#team");
+    await signIn(phone.page, ana.email);
+    await chip(phone.page, "Up to date");
+    const next = "a new password for ana";
+    await ana.page.waitForTimeout(1100); // Google counts sign-ins by the second
+    await ana.page.click("#team-you summary:has-text('Change your password')");
+    await ana.page.fill("#team-password [name=password]", next);
+    await ana.page.click("#team-password button[type=submit]");
+    await says(ana.page, "#team-you", /Your password was changed/);
+    // The phone was in someone's pocket. Whatever screen they open, there is only the question for the password.
+    await phone.page.goto("about:blank");
+    await phone.page.goto(base);
+    await title(phone.page, "Please sign in again");
+    for (const screen of ["home", "inventory", "reports", "settings", "handout"]) {
+      await phone.page.evaluate((h) => (location.hash = h), screen);
+      await phone.page.waitForTimeout(100);
+      assert.equal(await phone.page.isVisible("#team"), true, screen);
+      assert.doesNotMatch(await phone.page.innerText("body"), /Rice|Beans/, screen);
+    }
+    assert.equal(await phone.page.isVisible("nav"), false);
+    await phone.page.reload();
+    await title(phone.page, "Please sign in again");
+    await phone.page.fill("#team-body [name=password]", next);
+    await phone.page.click("#team-body button[type=submit]");
+    await chip(phone.page, "Up to date");
+    await go(phone.page, "inventory");
+    await says(phone.page, "#inventory", /Rice/);
+    await done(ana, phone);
+  });
+
+  test("when a volunteer leaves, the coordinator changes the lock with one press", async () => {
+    const ana = await coordinator();
+    const ben = await volunteer(ana, "Ben");
+    await ben.page.click("#team-leave summary");
+    await twice(ben.page, "#team-quit");
+    await says(ben.page, "#banner", /You left/);
+    await ana.page.goto("about:blank");
+    await ana.page.goto(base);
+    await says(ana.page, "#nudges", /still has a copy/);
+    await go(ana.page, "team");
+    await ana.page.click("#team-lock button");
+    await ana.page.fill("#prove-dialog [name=password]", PASSWORD);
+    await ana.page.click("#prove-dialog button[type=submit]");
+    await ana.page.waitForSelector("#team-lock", { state: "hidden" });
+    await ana.page.click("#team-record summary");
+    await says(ana.page, "#team-record", /Ana changed the lock after someone left/);
+    await done(ana, ben);
   });
 
   test("a leaked password is refused, and a used email link says so", async () => {

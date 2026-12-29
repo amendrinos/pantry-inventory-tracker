@@ -793,7 +793,7 @@ test("changing who has access asks for the password again after a few minutes", 
   const { uid } = ben.saved();
   ana.ahead = 13 * 60000;
   assert.equal(ana.team.proved(), false);
-  await fails(ana.team.approve(uid), "prove");
+  await fails(ana.team.approve(uid, "0".repeat(12)), "prove");
   await fails(ana.team.turnAway(uid), "prove");
   await fails(ana.team.remove(uid), "prove");
   await fails(ana.team.setRole(uid, "lead"), "prove");
@@ -806,7 +806,7 @@ test("changing who has access asks for the password again after a few minutes", 
   ana.ahead = 0;
   // Opening the page again isn't proof either.
   ana.restart();
-  await fails(ana.team.approve(uid), "prove");
+  await fails(ana.team.approve(uid, "0".repeat(12)), "prove");
   await ana.team.signIn({ email: ana.email, password: PASSWORD });
   await letIn(ana, ben);
 });
