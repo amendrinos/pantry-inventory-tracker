@@ -1,27 +1,97 @@
-# Project report: Pantry Inventory Tracker v3.0
+# Project report: Pantry Inventory Tracker v4.0
 
-_28 December 2026. Replaces the v2.2 report of 23 December 2026 (in the git history)._
+_28 December 2026. Replaces the v3.0 report of the same day (in the git history)._
 
 ## Executive summary
 
-The Pantry Inventory Tracker is a free, static web app for small food pantries. Volunteers log deliveries, household visits, shelf counts and throw-outs on a phone. From that log it forecasts how fast each item goes, says what to ask donors for and how much, warns about food that won't be handed out before its date, plans the bags, and reports meals, pounds and households. It keeps no data about the people served. One person can use it entirely in the browser with no account. A team can share one inventory between devices, with a sign-in for each person and the data encrypted before it leaves the device.
+The Pantry Inventory Tracker is a free web app for small food pantries. Volunteers log deliveries, household visits, shelf counts and throw-outs on a phone. From that log it forecasts how fast each item goes, says what to ask donors for and how much, warns about food that won't be handed out before its date, plans the bags, and reports meals, pounds and households. It keeps no data about the people served. One person can use it entirely in the browser with no account. A team can share one inventory, with a sign-in for each person.
 
-Version 3.0 answers feedback from a professor that v2.2 was too basic. It recorded and flagged, but left every decision to the coordinator. Everything saved in earlier versions carries over. The tracker is covered by 149 unit tests, 29 browser tests and 37 sharing tests that run against Google's own emulators. No pantry has used it yet, and it hasn't been tried on real phones (see [Not tested](#not-tested)).
+Version 4.0 is about security. Alexandros asked for the tracker to be as secure as possible and to have its own web address. The review of v3.0 found twelve weaknesses, listed below with what replaced them. Writing the threat model and re-reading the code against it found two more.
 
-## What v3.0 adds
+The design, who might attack it and how, and what it can't stop are in [docs/SECURITY_DESIGN.md](docs/SECURITY_DESIGN.md). It has **not** had an independent security review, no pantry has used it yet, and some things can only be tried on the real service (see [Not tested](#not-tested)).
 
-| In v2.2 | In v3.0 |
+## What v4.0 changes
+
+| In v3.0 | In v4.0 |
 |---|---|
-| "Running low" compared stock with a target typed in once | A forecast for each item from the pantry's own hand-outs, with a likely range and a record of past errors |
-| A list of items near their date | How many of them won't be handed out in time, and what that is worth in meals |
-| Shortfall against the target | An amount to ask for, from expected use, a safety margin and how long the food keeps |
-| Bags filled from memory | Bags planned for the expected households, using food close to its date first |
-| No nutrition information | Choose often, sometimes or rarely, by the guidelines written for food banks |
-| Reports as tables | Meals, comparison with the period before, and a summary in sentences |
-| A prompt to paste into Claude | The same, or an optional assistant that answers questions, reads deliveries and rewrites letters, and can't change anything |
-| First-time visitors saw an empty app | A front page with the real planner running on made-up data |
+| The address was shared with every other project on the same GitHub account, so a hole in one could have read the tracker's data | Its own address, foodpantrytracker.web.app, which browsers keep apart from all others |
+| No protective headers, because GitHub Pages can't send them | Headers on every file: scripts from the site only, no framing, HTTPS only, 23 browser features switched off |
+| The invite link held the key to the inventory, and whoever had an open link was in | The link holds no key. It lets someone ask. A coordinator sees their confirmed email and decides |
+| Removing someone left the key as it was | The pantry gets a new key that the removed person never receives |
+| A second phone needed the invite link again | Email and password are enough |
+| A script in the page could have copied the key and the sign-in from the browser's storage | The private key can be used but not copied out, and everything else that is kept is locked with it |
+| A sign-in never ran out | 30 days at most, or 30 minutes without use on a shared computer |
+| Changing who has access asked for nothing | The password again, unless it was typed in the last 12 minutes. Google refuses after 15 |
+| A password was the only step | Codes from an authenticator app. Once one coordinator uses it, all of that pantry's coordinators must |
+| Passwords of 10 characters or more, sent to Google | 15 or more, checked against leaked ones, and never sent. Google gets a code made from it |
+| No record of who gave access to whom | A log that nobody can change or delete |
+| The project's key worked from any site. Nothing scanned the code, and the build tools could change without notice | The key works from this site only. Every tool is pinned to an exact version, every change is scanned, and the live site is compared with the code every day |
 
-### How good are the forecasts?
+Found while writing it up, and fixed: the check for leaked passwords let a password through when the list couldn't be reached, and the one-time code in an email link stayed behind in the offline copy.
+
+## Status of functionality
+
+| Area | Status | Evidence |
+|---|---|---|
+| Sign in, create an account, confirm the email, reset the password, change it, delete the account | Completed, verified against Google's emulators | `tests/auth.test.js`, `emulator/auth.test.mjs`, `emulator/browser.test.mjs` |
+| Two-step sign-in | Completed, verified with a stand-in for the part Google's emulator doesn't have. **Not yet tried against the real service** | `emulator/browser.test.mjs` |
+| Asking to join, approving, promoting, removing with a new key, leaving, the access log | Completed, verified with several real browsers at once | `emulator/` |
+| Offline and simultaneous changes from several devices | Completed, verified | `tests/sync.test.js`, `emulator/` |
+| Access rules | Completed, every condition shown to matter | `emulator/rules.test.mjs`, `rules-exact.test.mjs`, `mutate-rules.mjs` |
+| Page policy, headers, framing | Completed, verified in Chromium | `e2e/app.e2e.mjs` |
+| Publishing at foodpantrytracker.web.app | Script completed, verified against a pretend Google. **Runs for real when Alexandros pastes the line** | `tests/setup-script.test.js`, `tests/check-live.test.js` |
+| Log screen (four jobs, list saved as one event, undo, unfinished list kept) | Completed, verified | unit + e2e |
+| Typed, pasted and spoken lists | Completed, verified. Speech comes from the phone keyboard's microphone, so what is tested is the text | `tests/quicklog.test.js`, e2e |
+| Barcode scanning by camera or USB scanner | Completed, verified with a made-up camera video and simulated typing | e2e |
+| Inventory, several package dates per item, expiry flags, common foods | Completed, verified | `tests/lots.test.js`, e2e |
+| Setup questions | Completed, verified. The phone's share sheet itself is not tested | `tests/setup.test.js`, e2e |
+| Forecasts, amounts to ask for, food at risk, bags, what to do next | Completed, verified on made-up data | `tests/plan.test.js`, `npm run measure`, e2e |
+| Nutrition ranks | Completed, verified against the published table's limits | `tests/plan.test.js`, e2e |
+| Reports, history, CSV export, donation drafts | Completed, verified | unit + e2e |
+| Claude assistant (questions, reading a delivery, letters) | Completed, verified with a stand-in for Claude. **Not tried with a real key**, so the quality of its answers is unknown | `tests/assistant.test.js`, e2e |
+| Backup, restore, CSV import, upgrade from every earlier version | Completed, verified | unit + e2e |
+| Offline use, phone layout, dark mode, keyboard use, text contrast | Completed, verified in Chromium (every screen at 360 px, WCAG AA contrast) | e2e |
+| Print views | Completed, not tested on paper | |
+| Real-pantry pilot | **Not started**: one pantry emailed 23 December 2026 | |
+
+## Testing results (28 December 2026)
+
+REPORTNUMBERS
+
+**Checking the tests.** A script takes each condition out of the access rules, one at a time, and runs the attack tests on what's left. The first time, 126 of 234 removals went unnoticed. MUTATIONNUMBERS
+
+**Upgrades.** Data saved by v2.2 and by the real v1.0 page was loaded in the versions after them, with the same quantities and totals. v4.0 doesn't change how an inventory is saved.
+
+## Not tested
+
+- Two-step sign-in, confirmation emails, starting and joining a pantry on Google's real service, and the free plan's limits.
+- Real phones, real cameras, real barcodes on packages, or a USB scanner.
+- Safari and Firefox. The automated tests run in Chromium only.
+- Screen readers. Labels, focus and announcements are in place, but nobody has used the app with one.
+- Printed pages.
+- The assistant with a real Claude API key.
+- Forecasts against a real pantry's history.
+- Real volunteers. The claim that logging is faster comes from counting steps, not from timing people.
+
+## Security assessment
+
+**Method.** A list of what is worth protecting and who might want it, checked against the code, NIST SP 800-63B-4 for passwords, OWASP's password advice and Top 10 (2025), and Firebase's own security checklist. Then attack tests: strangers, invited people, volunteers, removed people, a stolen inbox, a planted script and a storage service that lies. The full tables are in [docs/SECURITY_DESIGN.md](docs/SECURITY_DESIGN.md#threat-model).
+
+**Who reviewed it.** The Claude session that wrote it, plus an automated security review by Claude before release. v1.0 and v3.0 had separate Claude reviews. No security professional has looked at it. That should happen before a pantry relies on sharing.
+
+**Accepted risks**, each explained in [what it can't protect against](docs/SECURITY_DESIGN.md#what-it-cant-protect-against): an unlocked or infected device, people who were let in, whoever controls the site or the accounts behind it, a coordinator's inbox being taken over without two-step sign-in, limits of the free plan being used up on purpose, and backup files that aren't encrypted.
+
+**Parts that sharing doesn't touch**
+
+| Risk | How it's handled |
+|---|---|
+| Text that tries to be code, from a name, a note, a file or Claude | Shown as text everywhere. A lint rule and the browser itself refuse the functions that would run it |
+| Harmful CSV or backup files | Same checks as the forms: types, ranges, lengths, dates and sizes. Exported cells can't start a formula |
+| The camera | Asked for only when the scanner opens. Pictures are read on the device and thrown away |
+| Hidden instructions to Claude on a slip or in an item name | Claude can only look things up, and what it writes is a draft a person has to save. It can still make an answer or a draft wrong |
+| The coordinator's Claude API key | Kept in memory until the page closes. Never saved, shared or backed up |
+
+## How good are the forecasts?
 
 From `npm run measure` (simulated demand, 4,000 runs per row, four-week totals from 13 weeks of history; the range aims for 80%):
 
@@ -33,46 +103,6 @@ From `npm run measure` (simulated demand, 4,000 runs per row, four-week totals f
 | Climbing 6% every week | 36.9% | 23.2% | 20.7% |
 
 It works for steady, occasional and suddenly higher demand. It fails when demand keeps climbing (DECISIONS.md D18). None of this has been checked against a real pantry's records.
-
-## What was slow in v1.0, and what changed
-
-| In v1.0 | In v2.0 |
-|---|---|
-| A delivery meant one full form per item | One list for the whole delivery, saved once |
-| Every name had to be found in a long drop-down menu | Search, scan a barcode, or type or say the whole list |
-| Every new item was a ten-field form | About 100 common foods fill in their own category, unit and weight |
-| One date per item, so a new case hid the old one's date | Each package date has its own quantity, and the oldest goes out first |
-| Every visit was entered from scratch | Standard bags, and "same as last visit" |
-| Recounts were one item at a time | A count screen for the whole shelf, with a "same" button and a printable count sheet |
-| Mistakes had to be found in the history | Undo right after saving, for the whole list |
-| Needed a connection to open | Opens offline after the first visit |
-| Seven tabs across the top | Five buttons at the bottom of the phone, with the four daily jobs first |
-
-## Status of functionality
-
-| Area | Status | Evidence |
-|---|---|---|
-| Log screen (four jobs, list saved as one event, undo, unfinished list kept) | Completed, verified | unit + e2e |
-| Typed and pasted lists | Completed, verified | `tests/quicklog.test.js`, e2e |
-| Spoken lists | Completed through the phone keyboard's microphone. The app only sees text, so what is tested is the text | unit |
-| Barcode scanning | Completed, verified with a made-up camera video in Chromium | e2e |
-| USB scanner, typed barcode numbers | Completed, verified with simulated typing | e2e |
-| Several package dates per item | Completed, verified | `tests/lots.test.js`, e2e |
-| Inventory, expiry flags, low stock, common-foods setup | Completed, verified | unit + e2e |
-| Setup questions (answers kept partway, copy to send, undo) | Completed, verified. The phone share sheet itself is not tested | `tests/setup.test.js`, e2e |
-| Reports, history, CSV export | Completed, verified | unit + e2e |
-| Print views | Completed, not tested on paper | |
-| Forecasts, amounts to ask for, food at risk, bags, what to do next | Completed, verified on made-up data | `tests/plan.test.js`, `npm run measure`, e2e |
-| Nutrition ranks | Completed, verified against the published table's limits | `tests/plan.test.js`, e2e |
-| Donation request drafts + Claude prompt | Completed, verified | unit + e2e |
-| Claude assistant (questions, reading a delivery, letters) | Completed, verified with a stand-in for Claude. **Not tried with a real key**, so the quality of its answers is unknown | `tests/assistant.test.js`, e2e |
-| Backup/restore, CSV import/export, upgrade from schema 1 and 2 | Completed, verified | unit + e2e |
-| Offline use | Completed, verified in Chromium | e2e |
-| Phone layout, dark mode, keyboard use, text contrast | Completed, verified (every screen at 360 px, WCAG AA contrast in light and dark) | e2e |
-| Team sharing: sign-in, roles, invites, removal, encryption, offline and simultaneous changes | Completed, verified against the Firebase emulators with two real browsers. On the real project, sign-in and the access rules' refusals are verified. **Starting and joining a pantry there is not yet tried** | `tests/sync.test.js`, `tests/vault.test.js`, `emulator/` |
-| A server of our own | **Not built, by decision** (DECISIONS.md D16) | |
-| GitHub Pages | Live at https://amendrinos.github.io/pantry-inventory-tracker/ | |
-| Real-pantry pilot | **Not started**: one pantry emailed 23 December 2026 | |
 
 ## Architecture
 
@@ -89,79 +119,36 @@ index.html ── styles.css
     ├─ setup.js       setup answers to items, targets and a bag              (pure)
     ├─ sample-data.js demo data built with ledger.js                         (pure)
     ├─ sync.js        combines changes from several devices                  (pure)
-    ├─ vault.js       encrypts what is shared (WebCrypto)
-    ├─ auth.js        sign-in   ──► Firebase Authentication
+    ├─ vault.js       every key and lock (WebCrypto)
+    ├─ keychain.js    keeps someone signed in, with a key that can't be copied out (IndexedDB)
+    ├─ auth.js        sign-in   ──► Firebase Authentication, and the leaked-password list
     ├─ cloud.js       storage   ──► Cloud Firestore, guarded by firestore.rules
-    ├─ team.js        join, sync, leave; uses the four above
+    ├─ team.js        ask, approve, sync, remove, reset; uses the five above
     ├─ assistant.js   what Claude may look up, and checks on its replies ──► Anthropic, only with the coordinator's key
     ├─ ui.js, charts.js  page helpers and SVG charts
     ├─ scan.js        camera and USB scanning, loads vendor/zxing.min.js when needed
     ├─ home-screen.js, plan-screen.js, reports-screen.js, assistant-screen.js
     ├─ log-screen.js  the Log screen
     ├─ setup-screen.js the setup questions
-    ├─ team-screen.js the Share with your team screen
+    ├─ team-screen.js signing in, the team, the access log
     └─ app.js         the other screens; the only place that saves
 sw.js                 offline copy of the files above
+firebase.json         headers and hosting ──► foodpantrytracker.web.app
 ```
 
 The pure modules run unchanged in the browser and under Node tests. The data model is `{ schemaVersion: 3, items[], transactions[], bags[], settings }`. An item's quantity is the sum of its lots. Transactions (signed `delta`) are the history that reports read.
 
-## Technology stack
+**Built with** HTML, CSS and vanilla JavaScript, with no build step. Two bundled libraries, each loaded only when needed (ZXing 0.21.3 for barcodes, Anthropic SDK 1.25.0 for the assistant), and two bundled fonts. For development: Node.js 22's test runner, ESLint 9, Playwright 1.63 (Chromium), Firebase's emulators, GitHub Actions and CodeQL.
 
-HTML, CSS and vanilla JavaScript with no build step. Two bundled libraries, each loaded only when needed (ZXing 0.21.3 for barcodes, Anthropic SDK 1.25.0 for the assistant), and two bundled fonts. Dev tooling: Node.js 22 built-in test runner, ESLint 9, Playwright 1.63 (Chromium), and GitHub Actions.
-
-## Significant decisions
-
-D1 to D9 are from v1.0. New in v2.0: D10 lots, D11 one Log screen, D12 lists read by rules and not AI, D13 bundled barcode library with no online lookup, D14 offline copy. New in v2.1: D15 setup questions inside the tracker. New in v2.2: D16 team sharing, D17 counts that allow for food logged meanwhile. New in v3.0: D18 forecasts, D19 waste and order amounts, D20 bags, D21 nutrition ranks, D22 the assistant, D23 the new look, D24 versioned team changes. Details and trade-offs are in [DECISIONS.md](DECISIONS.md).
-
-## Testing results (run 28 Dec 2026)
-
-- `npm run lint`: 0 problems
-- `npm test`: 149 passed, 0 failed
-- `npm run test:e2e`: 29 passed, 0 failed (headless Chromium)
-- `npm run test:cloud`: 37 passed, 0 failed (Firebase Authentication and Firestore emulators, real access rules)
-- `npm audit`: 0 vulnerabilities (does not cover the bundled library)
-- Upgrade check, run by hand on v2.0 (2.1 does not change how data is saved): sample data and a recorded movement saved by the real v1.0 page (15 items, 253 history entries) loaded in v2.0 with the same quantities and report totals. Every old entry could still be undone, and a v1.0 backup restored the same way.
-
-## Not tested
-
-- A real phone, a real camera, real barcodes on real packages, or a USB scanner. The scanner test uses generated video.
-- Starting, joining and syncing a pantry on the real Firebase project, on two real phones: real confirmation emails, real delays, and the free plan's limits.
-- Safari and Firefox. The automated tests run in Chromium only.
-- Screen readers. Labels, focus and announcements are in place but nobody has used the app with one.
-- Printed pages.
-- The assistant with a real Claude API key or a real connection to Anthropic.
-- Forecasts against a real pantry's history.
-- Real volunteers. The claim that logging is faster comes from counting steps, not from timing people.
-
-## Security assessment
-
-Method: threat review against OWASP Top 10 categories that apply to a client-only app. v1.0 also had a review by a separate Claude agent. v2.0 to v2.2 were reviewed only by the Claude session that wrote them. v3.0 had a separate Claude code review, which found ten bugs (none of them security holes), all fixed. Team sharing should get an independent review before a pantry relies on it.
-
-| Risk | Status |
-|---|---|
-| XSS (A03) | Mitigated: `textContent` only, lint rule bans HTML sinks, CSP `script-src 'self'`, e2e test with hostile names, notes and typed lists |
-| Injection via CSV/backup files | Mitigated: shared validators, size limits, type/sign/range checks |
-| CSV formula injection | Mitigated: export prefixing, unit test |
-| Sensitive data exposure (A02/A04) | Mitigated by design: no client PII fields; CSP `connect-src` allows only Google's three service addresses and Anthropic's, each used only after someone signs in or adds a key. Shared data is encrypted with AES-256-GCM on the device; a test searches everything the storage holds for readable text. Emails, account ids and times are not encrypted |
-| Camera | Asked for only when the scanner opens, frames read on the device and discarded, camera released when it closes (e2e test) |
-| Service worker | Fetches and keeps only this app's own files; never handles pantry data |
-| Broken access control / auth (A01/A07) | Sharing: per-person sign-in, server-enforced rules, roles, 7-day cancellable invites, removal that takes effect at once, 15 rule tests including attacks. **Accepted risks:** the app stays signed in on each device, there is no second factor (it needs a paid plan), and a device that isn't sharing has no login |
-| Security misconfiguration (A05) | CSP via meta tag. `frame-ancestors` can't be set by meta, so a JS frame guard is used. GitHub Pages can't set headers |
-| Prompt injection (text on a slip or in an item name that tries to instruct Claude) | Limited by design: Claude has only read tools, its output is shown as plain text, and a delivery it reads is a draft a person must save. It can still make an answer or a draft wrong |
-| Claude API key | Belongs to the coordinator, kept in memory only, never stored, synced or backed up (e2e test). A script that got into the page could still read it while the page is open; CSP and `textContent` guard against that |
-| Vulnerable components (A06) | Two bundled libraries, pinned, with their checksums tested. Check for new releases by hand. `npm audit` in CI for dev tools |
-| Integrity failures (A08) | Ledger and undo, confirmed restore/replace, other-tab conflict check, unreadable data set aside |
-| Logging (A09) | The transaction ledger is an audit trail of stock changes. When sharing, the author of each change is checked by the server. No security event logging |
-| Denial of service | The free plan's daily limits are shared by every pantry. Only approved coordinators can start one, and a member who floods it can be removed. Phones keep working offline if a limit is hit |
+**Why it is built this way** is in [DECISIONS.md](DECISIONS.md). New in v4.0: D25 its own address, D26 the split password and personal keys, D27 invites and removal, D28 what Google enforces, D29 the page policy, D30 testing the tests.
 
 ## Known limitations
 
-- One device per inventory unless a pantry turns on team sharing.
-- Forecasts need about three weeks of logged hand-outs, and run behind when demand climbs steadily.
-- A lost team key can't be recovered. The coordinator is reminded to save backups, which are not encrypted.
+- One device per inventory unless a pantry turns on sharing.
+- If everyone on a team forgets their password and has no signed-in device, the online copy can't be opened. Backups help, and aren't encrypted.
 - A removed person's phone is cleared when it next connects. What they already saw or copied can't be taken back.
-- Clearing browser data deletes the inventory. Backups are manual (the app reminds).
+- Forecasts need about three weeks of logged hand-outs, and run behind when demand climbs steadily.
+- Clearing browser data deletes that device's inventory. Backups are manual (the app reminds).
 - On an iPhone, the home screen version and the Safari version keep separate data. The Settings page explains how to move it.
 - Visits are counted, not unique households.
 - Barcodes are not looked up, so each one is named by hand the first time.
@@ -169,8 +156,8 @@ Method: threat review against OWASP Top 10 categories that apply to a client-onl
 
 ## Recommendations
 
-1. Try the scanner and home screen install on one iPhone and one Android phone before showing it to a pantry.
-2. Recruit a pilot pantry and time a real delivery being logged.
-3. Try team sharing on two real phones. Get an independent security review before a pantry relies on it.
-4. Try the assistant with a real key before showing it to anyone.
-5. Add a Spanish translation if the pilot needs it.
+1. Try sharing on two real phones, with two-step sign-in, before showing it to a pantry.
+2. Get a security review from someone who didn't build it: a professor, a class or a professional.
+3. Try the scanner and home screen install on one iPhone and one Android phone.
+4. Recruit a pilot pantry and time a real delivery being logged.
+5. Try the assistant with a real key before showing it to anyone.

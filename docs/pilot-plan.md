@@ -4,7 +4,7 @@ The goal is for a real pantry to use the tracker and shape it. This page is the 
 
 ## Before the first meeting
 
-Send the pantry the setup questions: https://amendrinos.github.io/pantry-inventory-tracker/#setup. Ask them to open it on the device they'll use for the tracker, and to send back a copy of their answers from the last step. That covers most of questions 1, 5, 6, 7 and 8 below, so the meeting can go to the rest.
+Send the pantry the setup questions: https://foodpantrytracker.web.app/#setup. Ask them to open it on the device they'll use for the tracker, and to send back a copy of their answers from the last step. That covers most of questions 1, 5, 6, 7 and 8 below, so the meeting can go to the rest.
 
 ## First meeting (about 20 minutes)
 
@@ -17,9 +17,9 @@ Questions to ask the pantry coordinator:
 5. Do you follow your food bank's guidance on best-by dates? Anything you never distribute past date (formula, dairy, meat)?
 6. What device would volunteers use: a phone, a shared laptop, a tablet?
 7. Do you report anything to the Foodbank (pounds, households)? What would make that easier?
-8. Would one person keep the inventory, or several volunteers on their own phones? If several, who should be the coordinator (they invite and remove people)? Is everyone comfortable signing in with an email?
+8. Would one person keep the inventory, or several volunteers on their own phones? If several, who should be the coordinator (they invite and remove people)? Who is the second one, in case the first loses their phone? Is everyone comfortable signing in with an email?
 
-Ground rule to state up front: the tool never stores anything about the people the pantry serves.
+Ground rules to state up front: the tool never stores anything about the people the pantry serves, and it hasn't had an independent security review (see [SECURITY_DESIGN.md](SECURITY_DESIGN.md) for what protects it and what doesn't).
 
 ## Pilot (2–3 weeks)
 

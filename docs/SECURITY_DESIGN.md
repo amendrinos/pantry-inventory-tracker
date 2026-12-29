@@ -54,7 +54,7 @@ flowchart TD
 | A person's own keys | An ECDH key pair on P-256, made on the device. Online, the private half is stored only after AES-256-GCM locks it with the unlock key. In the browser it is kept as a key that can be used but not read out, not even by this app. |
 | The pantry's key | 32 random bytes. It is replaced, and its number goes up, whenever someone leaves or is removed. Each new key locks away the one before it, so whoever has the newest can still read the past. |
 | Sealing the pantry's key to a person | A throwaway P-256 key pair agrees a secret with the person's public key. A second secret that only the team has is mixed in through HKDF, along with both public keys and what the key is for. The result locks the pantry's key with AES-256-GCM. This follows the pre-shared key mode of HPKE ([RFC 9180](https://www.rfc-editor.org/rfc/rfc9180)), but isn't HPKE itself. |
-| Invite link | The pantry's name and a code, 128 random bits each, after the `#`. Browsers don't send that part to any server. Google stores only a fingerprint of the code. The link holds no key to the inventory. |
+| Invite link | The pantry's name and a code, 128 random bits each, after the `#`. Browsers don't send that part to any server. Google stores a fingerprint of the code, and the code itself locked with the pantry's key so that coordinators can show the link again. The link holds no key to the inventory. |
 | Every lock | AES-256-GCM with a new random 96-bit nonce. What the piece is, which pantry and key it belongs to and who made it are part of the lock, so a piece that is moved, renamed or credited to someone else no longer opens. |
 
 All of it uses the browser's built-in cryptography (Web Crypto), through one file: [`vault.js`](../vault.js).
@@ -87,7 +87,8 @@ All of it uses the browser's built-in cryptography (Web Crypto), through one fil
 | Edit or delete a past change | no | no | no | no |
 | Add a change in someone else's name, or back-date one | no | no | no | no |
 | See anyone's email address | no | own | own | team |
-| Invite, let in, promote, remove | no | no | no | yes, with a password typed in the last 15 minutes |
+| Make or cancel an invite link | no | no | no | yes |
+| Let in, promote, remove | no | no | no | yes, with a password typed in the last 15 minutes |
 | Read the access log | no | no | no | yes |
 | Change or delete a log entry | no | no | no | no |
 | Start a pantry | no | no | no | only emails on a list kept by hand |
@@ -121,24 +122,26 @@ The exact headers are in [`firebase.json`](../firebase.json).
 | **wants to know who has an account** | Signing in and resetting a password give the same answer for an unknown email. Trying to create an account does still show whether that email is taken | [`auth.test.mjs`](../emulator/auth.test.mjs) |
 | **gets hold of an invite link** | They can only ask, with a confirmed email that the coordinator sees | `rules.test.mjs`, [`browser.test.mjs`](../emulator/browser.test.mjs) |
 | **breaks into a volunteer's email** and resets the password | The new password doesn't open the old key, so the pantry stays closed until a coordinator lets them in | `team.test.mjs` |
-| **is on the team and means harm** | Volunteers can't see emails, manage people, or change or delete anything. What they add carries their name, checked by Google and by every device | `rules.test.mjs`, `team.test.mjs` |
+| **is on the team and means harm** | Volunteers can't see emails, manage people, or alter anything already logged. What they add carries their name, checked by Google and by every device, and can be undone | `rules.test.mjs`, `team.test.mjs` |
 | **was removed** | Refused at once, and never gets the new key | `rules.test.mjs`, `team.test.mjs` |
 | **copies or controls the whole database**, Google included | They get locked data. Swapping someone's public key, inventing a pantry, putting an old key back or crediting a change to someone else is either useless or noticed | `team.test.mjs`, where the test plays the attacker with full control of the storage |
-| **gets a script into the page** | It should never run. If it did, it couldn't load more code or send anything to a new address, and couldn't copy the private key out | [`app.e2e.mjs`](../e2e/app.e2e.mjs): 14 ways of doing that, each refused by a real browser |
+| **gets a script into the page** | It should never run. If one did, it couldn't load more code or copy the private key out, and the usual ways of sending data out are refused. It isn't airtight: see [the limits](#what-it-cant-protect-against) | [`app.e2e.mjs`](../e2e/app.e2e.mjs): 6 ways to run more code and 8 ways to send data out, each refused by a real browser |
 | **tampers with the code or its tools** | Versions are fixed by fingerprint, updates wait a week, every change is scanned, and GitHub holds no key that can publish the site. Every day the live site is compared byte for byte with the public code | [`release.test.js`](../tests/release.test.js), [`live.yml`](../.github/workflows/live.yml) |
 
 ## What it can't protect against
 
 - **An unlocked phone, or a device with malware.** It sees what its owner sees. Lost a phone? Change your password from another device, which signs out the rest.
 - **Someone you let in.** They can copy what they see before they are removed. Coordinators can let in anyone and remove anyone, so choose them with care.
-- **Whoever controls the site.** The person who runs it could publish a version that steals passwords, and so could anyone who took over their Google account, or got a change into the code on GitHub before it was published. The daily comparison would show a site that differs from the public code. It wouldn't show a bad change made in the code itself.
+- **Whoever controls the site.** The person who runs it could publish a version that steals passwords, and so could anyone who took over their Google account, or got a change into the code on GitHub before it was published. Google hosts the site, so it could too. The daily comparison would show a site that differs from the public code. It wouldn't show a bad change made in the code itself, or a site altered for one person only.
+- **A script that gets into the page anyway.** While the page is open it could do and read what the person can. It could also send that out by opening another page with the data in the address, which browsers give a site no way to forbid, or by hiding it in a request to an address that is allowed. That is why most of the work went into not letting one in.
 - **A stolen inbox with a live invite link in it.** The thief could reset the password and ask to join again under a familiar email. A coordinator who wasn't expecting it should call the person before saying yes.
 - **A coordinator's email being taken over, without two-step sign-in.** The thief still couldn't read the inventory. But they could remove people or delete the online copy. Two-step sign-in stops this, and backups undo it.
 - **Someone who was once on the team and also controls the storage.** Together those two could trick the team's devices into using a key they know.
 - **Changes being held back.** Whoever controls the storage could stop delivering new changes. Devices would look up to date without being so.
-- **What Google can see:** email addresses, who manages whom, when each account made a change and how big it was.
+- **What Google can see:** email addresses, who manages whom, when each account made a change and how big it was, and the internet address it came from.
 - **A fake site.** A copy at another address could ask for a password. Check that the address is `foodpantrytracker.web.app`.
-- **Being kept busy.** The free plan has a daily limit, shared by every pantry. Someone determined could use it up, and sharing would pause until the next day. Every device keeps working on its own.
+- **Being kept busy.** The free plan has a daily limit, shared by every pantry. Someone determined could use it up, and sharing would pause until the next day. Every device keeps working on its own. A volunteer could also fill the access log with entries about their own devices, though they couldn't remove or change any.
+- **A lost authenticator app.** Without its codes, that account can't sign in. Another coordinator can let the person back in with a different email, so a pantry should have two coordinators.
 - **Backup files.** They aren't encrypted, so that a pantry can always open its own. Keep them somewhere private.
 - **Quantum computers.** The way keys are exchanged (P-256) isn't safe against a future one.
 

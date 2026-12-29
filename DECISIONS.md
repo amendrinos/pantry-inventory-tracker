@@ -6,7 +6,7 @@ Consequential architecture decisions and assumptions, newest last. Each one is r
 **Decision:** The app is plain HTML/CSS/JavaScript with no build step and no backend. Data lives in the browser's `localStorage`.
 **Why:** The target users are small volunteer-run pantries. A static page is free to host (GitHub Pages), has nothing to install, no server to patch, and no central database that could be breached. A pantry can adopt it without an IT review.
 **Trade-off:** No shared data across devices and no logins. Clearing browser data deletes the inventory, so the app offers JSON and CSV backups and asks the browser for persistent storage.
-**Changed on 2026-12-23 by D16:** a team can now share one inventory between devices. The app still has no server of its own, and still works alone on one device with no account.
+**Changed on 2026-12-23 by D16:** a team can now share one inventory between devices. The app still has no server of its own, and still works alone on one device with no account. **Changed on 2026-12-28 by D25:** hosted on Firebase, not GitHub Pages.
 
 ## D2. No personal data about the people served — 2026-12-17
 **Decision:** The app has no fields for names, addresses, phone numbers, IDs or any other identifying information about pantry clients. A household visit records only the date, the items handed out and an optional *count* of people in the household (common in food bank reporting).
@@ -68,7 +68,7 @@ Proposed shape: Node.js + SQLite (or a managed Postgres), session-cookie auth wi
 **Why:** A separate form (Google Forms, for example) would collect the same answers in another company's system and someone would still have to type them in. It also keeps the promise that data stays on the device.
 **Trade-off:** Whoever is helping sees the answers only if the pantry sends them.
 
-## D16. Team sharing: a sign-in for each person, and data locked end to end — 2026-12-23 (replaces D1's single device and D6)
+## D16. Team sharing: a sign-in for each person, and data locked end to end — 2026-12-23 (replaces D1's single device and D6; keys, invites and removal changed by D26 and D27)
 **Decision:** A pantry's inventory can be shared between devices. Alexandros decided that a pantry shouldn't depend on one device, and chose per-person logins together with encrypted data over a shared link alone.
 - **Storage and sign-in:** Google Cloud Firestore and Firebase Authentication (email and password), called over plain HTTPS. No SDK, no server of our own, no build step.
 - **Encryption:** each pantry has a random secret, carried after the `#` in the invite link. HKDF-SHA256 turns it into a storage address and an AES-256-GCM key. The storage sees only locked bytes, account ids, emails and times.
@@ -132,3 +132,49 @@ Proposed shape: Node.js + SQLite (or a managed Postgres), session-cookie auth wi
 
 ## D24. Team changes are version 2 — 2026-12-28 (adds to D16)
 **Decision:** Items can now carry nutrition numbers, and settings the weeks to plan for. A phone still running v2.2 would silently drop both, so changes are now marked version 2. An older page asks its user to reload. Version 1 changes are still read.
+
+## D25. Its own web address, on Google's free hosting — 2026-12-28 (replaces GitHub Pages in D1)
+**Decision:** The live site is https://foodpantrytracker.web.app, on Firebase Hosting. The code stays on GitHub. Alexandros asked for an address without "github" in it, for the site to look professional on LinkedIn, and chose this one.
+**Why it is also safer:**
+- Everything under `amendrinos.github.io` counts as one site to a browser. A hole in any other project there could have read the tracker's data. An address under `web.app` is kept apart from all others.
+- GitHub Pages can't send security headers. Firebase Hosting can (D29).
+- It is the company and project that sign-in already uses, so there is nobody new to trust.
+
+**Publishing:** the owner of the Google project pastes one line. GitHub holds no key that could publish, so someone who got into the repository couldn't change the live site by themselves.
+**The old address** sends new visitors on and has no sign-in. Someone with an inventory saved there still sees it, with a way to take it along.
+**Trade-offs:** Publishing isn't automatic after a merge. The free plan sends 360 MB a day, enough for several hundred first visits. An own domain would look better still, costs about $10 to $15 a year, and can be added later without changing anything else.
+
+## D26. The password is split, and each person has their own keys — 2026-12-28 (replaces the key in the link, D16)
+**Context:** In v2.2 the invite link carried the key to everything. Whoever saw the link could open the pantry's data, the key could never change, and a second device needed the link again.
+**Decision:** The password is stretched on the device and split into two unrelated halves: a code that Google checks, and a key that never leaves. That key opens the person's own private key, which opens their sealed copy of the pantry's key. [docs/SECURITY_DESIGN.md](docs/SECURITY_DESIGN.md) has the details.
+**Alternatives:**
+- *Google holds the key:* a forgotten password would be no trouble, but Google could read everything.
+- *A separate passphrase for the pantry:* one more secret that a team of volunteers would write on the wall.
+- *Argon2id* for stretching the password, which resists guessing with graphics cards better. Browsers don't have it built in, so it would need a WebAssembly library and a looser page policy. NIST allows PBKDF2, and 600,000 rounds is the number OWASP recommends for it.
+- *Passkeys instead of passwords:* worth looking at later.
+
+**Trade-offs:** Google can't restore access. Someone who forgets their password and has no signed-in device left needs a coordinator, and if that happens to everyone at once, the online copy can't be opened (each device's own copy and the backups still can). Sharing started in v2.2 or v3.0 isn't carried over; no pantry was known to be using it. Accounts made there need "Forgot your password?" once.
+
+## D27. An invite is permission to ask, and removing someone changes the key — 2026-12-28 (changes D16)
+**Decision:** Opening a link and signing in makes a request. A coordinator sees the person's confirmed email and approves it. Removing someone, in one step, takes their access, gives the pantry a new key they never get, closes the open invite and writes to a log nobody can edit.
+**Why:** Links get forwarded and posted in group chats. And before this, someone who was removed still knew the key, so only Google's rules stood between them and new data.
+**The hard part:** with public keys kept on Google's servers, whoever controls the servers could swap in their own key and be approved instead. So the code from the invite link, which Google never sees, is mixed into the first thing sealed to a new person. The tests play a server that tries this.
+**Trade-off:** One more tap for coordinators, and the newcomer waits for it.
+
+## D28. What Google is told to enforce — 2026-12-28
+**Decision:** Sign-ins count for 30 days, and for 15 minutes when changing who has access. Two-step sign-in with an authenticator app, which a pantry's coordinators all need once one of them turns it on. Email links go to this site only. The project's key works only from this site, for three services. Signing in and resetting a password don't show whether an email has an account. All of it is set by a script that reads each setting back.
+**Cost:** Two-step sign-in needs the project upgraded to Identity Platform. That is free up to 3,000 people a day on the plan without a card. D16 had assumed it needed a paid plan, which was wrong.
+**Left out:**
+- *Codes by text message:* they cost money, and phone numbers get hijacked.
+- *Firebase App Check:* it would make it harder to use the service without the site, but it needs Google's reCAPTCHA script in the page, and running no one else's code is worth more here (D29). The access rules, not the app, are what protect the data.
+
+## D29. The page refuses everything it doesn't need — 2026-12-28
+**Decision:** A Content Security Policy that starts from "nothing" and lists what is allowed, Trusted Types, no framing, HTTPS only, and 23 browser features switched off. One file (`scripts/site.mjs`) lists what gets published, and the headers live in `firebase.json`, which the test server reads too, so the tests run under the real ones.
+**Why:** The locks run in the page. A script that got into it would be past all of them, so this is the wall that matters most.
+**Limit:** A policy like this can't stop a script from opening another page with stolen data in the address. The work goes into not letting one in.
+
+## D30. Test the tests — 2026-12-28
+**Decision:** A script removes each condition from the access rules, one at a time, and runs the attack tests on what's left. A removal that no test notices fails the build.
+**Why:** The rules are the only thing between a stranger and the storage, and a condition nobody tests can be broken by the next edit without anyone knowing. The first run showed how much was assumed: 126 of 234 removals went unnoticed, with every test passing.
+**What it changed:** Conditions that another line already guaranteed were deleted, and a new set of tests takes a request that is allowed, spoils exactly one thing, and expects a refusal.
+**Cost:** About 3 minutes on every push.

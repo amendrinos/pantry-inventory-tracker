@@ -368,7 +368,7 @@
         body: [el("p", { id: "team-now", class: "teamnow" }), el("div", { class: "actions", id: "team-now-actions" })],
         more: [
           lead && el("div", { class: "box attention", id: "team-asked", hidden: true }),
-          lead && !second && el("div", { class: "box", id: "team-second-box" }, el("h2", { text: "Turn on two-step sign-in" }), el("p", { text: "Coordinators decide who gets in, so yours is the account worth protecting most. With two steps, a stolen password isn't enough." }), secondStep()),
+          lead && !second && el("div", { class: "box", id: "team-second-box" }, el("h2", { text: "Turn on two-step sign-in" }), el("p", { text: "Coordinators decide who gets in, so yours is the account worth protecting most. With two steps, a stolen password isn't enough. Make someone else a coordinator too: if you lose the app with the codes, only they can let you back in." }), secondStep()),
           lead && el("div", { class: "box", id: "team-invite" }, el("h2", { text: "Invite people" }), el("div", { id: "team-invite-body" }, el("p", { class: "hint", text: "Loading…" }))),
           lead && el("div", { class: "box" }, el("h2", { text: "People" }), el("ul", { class: "plainlist", id: "team-people" }, el("li", { class: "hint", text: "Loading…" })), el("p", { class: "status", role: "status", id: "team-people-status" }), record()),
           account(),

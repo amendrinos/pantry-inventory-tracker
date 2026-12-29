@@ -444,7 +444,7 @@ describe("app", { concurrency: 3 }, () => {
     await context.close();
   });
 
-  test("a script that got into the page couldn't load more code, or send data anywhere new", async () => {
+  test("a script that got into the page couldn't load more code, or send data out in the usual ways", async () => {
     const { page, context } = await freshPage();
     const blocked = await page.evaluate(async () => {
       const seen = [];

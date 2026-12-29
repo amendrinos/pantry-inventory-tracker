@@ -16,7 +16,7 @@ In the console, open **Authentication → Settings** and tap **Upgrade** under "
 Open Cloud Shell, the `>_` icon at the top of the Firebase console, paste this, and press return. It works from a phone too.
 
 ```
-rm -rf tracker; git clone --depth 1 https://github.com/amendrinos/pantry-inventory-tracker tracker; bash tracker/scripts/firebase-setup.sh
+rm -rf pantry-tracker-publish; git clone --depth 1 https://github.com/amendrinos/pantry-inventory-tracker pantry-tracker-publish; bash pantry-tracker-publish/scripts/firebase-setup.sh
 ```
 
 [The script](../scripts/firebase-setup.sh) takes about three minutes and ends with a list of what is done. It deletes nothing, turns on nothing that costs money, and is safe to run again. If something is marked ✗, the list says what to tap.
@@ -59,7 +59,8 @@ To stop a coordinator from starting another pantry, delete the document. It does
 - **You can see** the email address of each person with an account, who manages whom, and when each account made changes.
 - **You can't see** the inventory, the history, or people's names. They are locked with a key that only the pantry's own people have.
 - **You can't reset** someone's access. If they forget their password and have no signed-in device left, a coordinator lets them in again.
-- **If someone asks you to delete their account,** they can do it under Share with your team → You, or you can delete it under Authentication → Users.
+- **If someone wants their account deleted,** they can do it themselves at the bottom of the Team screen, or you can under Authentication → Users.
+- **If a coordinator loses their authenticator app,** another coordinator can let them in with a different email. To use the same one, delete the old account first, under Authentication → Users.
 
 ## Limits of the free plan
 50,000 reads and 20,000 writes a day, 1 GiB stored, 3,000 people signing in a day, 1,000 confirmation emails and 150 password resets a day, and 360 MB of downloads a day from the site (December 2026; see the limits for [Firestore](https://firebase.google.com/docs/firestore/quotas), [Authentication](https://firebase.google.com/docs/auth/limits) and [Hosting](https://firebase.google.com/docs/hosting/usage-quotas-pricing)).
