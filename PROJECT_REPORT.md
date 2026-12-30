@@ -91,7 +91,7 @@ All of these ran on the version described here, and none failed:
 | What | Tests |
 | --- | --- |
 | Unit tests | 265 |
-| The app in a real browser (Chromium) | 38 |
+| The app in a real browser (Chromium) | 40 |
 | Access rules and sign-in, attacked directly in Google's emulators | 54 |
 | Team sharing against the emulators, including a storage service that lies | 70 |
 | Sharing between real browsers | 20 |

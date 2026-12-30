@@ -139,7 +139,7 @@ npm ci --ignore-scripts             # install dev tools
 npx playwright install chromium     # once, for end-to-end tests
 npm run lint                        # ESLint (includes rules that ban innerHTML)
 npm test                            # 265 unit tests (Node's built-in runner)
-npm run test:e2e                    # 38 browser tests in headless Chromium
+npm run test:e2e                    # 40 browser tests in headless Chromium
 npm run check                       # all of the above
 npm run firebase                    # once, Google's emulators for the next two (they need Java 25)
 npm run test:cloud                  # 144 sharing and attack tests in those emulators
