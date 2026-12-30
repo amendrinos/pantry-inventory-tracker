@@ -283,6 +283,14 @@
   function makeId() {
     return "i" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   }
+  /**
+   * An id from a file or another device, or "" if it can't be one. Names that every JavaScript object
+   * already has, such as "constructor", are refused: looking one up would find something else.
+   */
+  function cleanId(raw) {
+    const id = String(raw ?? "").slice(0, 40);
+    return id in Object.prototype ? "" : id;
+  }
 
   /**
    * Clean up one item from a form or CSV row. Returns { item, errors }.
@@ -325,7 +333,7 @@
     const safeQty = Number.isFinite(quantity) ? Math.min(Math.max(0, quantity), 1e6) : 0;
     const lots = givenLots.length ? givenLots : cleanLots([{ expires, quantity: safeQty }]);
     const item = {
-      id: String(raw.id ?? "").trim().slice(0, 40) || makeId(),
+      id: cleanId(String(raw.id ?? "").trim()) || makeId(),
       name,
       category,
       quantity: safeQty,
@@ -672,7 +680,7 @@
       const { item: read, errors: errs } = normalizeItem(raw);
       if (errs.length) return errors.push(`row ${n + 2}: ${errs.join("; ")}`);
       const item = withHolds(read, holdFromCSV(raw));
-      const hasId = String(raw.id ?? "").trim() !== "";
+      const hasId = cleanId(String(raw.id ?? "").trim()) !== "";
       const key = hasId ? "id:" + item.id : "name:" + itemKey(item);
       const first = found.get(key);
       if (first) {
@@ -739,6 +747,7 @@
     isFood,
     toNumber,
     makeId,
+    cleanId,
     csvEscape,
     CATEGORIES,
     CSV_COLUMNS,

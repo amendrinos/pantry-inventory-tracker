@@ -2,6 +2,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const L = require("../logic.js");
+const G = require("../ledger.js");
 
 const TODAY = new Date(2027, 0, 10); // Jan 10, 2027
 
@@ -67,6 +68,19 @@ test("normalizeItem validates and sanitizes input", () => {
   assert.equal(ok.item.dateType, "use-by");
   assert.equal(ok.item.unit, "units");
   assert.ok(ok.item.id);
+});
+
+test("an id can't be a name that every JavaScript object already has", () => {
+  for (const id of ["__proto__", "constructor", "toString"]) {
+    assert.match(item({ id }).id, /^i[a-z0-9]{6,}$/, id);
+    const t = G.normalizeTransaction({ id, type: "receive", date: "2027-01-05", itemId: id, delta: 2 });
+    assert.match(t.id, /^t[a-z0-9]{6,}$/, id);
+    assert.equal(t.itemId, "", id);
+  }
+  assert.equal(item({ id: " corn " }).id, "corn");
+  // Such rows are matched by name instead, like rows without an id.
+  const { items } = L.itemsFromCSV("id,name,quantity,unit,expires\nconstructor,Corn,3,cans,2027-02-01\nconstructor,Corn,4,cans,2027-03-01\n");
+  assert.deepEqual(items.map((i) => [i.name, i.quantity]), [["Corn", 7]]);
 });
 
 test("buildReport sorts flags first-expiring-first", () => {

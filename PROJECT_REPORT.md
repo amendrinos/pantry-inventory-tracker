@@ -32,6 +32,8 @@ Alexandros had ChatGPT review version 4.0.1 on 30 December. It used the live sit
 | Keeping track of what donors promised | Waits until a pantry asks for it |
 | The encryption needs an outside reviewer | True. It still needs a person |
 
+Found in a last read-through, and fixed before release: someone on a team with an altered app could have stopped everyone's app from updating, with two changes that were each fine alone. A test now plays 1,500 runs of odd changes to look for more of these.
+
 ## What v4.0 changed
 
 | In v3.0 | In v4.0 |
@@ -88,7 +90,7 @@ All of these ran on the version described here, and none failed:
 
 | What | Tests |
 | --- | --- |
-| Unit tests | 262 |
+| Unit tests | 265 |
 | The app in a real browser (Chromium) | 38 |
 | Access rules and sign-in, attacked directly in Google's emulators | 54 |
 | Team sharing against the emulators, including a storage service that lies | 69 |

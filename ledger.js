@@ -542,11 +542,11 @@
 
   const str = (v, n) => String(v ?? "").slice(0, n);
   const entryBase = (raw) => ({
-    id: str(raw.id, 40) || "t" + L.makeId().slice(1),
+    id: L.cleanId(raw.id) || "t" + L.makeId().slice(1),
     date: raw.date.trim(),
     recordedAt: typeof raw.recordedAt === "string" ? raw.recordedAt.slice(0, 40) : "",
     type: raw.type,
-    itemId: str(raw.itemId, 40),
+    itemId: L.cleanId(raw.itemId),
     itemName: str(raw.itemName, 120),
     category: L.CATEGORIES.includes(raw.category) ? raw.category : "Other",
     unit: str(raw.unit, 30),

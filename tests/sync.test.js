@@ -355,7 +355,8 @@ test("food put on hold on one phone can't be handed out on any other, and everyo
   b.free("Rice", [JAN], { note: "Other lot number" });
   swap();
   assert.equal(usable(a, "Rice"), 12);
-  assert.deepEqual(a.data.transactions.slice(-2).map((x) => [x.type, x.by]), [["hold", "account-aaaaaa"], ["release", "account-bbbbbb"]]);
+  // These phones write everything down at the same moment, so the order of the two is up to chance.
+  assert.deepEqual(a.data.transactions.map((x) => [x.type, x.by]).sort(), [["hold", "account-aaaaaa"], ["release", "account-bbbbbb"]]);
   assert.deepEqual([a.other(), b.other()], [[], []]);
 });
 
@@ -552,6 +553,10 @@ test("malformed patches are refused or cleaned", () => {
   // One bad field doesn't take the good ones with it.
   const mixed = Y.cleanPatch({ v: 2, at, items: { x: { set: { name: "Rice", notes: { a: 1 }, nutrition: { sodium: 5, sugar: {} }, barcodes: ["12", {}] } } }, bags: { b: { name: {}, lines: [{ itemId: "x", quantity: 2, more: {} }, 7] } }, settings: { pantryName: "Hope", contactName: {} } });
   assert.deepEqual([mixed.items.x.set, mixed.bags.b, mixed.settings], [{ name: "Rice", nutrition: { sodium: 5 }, barcodes: ["12"] }, { name: "", lines: [{ itemId: "x", quantity: 2 }] }, { pantryName: "Hope" }]);
+  // Names that every JavaScript object already has can't be ids. Looking one up would find something else.
+  const [corn, hold] = [{ add: 1, set: { name: "Corn" } }, { type: "hold", date: "2026-12-01", delta: 0, held: 1, lots: [{ expires: "", delta: 0 }] }];
+  const taken = Y.cleanPatch(JSON.parse(`{"v":3,"at":"${at}","items":{"__proto__":${JSON.stringify(corn)},"constructor":${JSON.stringify(corn)}},"bags":{"toString":{"name":"Bag"}},"txDel":["valueOf","t9"],"txBack":["__proto__"],"tx":${JSON.stringify([{ ...hold, id: "constructor", itemId: "x" }, { ...hold, id: "t1", itemId: "constructor" }, { ...hold, id: "t2", itemId: "x" }])}}`));
+  assert.deepEqual([Object.keys(taken.items), taken.bags, taken.txDel, taken.txBack, taken.tx.map((t) => t.id)], [[], {}, ["t9"], [], ["t2"]]);
 });
 
 test("undo puts stock back as a difference, so what others logged meanwhile stays", () => {
@@ -635,6 +640,50 @@ test("no patch, however broken, can stop the app", () => {
     G.transactionsToCSV(data.transactions);
     G.buildActivityReport(data.transactions, {});
   }
+});
+
+test("no run of odd changes can stop the app either, or make two phones disagree", () => {
+  // Each is fine alone, so this is about what they do together. Some use names that every JavaScript object already has.
+  const items = ["corn", "__proto__", "rice", "constructor", "corn", "toString"];
+  const dates = ["", JAN, JUN];
+  let seed = 11; // the same "random" changes every time
+  const pick = (list) => list[(seed = (seed * 48271) % 2147483647) % list.length];
+  const some = (counts, make) => Array.from({ length: pick(counts) }, make);
+  const keyed = (names, make) => Object.fromEntries([[pick(names), make()]]);
+  for (let run = 0; run < 1500; run++) {
+    const unused = ["t1", "t2", "__proto__", "t3", "constructor", "t4", "t5", "t6"];
+    const ids = [...unused];
+    const entry = () => {
+      const type = pick(["receive", "distribute", "hold", "release"]);
+      const delta = { receive: 3, distribute: -2 }[type] || 0;
+      return { id: unused.pop(), type, date: "2026-12-20", itemId: pick(items), itemName: "Corn", delta, held: 1, lots: [{ expires: pick(dates), delta }] };
+    };
+    let at = "";
+    const patches = some([2, 3, 4], () => {
+      at = Y.nextStamp(at, T0, pick(["aaaaaa", "bbbbbb"]));
+      const item = () => ({ add: pick([0, 1]), del: pick([0, 0, 1]), set: { name: "Corn" }, ...pick([{}, { count: [[pick(dates), 4]] }, { delta: [[pick(dates), pick([-2, 3])]] }]), hold: keyed(dates, () => pick([null, { why: "Recalled" }])) });
+      const raw = { v: Y.PATCH_VERSION, at, items: pick([{}, keyed(items, item)]), tx: some([0, 1, 2], entry), txDel: some([0, 1], () => pick(ids)), txBack: some([0, 0, 1], () => pick(ids)), bags: keyed(items, () => pick([null, { name: "Bag", lines: [{ itemId: pick(items), quantity: 1 }] }])) };
+      return Y.cleanPatch(JSON.parse(JSON.stringify(raw)), "ben", T0);
+    });
+    const play = (batches) => {
+      let out = { doc: Y.emptyDoc(), transactions: [] };
+      for (const b of batches) out = Y.apply(out.doc, out.transactions, b);
+      const doc = Y.cleanDoc(JSON.parse(JSON.stringify(out.doc)));
+      assert.deepEqual(Y.trail(doc), Y.trail(out.doc), "a saved record says the same");
+      return Y.toData(doc, out.transactions, S.emptyData().settings);
+    };
+    const data = play(patches.map((p) => [p]));
+    assert.deepEqual(play([patches]), data, "all at once");
+    assert.deepEqual(play(patches.map((p) => [p]).reverse()), data, "in another order");
+    assert.deepEqual(S.normalizeData(JSON.parse(JSON.stringify(data))).data.items, data.items, "what is saved can be read back");
+  }
+});
+
+test("a record saved by 4.0.1, which still took such names as ids, can't stop the app", () => {
+  const at = Y.nextStamp("", T0, "aaaaaa");
+  const doc = Y.cleanDoc(JSON.parse(`{"items":{"constructor":{"add":"${at}"},"corn":{"add":"${at}"}},"bags":{"toString":{"at":"${at}","v":null}},"gone":{"valueOf":{"del":"${at}"}},"odd":{"${at}":{"by":"ben","items":{"toString":{"count":4}},"freed":{"constructor":["${JAN}"]}}}}`));
+  assert.deepEqual(Y.trail(doc), { undone: [], other: [] });
+  assert.deepEqual([doc.items, doc.bags, doc.gone].map((o) => Object.keys(o)), [["corn"], [], []]);
 });
 
 test("a stamp from a broken clock is refused everywhere, and never made here", () => {

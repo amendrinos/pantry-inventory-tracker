@@ -78,7 +78,7 @@
       const lines = (Array.isArray(r.lines) ? r.lines.slice(0, MAX_BAG_LINES) : [])
         .map((l) => ({ itemId: String(l?.itemId ?? ""), quantity: L.round2(Number(l?.quantity)) }))
         .filter((l) => known.has(l.itemId) && l.quantity > 0 && l.quantity <= 1e6);
-      if (name && lines.length) bags.push({ id: String(r.id ?? "").slice(0, 40) || "b" + L.makeId().slice(1), name, lines });
+      if (name && lines.length) bags.push({ id: L.cleanId(r.id) || "b" + L.makeId().slice(1), name, lines });
     }
     return bags;
   }
@@ -304,6 +304,7 @@
     );
   }
 
+  const DAMAGED = "That backup is damaged. Try another copy of it.";
   const noBackup = (error) => ({ data: null, warnings: [], error });
   /** Parse a backup file's text: { data, warnings, error }. If it takes a password there is `locked`, for openBackup(), and no data yet. */
   function readBackup(text) {
@@ -311,9 +312,15 @@
     const raw = parseJSON(text);
     if (!raw || typeof raw !== "object" || raw.app !== APP_ID) return noBackup("That file isn't a backup from this app.");
     if (Number(raw.schemaVersion) > SCHEMA_VERSION || Number(raw.locked) > 1) return noBackup("That backup is from a newer version of the app. Update the app first.");
-    if (!raw.locked) return { ...normalizeData(raw), error: "" };
+    if (!raw.locked) {
+      try {
+        return { ...normalizeData(raw), error: "" };
+      } catch {
+        return noBackup(DAMAGED);
+      }
+    }
     const whole = /^[\w-]{22}$/.test(raw.salt) && /^[\w-]{40,}$/.test(raw.box) && /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(raw.exportedAt);
-    return whole ? { ...noBackup(""), locked: { at: raw.exportedAt, salt: raw.salt, box: raw.box } } : noBackup("That backup is damaged. Try another copy of it.");
+    return whole ? { ...noBackup(""), locked: { at: raw.exportedAt, salt: raw.salt, box: raw.box } } : noBackup(DAMAGED);
   }
   /** Open a locked backup: { data, warnings, error }. */
   async function openBackup(vault, locked, password) {
@@ -323,7 +330,7 @@
     } catch {
       return noBackup("That password doesn't open this file. If you're sure it's right, the file was changed or damaged.");
     }
-    return raw?.locked ? noBackup("That backup is damaged. Try another copy of it.") : readBackup(JSON.stringify(raw));
+    return raw?.locked ? noBackup(DAMAGED) : readBackup(JSON.stringify(raw));
   }
 
   return {

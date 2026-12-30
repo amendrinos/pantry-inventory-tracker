@@ -13,7 +13,7 @@
  */
 // ---------- Written by `npm run seal`. Run that after changing any file ----------
 const VERSION = "4.1.0";
-const CACHE = "pantry-app-4.1.0-e01538042bdc";
+const CACHE = "pantry-app-4.1.0-d1a9703bd224";
 const FILES = {
   "index.html": "17f1bcba3414dbf99d2af3df7e031d063c8bdaf5207beb4c501d727389d6c6ce",
   "manifest.webmanifest": "8049f56219cd57bc0c9e0dfce2399546ba1dd4f139ea959b19659141d78ffc86",
@@ -21,16 +21,16 @@ const FILES = {
   "icons/icon-180.png": "8f9f45d9d5ea5f38f6d382f19614557432a95ff1395bb6c511006def119abe1d",
   "styles.css": "ea14222a799e9f1ff6ff4c63a1ba871a0c777a545c182d977c7093cae8e530ee",
   "nutrition.js": "d78f6f256127fa366c2753a1be7e31158634fe8405e3e520285daa8a764ad3ce",
-  "logic.js": "dffa968ef709a97c407261e96808edf2aa9ffe3a5eb84027ba4e55dbb9526d8f",
-  "ledger.js": "6110f30a68588badd0d27bb49ae49947d3d7f575c6e7bd6ca31e956662ea9122",
+  "logic.js": "d881effd0f0dc0c1818d6c51dc5d9326cf13c866d0cfa86422e5baba491aecbd",
+  "ledger.js": "ab1195ddc6209a347276dad4fe70404646f8d88029cd511063714051cf6e0f5e",
   "forecast.js": "e11ca4f9fbcd33228fa0610ea9dd20177f1b7cba9e099ec064fd9e74828c07c4",
   "plan.js": "f424a9d998a817652f58d6c84804a9e1c639cb898e091f2ed8b4a0cc8e56fed3",
-  "storage.js": "cd6f42dd4e622ad0f5e4dbf79979b36e2e3ba3900e2f6faa7fbff4b9d50cf0f5",
+  "storage.js": "d139c7c793c713611d7609788e1b2c9b6773d4f46446ff572ffd814dc398c0e5",
   "catalog.js": "cf07c86ea5849307b857747f08423df60690398419bf3436acb5d66ccfbe1a9e",
   "quicklog.js": "bf35704c29eb9bf994b47eae99f1298712c252ecf64ef90f902939dd2dee8c53",
   "sample-data.js": "22c40a957a3a3bfae7ffbf0a70a65bfb31cf7401412a6ba8b7b7650676012597",
   "setup.js": "789205d218eac848304edcabdfe4f37d80b333fb8bbb087f6e218781eff92ce8",
-  "sync.js": "fc97b2a4afee7f210693687550bc80045b666ca76b562d71ce8f8ae5cc9b3da0",
+  "sync.js": "2635377b02a1a4501d2c463dbdd4490fe23e916a17ed9e4c4a718fa95f1505ae",
   "vault.js": "e1f79d129e5e24f3c87a3e76da33f1ea6320687fb8024d217e592cc2a61c7962",
   "keychain.js": "39a749ffd4732062086879156bb3a9f301d84ba83b622d477a37994747a04b03",
   "auth.js": "a21bc12f9f35ec188f11f6050c2818d0a3b531078e4913600ac8abeb60f30d59",

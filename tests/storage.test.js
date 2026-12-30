@@ -114,6 +114,11 @@ test("backups round-trip and reject foreign or oversized files", () => {
   assert.match(S.readBackup("not json").error, /isn't a backup/);
   assert.match(S.readBackup(JSON.stringify({ app: S.APP_ID, schemaVersion: S.SCHEMA_VERSION + 1 })).error, /newer version/);
   assert.match(S.readBackup("x".repeat(S.MAX_BACKUP_BYTES + 1)).error, /too large/);
+  // A value that can't be turned into text or a number would stop the reading halfway.
+  for (const inside of [{ items: [{ name: { toString: null } }] }, { settings: { soonDays: { valueOf: null, toString: null } } }]) {
+    const r = S.readBackup(JSON.stringify({ app: S.APP_ID, schemaVersion: S.SCHEMA_VERSION, ...inside }));
+    assert.deepEqual([r.data, /damaged/.test(r.error)], [null, true]);
+  }
 });
 
 test("backup contains no unexpected fields", () => {

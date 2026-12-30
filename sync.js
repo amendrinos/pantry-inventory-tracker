@@ -39,6 +39,7 @@
   const isStamp = (s) => typeof s === "string" && STAMP.test(s) && parseInt(s.slice(0, 9), 36) <= LAST_MS;
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  const isId = (id) => typeof id === "string" && id !== "" && L.cleanId(id) === id;
   const DAY = 86400000;
   const LATE = 10 * 60000; // how far clocks may differ
   const KEPT = 500; // of the undone entries, and of the changes without an entry, that stay on each device
@@ -253,13 +254,13 @@
   function readPatch(raw, by, t) {
     if (!isObject(raw) || !Number.isInteger(raw.v) || raw.v < 1 || raw.v > PATCH_VERSION || !isStamp(raw.at)) return null;
     if (t !== undefined && timeOf(raw.at) > t + LATE) return null;
-    const entries = (o) => Object.entries(isObject(o) ? o : {}).filter(([k, v]) => k.length <= 40 && k !== "__proto__" && v !== undefined);
+    const entries = (o) => Object.entries(isObject(o) ? o : {}).filter(([k, v]) => isId(k) && v !== undefined);
     const p = { v: PATCH_VERSION, at: raw.at, items: {}, tx: [], txDel: [], txBack: [], bags: {}, settings: {}, by: String(by || "") };
     if (t) p.t = t;
     if (raw.start) p.start = 1;
     if (typeof raw.who === "string" && cleanName(raw.who)) p.who = cleanName(raw.who);
     for (const [id, e] of entries(raw.items)) {
-      if (!id || !e || typeof e !== "object") continue;
+      if (!e || typeof e !== "object") continue;
       const out = {};
       if (e.add) out.add = 1;
       if (e.del) out.del = 1;
@@ -279,11 +280,11 @@
       p.items[id] = out;
     }
     p.tx = (Array.isArray(raw.tx) ? raw.tx : [])
-      .filter((x) => isObject(x) && typeof x.id === "string" && x.id)
+      .filter((x) => isObject(x) && isId(x.id) && (!x.itemId || isId(x.itemId)))
       .map((x) => G.normalizeTransaction({ ...flat(x), lots: flatList(x.lots) }))
       .filter(Boolean);
-    for (const k of ["txDel", "txBack"]) p[k] = (Array.isArray(raw[k]) ? raw[k] : []).filter((id) => typeof id === "string" && id && id.length <= 40);
-    for (const [id, b] of entries(raw.bags)) if (id) p.bags[id] = isObject(b) ? { name: simple(b.name) ? b.name : "", lines: flatList(b.lines) } : null;
+    for (const k of ["txDel", "txBack"]) p[k] = (Array.isArray(raw[k]) ? raw[k] : []).filter(isId);
+    for (const [id, b] of entries(raw.bags)) p.bags[id] = isObject(b) ? { name: simple(b.name) ? b.name : "", lines: flatList(b.lines) } : null;
     for (const [k, v] of entries(raw.settings)) if (SHARED_SETTINGS.includes(k) && simple(v)) p.settings[k] = v;
     return p;
   }
@@ -430,7 +431,7 @@
         const t = all.get(id);
         if (!t) return true;
         if (G.isHold(t)) {
-          if (t.type === "hold" && freed[t.itemId]) freed[t.itemId] = freed[t.itemId].filter((d) => d !== t.lots[0].expires);
+          if (t.type === "hold" && has(freed, t.itemId)) freed[t.itemId] = freed[t.itemId].filter((d) => d !== t.lots[0].expires);
           return false;
         }
         const { change } = items[t.itemId] || { change: 0 };
@@ -555,7 +556,8 @@
     const out = emptyDoc();
     if (!raw || typeof raw !== "object") return out;
     const obj = (o) => (o && typeof o === "object" && !Array.isArray(o) ? o : {});
-    for (const [id, e] of Object.entries(obj(raw.items))) {
+    const byId = (o) => Object.entries(obj(o)).filter(([id]) => isId(id));
+    for (const [id, e] of byId(raw.items)) {
       if (!e || typeof e !== "object") continue;
       const deltas = {};
       for (const [at, lots] of Object.entries(obj(e.deltas))) if (isStamp(at)) deltas[at] = cleanPairs(lots, true);
@@ -573,11 +575,11 @@
         deltas,
       };
     }
-    for (const k of ["bags", "settings"]) for (const [id, x] of Object.entries(obj(raw[k]))) if (x && isStamp(x.at)) out[k][id] = { at: x.at, v: x.v ?? null };
+    for (const k of ["bags", "settings"]) for (const [id, x] of byId(raw[k])) if (x && isStamp(x.at)) out[k][id] = { at: x.at, v: x.v ?? null };
     for (const [id, x] of Object.entries(obj(raw.people))) if (x && isStamp(x.at) && cleanName(x.v)) out.people[id] = { at: x.at, v: cleanName(x.v) };
     const sent = (x) => (Number.isFinite(x.sent) ? { sent: x.sent } : {});
     const ids = (list) => (Array.isArray(list) ? list.filter((id) => typeof id === "string") : []);
-    for (const [id, g] of Object.entries(obj(raw.gone))) {
+    for (const [id, g] of byId(raw.gone)) {
       if (!isObject(g)) continue;
       const tx = g.tx ? G.normalizeTransaction(g.tx) : null;
       out.gone[id] = { del: isStamp(g.del) ? g.del : "", back: isStamp(g.back) ? g.back : "", ...(typeof g.by === "string" ? { by: g.by } : {}), ...sent(g), ...(g.copy ? { copy: 1 } : {}), ...(tx ? { tx } : {}) };
@@ -585,12 +587,12 @@
     for (const [at, o] of Object.entries(obj(raw.odd))) {
       if (!isStamp(at) || !isObject(o)) continue;
       const items = {};
-      for (const [id, x] of Object.entries(obj(o.items))) {
+      for (const [id, x] of byId(o.items)) {
         const kind = ["count", "change", "add", "remove", "fine"].find((k) => Number.isFinite(x?.[k]));
         if (kind) items[id] = { [kind]: x[kind] };
       }
       const undo = ids(o.undo);
-      const freed = Object.fromEntries(Object.entries(obj(o.freed)).map(([id, dates]) => [id, ids(dates).filter((d) => !d || L.parseDate(d))]));
+      const freed = Object.fromEntries(byId(o.freed).map(([id, dates]) => [id, ids(dates).filter((d) => !d || L.parseDate(d))]));
       out.odd[at] = { by: String(o.by || ""), ...(o.start ? { start: 1 } : {}), ...(undo.length ? { undo } : {}), ...sent(o), items, ...withFreed(freed) };
     }
     out.last = isStamp(raw.last) ? raw.last : "";
