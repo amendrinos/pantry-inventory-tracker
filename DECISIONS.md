@@ -162,7 +162,7 @@ Proposed shape: Node.js + SQLite (or a managed Postgres), session-cookie auth wi
 **Trade-offs:** A step more for both, and it only works if the coordinator hears the digits from the person, not in an email or a text.
 
 ## D28. What Google is told to enforce — 2026-12-28
-**Decision:** Sign-ins count for 30 days, and for 15 minutes when changing who has access. Two-step sign-in with an authenticator app, which a pantry's coordinators all need once one of them turns it on. Links in emails can lead to this site only. Other websites can't use the project's key, and it opens three services. (A program can pretend to be this site, so the key's limits aren't what protects the data.) Signing in and resetting a password don't show whether an email has an account. All of it is set by a script that lists what took effect.
+**Decision:** Sign-ins count for 30 days, and for 15 minutes when changing who has access. Two-step sign-in with an authenticator app, which a pantry's coordinators all need once one of them turns it on. Links in emails can lead to this site only, or to the project's own page at Google (D35). Other websites can't use the project's key, and it opens three services. (A program can pretend to be this site, so the key's limits aren't what protects the data.) Signing in and resetting a password don't show whether an email has an account. All of it is set by a script that lists what took effect.
 **Cost:** Two-step sign-in needs the project upgraded to Identity Platform. That is free up to 3,000 people a day on the plan without a card. D16 had assumed it needed a paid plan, which was wrong.
 **Left out:**
 - *Codes by text message:* they cost money, and phone numbers get hijacked.
@@ -205,3 +205,13 @@ Proposed shape: Node.js + SQLite (or a managed Postgres), session-cookie auth wi
 **Why:** These two files run in every visitor's browser, and npm can't see inside them. Until now somebody had to remember to look.
 **What it found:** Nothing, on 29 December 2026.
 **What is accepted:** In Google's publishing tool, `npm audit` lists two packages with moderate weaknesses, `glob` and `minimatch`. With a hostile file pattern they can be slowed down or match too much. The tool uses them to pack server code, which this project doesn't have, and in the test emulator for sign-in. Neither reaches the site. A weakness rated high or critical there fails the check.
+
+## D35. A forgotten password is replaced after signing in with a link — 2026-12-29 (changes D26 and D28)
+**Context:** The app never sends a password, only a code made from it. So a new password has to be chosen on this site, and not on the page of Google's that its emails lead to. The plan was to have those emails open this site directly. When version 4.0.0 was published, Google refused that setting. [Two](https://github.com/stevenfarless/rss-reader/issues/369) [other projects](https://github.com/ac-navalta/hold-high-the-shop/pull/14) report the same this year, in the console as well as through the API, and no way around it.
+**Decision:** "Forgot your password?" asks Google for its other kind of link, the one that signs someone in. Google's page passes that kind on to the site it came from. There the person types their address again, which Google requires so that nobody can be signed in to a stranger's account by a link, and chooses a new password. With two-step sign-in on, the code from the app comes first. Google's free plan sends five of these a day. When they are used up, the older kind goes out, and the page says to copy the link and paste it instead of opening it. Pasting also works for the app on an iPhone's home screen, which doesn't share its sign-in with Safari.
+**Alternatives:**
+- *Let Google's page set the new password:* it would get the real one, and nobody could sign in with it, because this site sends something else.
+- *Only pasting:* no limit of five, but "don't open this link" is an odd thing to ask, and many people will have opened it before they read it.
+- *A mail server or a function of our own:* both need a paid plan or one more account to protect.
+
+**Trade-offs:** Whoever gets into someone's inbox can now sign in without changing the password, so its owner might not notice. The pantry stays closed to them all the same, and two-step sign-in stops them completely. If Google ever allows the setting, links open this site directly, and that route still works and is still tested.

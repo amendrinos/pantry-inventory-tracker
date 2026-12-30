@@ -148,9 +148,21 @@ async function coordinator() {
   await page.click("#team-new-invite");
   await chip(page, "Up to date");
   await ana.context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  await page.click("#team-invite-body button:has-text('Copy invite')");
-  ana.link = (await page.evaluate(() => navigator.clipboard.readText())).match(/http\S+#join=\S+/)[0];
+  ana.link = await copied(page, "#team-invite-body button:has-text('Copy invite')", /http\S+#join=\S+/);
   return ana;
+}
+/** What a button copies. Every window of the browser shares one clipboard, so tests that run side by side take turns. */
+let clipboard = Promise.resolve();
+function copied(page, button, what) {
+  const turn = clipboard.then(async () => {
+    await page.evaluate(() => navigator.clipboard.writeText(""));
+    await page.click(button);
+    let found = null;
+    await until("the copied text", async () => !!(found = (await page.evaluate(() => navigator.clipboard.readText())).match(what)));
+    return found[0];
+  });
+  clipboard = turn.catch(() => {});
+  return turn;
 }
 /** Someone opens the link, makes an account and asks to join. */
 async function asker(link, name, opts = PHONE) {

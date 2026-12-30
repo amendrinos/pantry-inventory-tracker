@@ -5,7 +5,7 @@ This puts the tracker at its own web address and lets everyone at a pantry use o
 You need a Google account. The free Spark plan is enough for several small pantries, and it never asks for a card. If a daily limit is reached, sharing pauses until the next day and every phone keeps working on its own copy.
 
 ## 1. Create the project
-Open the [Firebase console](https://console.firebase.google.com/) and create a project named `pantry-tracker`. People see this name in emails from the site. Turn Google Analytics off.
+Open the [Firebase console](https://console.firebase.google.com/) and create a project named `pantry-tracker`. Turn Google Analytics off. Then open **Project settings → General** and set the **Public-facing name** to what people know the site by. Google [shows it in the emails](https://support.google.com/firebase/answer/9137752) it sends them.
 
 **Running your own copy?** Fork this repository first, and choose an address: up to 30 letters, numbers and hyphens, and nobody else can be using it. Replace `foodpantrytracker` with it in `firebase.json`, `team-config.js`, `index.html`, `.well-known/security.txt` and `README.md`. A unit test fails if one is left out. The first run of the script gives you the `projectId` and `apiKey` to put in `team-config.js`.
 
@@ -29,14 +29,14 @@ Run it again to publish a new version, or after changing `firestore.rules` or `f
 |---|---|
 | The database and its access rules | Only the right people get anything, whatever app they use |
 | The site at its own address, with its headers | Browsers keep its data apart from other sites and enforce its limits |
-| Links in emails open your site | A new password is stretched and split on the device, as it should be |
-| This address as the only one that links in emails may lead to | Nobody can use your project to send people to a fake site |
+| Links that sign in | A forgotten password is replaced on your site, where it is stretched and split on the device, and not on a page of Google's |
+| This address, and your project's own page at Google, as the only ones that links in emails may lead to | Nobody can use your project to send people to a fake site |
 | Hiding who has an account | Signing in and resetting a password don't reveal whether an email has one |
 | At least 30 characters for what the app sends as a password | The app always sends a 43-character code made from the real one. Anything shorter didn't come from it |
 | Codes from an authenticator app | Coordinators can turn on two-step sign-in |
 | Your own email on the approved list | You can start a pantry |
 | Protection against deleting the database | One wrong tap can't erase it |
-| The site's key limited to this site and three services | Other websites can't use it, and it opens no other Google service |
+| The site's key limited to those same two addresses and three services | Other websites can't use it, and it opens no other Google service |
 
 The database goes in Northern Virginia, which can't be changed later. For another place, edit `location` in `firebase.json` first.
 
@@ -65,7 +65,9 @@ To stop a coordinator from starting another pantry, delete the document. It does
 - **If a coordinator loses their authenticator app,** another coordinator can let them in with a different email. To use the same one, delete the old account first, under Authentication → Users.
 
 ## Limits of the free plan
-50,000 reads and 20,000 writes a day, 1 GiB stored, 3,000 people signing in a day, 1,000 confirmation emails and 150 password resets a day, and 360 MB of downloads a day from the site (December 2026; see the limits for [Firestore](https://firebase.google.com/docs/firestore/quotas), [Authentication](https://firebase.google.com/docs/auth/limits) and [Hosting](https://firebase.google.com/docs/hosting/usage-quotas-pricing)).
+50,000 reads and 20,000 writes a day, 1 GiB stored, 3,000 people signing in a day, 1,000 confirmation emails a day, and 360 MB of downloads a day from the site (December 2026; see the limits for [Firestore](https://firebase.google.com/docs/firestore/quotas), [Authentication](https://firebase.google.com/docs/auth/limits) and [Hosting](https://firebase.google.com/docs/hosting/usage-quotas-pricing)).
+
+For forgotten passwords Google sends 5 links a day that open your site. When those are used up, the site asks for its other kind, of which there are 150 a day. That link has to be copied and pasted into the page, and the page says so.
 
 A phone with the app open and in use checks about 5 times a minute, and each check costs about 2 reads. Ten phones in use for four hours is roughly 24,000 reads. Phones that sit idle check less often, and closed ones not at all.
 

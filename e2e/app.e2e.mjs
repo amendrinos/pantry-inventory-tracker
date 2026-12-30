@@ -1026,6 +1026,7 @@ describe("app", { concurrency: 3 }, () => {
     assert.match(await page.textContent("#weekly-chart .viz-tip"), /to .*\d+ household visits/);
     // The chart adds up to the same total as the figures above it, even when the period isn't whole weeks.
     await page.selectOption("#report-preset", "last-30");
+    await page.waitForSelector("#weekly-chart .slot"); // charts are drawn with the browser's next frame
     const visits = (await page.locator("#weekly-chart .slot").evaluateAll((all) => all.map((g) => Number(g.getAttribute("aria-label").match(/: (\d+) household/)[1])))).reduce((n, v) => n + v, 0);
     assert.equal(visits, Number((await page.locator("#report-cards .num").first().textContent()).replace(/,/g, "")));
     await page.selectOption("#report-preset", "custom");

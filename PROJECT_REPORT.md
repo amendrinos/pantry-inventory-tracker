@@ -31,6 +31,8 @@ Found while writing it up, and fixed: the check for leaked passwords let a passw
 
 Found by the two reviewers, and fixed: a removed person who got into a teammate's email was handed the new key, deleting single lines from the access log was possible for a coordinator, an old invite link could be misused by whoever controls the storage, the history hid who undid an entry or changed stock without one, and one change dated far ahead made everyone's counts wrong. [The full list](docs/SECURITY_DESIGN.md#what-the-reviews-found) says how each works now. Their smaller finds were fixed too. The biggest: every saved file is now checked before it is used, so bad code can't stay in the offline copy.
 
+**Version 4.0.1, the same day.** Publishing 4.0.0 on Google's real service showed two things that the tests, with their pretend Google, had taken for granted. Google refused to let the project's emails open the site directly, so a forgotten password couldn't have been replaced. And its command-line tool now refuses to limit a key that was used in the last 7 days. A forgotten password is now replaced after signing in with an emailed link, which needs neither setting (DECISIONS.md D35), and the setup line asks for the key's limits in a way that Google accepts. The setup line also shows Google's own reason beside anything it refuses.
+
 ## Status of functionality
 
 | Area | Status | Evidence |
@@ -63,11 +65,11 @@ All of these ran on the version described here, and none failed:
 
 | What | Tests |
 | --- | --- |
-| Unit tests | 210 |
+| Unit tests | 212 |
 | The app in a real browser (Chromium) | 33 |
-| Access rules and sign-in, attacked directly in Google's emulators | 49 |
-| Team sharing against the emulators, including a storage service that lies | 57 |
-| Sharing between real browsers | 15 |
+| Access rules and sign-in, attacked directly in Google's emulators | 51 |
+| Team sharing against the emulators, including a storage service that lies | 60 |
+| Sharing between real browsers | 17 |
 
 The code checker reports nothing. GitHub's CodeQL scanner raised nothing about the site's scripts, and one thing about a test script that is meant to be that way (docs/SECURITY_DESIGN.md). `npm audit` knows of no weakness in the two libraries built into the site, or in the tools that test it. In Google's publishing tool it lists two packages with moderate ones, in parts that this project doesn't use to publish (DECISIONS.md D34).
 
@@ -77,7 +79,7 @@ The code checker reports nothing. GitHub's CodeQL scanner raised nothing about t
 
 ## Not tested
 
-- Two-step sign-in, confirmation emails, starting and joining a pantry on Google's real service, and the free plan's limits.
+- Two-step sign-in, the emails and the page of Google's that their links lead through, starting and joining a pantry on Google's real service, and the free plan's limits.
 - Real phones, real cameras, real barcodes on packages, or a USB scanner.
 - Safari and Firefox. The automated tests run in Chromium only.
 - Screen readers. Labels, focus and announcements are in place, but nobody has used the app with one.
@@ -154,7 +156,7 @@ The pure modules run unchanged in the browser and under Node tests. The data mod
 
 **Built with** HTML, CSS and vanilla JavaScript, with no build step. Two bundled libraries, each loaded only when needed (ZXing 0.21.3 for barcodes, Anthropic SDK 1.25.0 for the assistant), and two bundled fonts. For development: Node.js 22's test runner, ESLint 9, Playwright 1.63 (Chromium), Firebase's tool and emulators 16.0 (which need Java 25), GitHub Actions and CodeQL.
 
-**Why it is built this way** is in [DECISIONS.md](DECISIONS.md). New in v4.0: D25 its own address, D26 the split password and personal keys, D27 invites and removal, D28 what Google enforces, D29 the page policy, D30 testing the tests, D31 what the reviewers found, D32 the checked offline copy, D33 the publishing tool.
+**Why it is built this way** is in [DECISIONS.md](DECISIONS.md). New in v4.0: D25 its own address, D26 the split password and personal keys, D27 invites and removal, D28 what Google enforces, D29 the page policy, D30 testing the tests, D31 what the reviewers found, D32 the checked offline copy, D33 the publishing tool, D34 the daily look for known weaknesses, D35 replacing a forgotten password.
 
 ## Known limitations
 

@@ -24,7 +24,7 @@ How the tracker protects a pantry's records: what it defends against, how, how t
 3. **Lock before sending.** When a team shares, the inventory, history and names are encrypted on the device first. Google stores the locked copy and doesn't have the key. Neither does whoever runs the site.
 4. **Two separate walls.** Google's servers check who is asking before they hand anything over. If that wall failed, what came out would still be locked.
 5. **People decide who gets in.** An invite link only lets someone ask. A coordinator sees their confirmed email, hears 12 digits from them, and decides.
-6. **Assume something goes wrong.** A copied database is still locked. A stolen inbox can reset a password, but the new password doesn't open the pantry. A guessed password runs into a second step, for coordinators who turned it on. A lost phone is only as safe as its screen lock, until its sign-in is cancelled from another device.
+6. **Assume something goes wrong.** A copied database is still locked. A stolen inbox is enough to sign in, but not to open the pantry. A guessed password runs into a second step, for coordinators who turned it on. A lost phone is only as safe as its screen lock, until its sign-in is cancelled from another device.
 
 ## What there is to protect
 
@@ -75,7 +75,9 @@ All of it uses the browser's built-in cryptography (Web Crypto), through one fil
 
 **Someone is removed.** In one step that can't half-happen: their access ends, the pantry gets a new key sealed to everyone who is left, the invite closes, and the log says who did it. Their device clears itself when it next connects.
 
-**Someone forgets their password.** A new password can't open the old private key. If they still have a device that was signed in, it hands the pantry over to their new key. If not, a coordinator has to let them in again. That is deliberate: getting into someone's email is enough to reset their password, but not to read the pantry.
+**Someone forgets their password.** They get a link by email. It leads through a page of Google's to this site, where they type their address again and choose a new password, so Google never gets to see that one either. With two-step sign-in on, the link alone isn't enough: nothing changes without a code from the authenticator app.
+
+A new password can't open the old private key. If they still have a device that was signed in, it hands the pantry over to their new key. If not, a coordinator has to let them in again. That is deliberate: getting into someone's email is enough to sign in as them, but not to read the pantry.
 
 **Someone's password changes.** Their other devices stop getting anything within an hour, and hide the inventory until the new password is typed.
 
@@ -132,7 +134,8 @@ The exact headers are in [`firebase.json`](../firebase.json).
 | **guesses passwords**, or tries leaked ones | 15 characters, the leaked-password check, Google's limits on tries, and two-step sign-in | [`auth.test.js`](../tests/auth.test.js), [`team.test.mjs`](../emulator/team.test.mjs) |
 | **wants to know who has an account** | Signing in and resetting a password give the same answer for an unknown email. Trying to create an account does still show whether that email is taken | [`auth.test.mjs`](../emulator/auth.test.mjs) |
 | **gets hold of an invite link** | They can only ask. The coordinator sees their confirmed email, and expects a person to read out the code | `rules.test.mjs`, [`browser.test.mjs`](../emulator/browser.test.mjs) |
-| **breaks into a volunteer's email** and resets the password | The new password doesn't open the old key, so the pantry stays closed until a coordinator lets them in | `team.test.mjs` |
+| **breaks into a volunteer's email** and signs in with a link, or sets a new password | Neither opens the old key, so the pantry stays closed until a coordinator lets them in | `team.test.mjs`, `browser.test.mjs` |
+| **sends someone a link of their own**, so that the person ends up in the wrong account | Google only accepts a link together with the address it was sent to, and the page asks for that address instead of filling it in | `auth.test.mjs`, `browser.test.mjs` |
 | **is on the team and means harm** | Volunteers can't see emails, manage people, or change or delete anything that was sent. They can make wrong entries and undo right ones, but each shows the account it came from, and a coordinator can put the numbers right | `rules.test.mjs`, `team.test.mjs` |
 | **was removed** | Refused at once, and never given the new key, even if they get into a teammate's email | `rules.test.mjs`, `team.test.mjs` |
 | **copies or controls the whole database**, Google included | They get locked data. Swapping someone's public key, inventing a pantry or bringing back an old key or invite is useless or gets noticed. Someone who was ever on the team could do more: see [the limits](#what-it-cant-protect-against) | `team.test.mjs`, where the test plays the attacker with full control of the storage |
@@ -147,7 +150,8 @@ The exact headers are in [`firebase.json`](../firebase.json).
 - **Someone you let in.** They can copy what they see before they are removed. Someone who leaves on their own still has the key until a coordinator next types their password, though Google refuses to give them anything new. Coordinators can let in anyone and remove anyone, so choose them with care.
 - **Someone on the team who gets into a teammate's email.** They could take over that account as well as their own. The access log shows that the teammate set a new password. Removing them means removing both.
 - **A stolen inbox with a live invite link in it.** The thief could reset the password and ask to join under a familiar email. The check code only helps if the coordinator hears it from the person. Never take it by email or text.
-- **A coordinator's email being taken over, without two-step sign-in.** The thief couldn't read the inventory, but could remove people or delete the online copy. Two-step sign-in stops this if it was set up before. Backups undo it.
+- **A coordinator's email being taken over, without two-step sign-in.** The thief couldn't read the inventory, but could remove people or delete the online copy. They could sign in with an emailed link and leave the password alone, so the coordinator might not notice at first. Two-step sign-in stops all of this if it was set up before. Backups undo it.
+- **A confirmed address that nobody confirmed.** Some mail systems open every link to check it, and that can be enough to confirm an address. So "confirmed" is a hint, not proof. What counts is hearing the 12 digits from the person.
 
 **Whoever controls the site or the storage**
 - **Whoever controls the site.** The person who runs it could publish a version that steals passwords, and so could anyone who took over their Google account, or got a change into the code on GitHub before it was published. Google hosts the site, so it could too. The daily comparison would show listed files that differ from the public code. It wouldn't show a bad change made in the code itself, a page that was added, or a site altered for one person only.
@@ -200,7 +204,7 @@ This is not a certification or an audit. It shows what was followed and where to
 | [OWASP Top 10:2025](https://top10.owasp.org/2025/0x00_2025-Introduction/) | Here |
 |---|---|
 | A01 Broken access control | Everything is refused unless a rule allows it, checked by Google. A test notices if any one condition is missing |
-| A02 Security misconfiguration | Headers and Google's settings are in code, and set by a script that lists what took effect. The headers, the password rule and the key's limits are checked daily |
+| A02 Security misconfiguration | Headers and Google's settings are in code, and set by a script that lists what took effect. The headers, the password rule, the key's limits and where links in emails may lead are checked daily |
 | A03 Software supply chain failures | Versions and fingerprints for everything built in or used to test and publish, a week's wait for updates, a daily look for known weaknesses in the built-in libraries, code scanning, no install scripts, no outside code in the page |
 | A04 Cryptographic failures | Encryption on the device with standard parts, and a key that changes when someone leaves |
 | A05 Injection | Text is never read as code. Trusted Types and a strict policy back that up. Imported files are checked, and exported spreadsheet cells can't start a formula |
@@ -216,11 +220,11 @@ On 29 December 2026 these all passed:
 
 | What was tested | Tests |
 | --- | --- |
-| The access rules and Google's sign-in, attacked directly in Google's own emulators | 49 |
-| Keys, approvals, changing the lock and the history, against the same emulators, with a storage service that lies and apps that have been altered | 57 |
-| Sharing between real browsers | 15 |
+| The access rules and Google's sign-in, attacked directly in Google's own emulators | 51 |
+| Keys, approvals, changing the lock and the history, against the same emulators, with a storage service that lies and apps that have been altered | 60 |
+| Sharing between real browsers | 17 |
 | The rest of the app in a real browser, including its protections | 33 |
-| The parts on their own: encryption, password checks, the offline copy, the setup line, the sums | 210 |
+| The parts on their own: encryption, password checks, the offline copy, the setup line, the sums | 212 |
 
 **Removing the protections on purpose.** Tests that pass can still miss things. So a script takes each condition out of the access rules, one at a time, and runs the attack tests against the weakened rules. If none fails, that condition wasn't really tested. The first time, 126 of 234 went unnoticed. That led to simpler rules, and to tests that start from a request that is allowed and spoil exactly one thing. Now there are 232 conditions, and no removal goes unnoticed. A test fails for 229 of them. The other 3 are checked in two places on purpose, and a test fails when both are gone. GitHub repeats this on every change.
 
@@ -228,7 +232,7 @@ On 29 December 2026 these all passed:
 
 **A scanner that isn't Claude.** GitHub's CodeQL reads all of the code on every pull request and once a week, with its larger set of security checks. It raised nothing about the site's own scripts. In the tests it pointed at four lines. Three were rewritten. The fourth is meant to be that way: the script that weakens the access rules has to send them to the emulator, and it refuses to talk to any other computer.
 
-**Not tested:** two-step sign-in and email against Google's real service before release (the tests use a stand-in), Safari and Firefox, and anything nobody has thought of yet.
+**Not tested:** two-step sign-in and emails on Google's real service (the tests use Google's emulators, and a stand-in for the parts they lack), Safari and Firefox, and anything nobody has thought of yet.
 
 ## Check it yourself
 
