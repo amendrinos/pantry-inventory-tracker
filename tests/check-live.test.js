@@ -11,6 +11,7 @@ function check(change = "") {
     import { join } from "node:path";
     import { FILES, ROOT, headersFor } from "${new URL("../scripts/site.mjs", `file://${__filename}`)}";
     const site = "https://foodpantrytracker.web.app/";
+    const page = "https://pantry-tracker-eb8da.firebaseapp.com/";
     globalThis.fetch = async (url, { headers }) => {
       url = String(url);
       let status = 200, body = "", sent = {};
@@ -27,8 +28,11 @@ function check(change = "") {
         ${change === "cookie" ? 'sent["set-cookie"] = "a=b";' : ""}
       } else if (url.includes("firestore.googleapis.com")) status = ${change === "open" ? 'url.includes("/people?") ? 200 : 403' : 403};
       else if (url.includes("passwordPolicy")) {
-        if (headers.referer !== site) status = ${change === "key" ? 200 : 403};
+        if (!${change === "page" ? "[site]" : "[site, page]"}.includes(headers.referer)) status = ${change === "key" ? 200 : 403};
         body = JSON.stringify({ enforcementState: "ENFORCE", customStrengthOptions: { minPasswordLength: ${change === "password" ? 6 : 30} } });
+      } else if (url.includes("identitytoolkit.googleapis.com/v1/projects?")) {
+        const domains = [site, page].map((a) => new URL(a).host);
+        body = JSON.stringify({ projectId: "1", authorizedDomains: ${change === "domain" ? '[...domains, "localhost"]' : "domains"} });
       }
       return new Response(body, { status, headers: sent });
     };`;
@@ -54,6 +58,8 @@ test("the daily check notices anything that isn't as it should be", () => {
     ["open", /^a stranger can't read \/people/],
     ["password", /^Google refuses any password/],
     ["key", /^the site's key doesn't work for another site/],
+    ["page", /^the site's key works on Google's page for links in emails/],
+    ["domain", /^links in emails can only lead to this site/],
   ]) {
     const r = check(change);
     assert.equal(r.status, 1, change);

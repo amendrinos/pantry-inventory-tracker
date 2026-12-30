@@ -36,7 +36,6 @@ else if (line.startsWith("projects describe")) { if (!g.projects.includes(args[2
 else if (line.startsWith("projects list")) console.log(g.projects.join("\\n"));
 else if (line.startsWith("services enable apikeys.googleapis.com")) g.keysOn = true;
 else if (line.startsWith("services api-keys lookup")) { if (!g.keysOn) no("API Keys API has not been used"); console.log("projects/1/locations/global/keys/abc"); }
-else if (line.startsWith("services api-keys update projects/1/locations/global/keys/abc")) g.key = args.filter((a) => a.startsWith("--a"));
 else no("unknown: " + line);
 save();`,
   firebase: `
@@ -72,11 +71,25 @@ if (fs.readFileSync(0, "utf8").trim() !== "Authorization: Bearer " + g.token) no
 if (line.includes(g.token)) no("the token is showing");
 if (!line.includes("X-Goog-User-Project: " + g.project)) no("no project");
 if (refused) { save(); console.log(JSON.stringify({ error: { message: "Not allowed: " + refused } })); process.exit(22); }
-const { pathname, searchParams } = new URL(url);
-if (args.includes("PATCH")) {
+const { hostname, pathname, searchParams } = new URL(url);
+const refuse = (message) => { save(); console.log(JSON.stringify({ error: { message } })); process.exit(22); };
+if (hostname === "apikeys.googleapis.com") {
+  if (!g.keysOn || pathname !== "/v2/projects/1/locations/global/keys/abc") refuse("not found");
+  if (args.includes("PATCH")) {
+    // A key that was used lately is only changed when asked for in so many words.
+    if (searchParams.get("checkExistingUsage") !== "SKIP") refuse("API key has recent usage");
+    if (searchParams.get("updateMask") !== "restrictions") refuse("what should change?");
+    g.next = JSON.parse(args[args.indexOf("--data") + 1]).restrictions;
+    console.log(JSON.stringify({ name: "operations/akmf.1", done: false }));
+  } else {
+    // The change shows up a moment later.
+    if (g.next && g.keySlow-- <= 0) g.key = g.next;
+    console.log(JSON.stringify({ name: pathname.slice(4), displayName: "Browser key", restrictions: g.key }));
+  }
+} else if (args.includes("PATCH")) {
   const body = JSON.parse(args[args.indexOf("--data") + 1]);
   const mask = (searchParams.get("updateMask") || "").split(".");
-  if (mask[0] === "mfa" && !g.upgraded) { save(); console.log(JSON.stringify({ error: { message: "OPERATION_NOT_ALLOWED : TOTP" } })); process.exit(22); }
+  if (mask[0] === "mfa" && !g.upgraded) refuse("OPERATION_NOT_ALLOWED : TOTP");
   if (pathname.endsWith("/config")) {
     let to = g.config, from = body;
     for (const p of mask.slice(0, -1)) { to = to[p] = to[p] || {}; from = from[p]; }
@@ -110,8 +123,8 @@ function pretend(more) {
   const state = join(dir, "state.json");
   const g = {
     ...{ token: "ya29.secret", project: config.projectId, projects: [config.projectId], apiKey: config.apiKey, cli: "15.40.0", version: VERSION },
-    ...{ sites: [config.projectId], deployed: [], stored: {}, calls: [], refuse: [], slow: 0, cold: 0, upgraded: true, live: false },
-    config: { authorizedDomains: ["localhost", `${config.projectId}.web.app`], notification: { sendEmail: { method: "DEFAULT" } }, subtype: "FIREBASE_AUTH" },
+    ...{ sites: [config.projectId], deployed: [], stored: {}, calls: [], refuse: [], slow: 0, cold: 0, keySlow: 0, upgraded: true, live: false },
+    config: { signIn: { email: { enabled: true, passwordRequired: true } }, authorizedDomains: ["localhost", `${config.projectId}.web.app`], notification: { sendEmail: { method: "DEFAULT" } }, subtype: "FIREBASE_AUTH" },
     ...more,
   };
   writeFileSync(state, JSON.stringify(g));
@@ -125,16 +138,21 @@ function pretend(more) {
   };
 }
 const list = (out) => [...out.matchAll(/^ {2}([✓✗]) (.*)$/gm)].map((m) => m[1] + " " + m[2]);
+/** What Google said about each step that is still open, under that step in the final list. */
+const reasons = (out) => [...out.matchAll(/^ {2}✗ .*\n {4}(.*)$/gm)].map((m) => m[1]);
+/** Google's own page, which links in emails lead to first. It uses the site's key too. */
+const PAGE = `${config.projectId}.firebaseapp.com`;
 
 test("the first run publishes the site and tightens every setting, and a second run is harmless", (t) => {
-  const p = pretend({ slow: 2, cold: 3 });
+  const p = pretend({ slow: 2, cold: 3, keySlow: 2 });
   t.after(p.done);
   const first = p.run();
   assert.equal(first.status, 0, first.all);
   assert.deepEqual(first.google.deployed, ["firestore:rules,auth", "hosting"]);
   assert.deepEqual(first.google.sites, [config.projectId, SITE]);
   assert.deepEqual(first.google.config, {
-    authorizedDomains: [`${SITE}.web.app`],
+    signIn: { email: { enabled: true, passwordRequired: false } },
+    authorizedDomains: [`${SITE}.web.app`, PAGE],
     notification: { sendEmail: { method: "DEFAULT", callbackUri: config.home } },
     subtype: "FIREBASE_AUTH",
     emailPrivacyConfig: { enableImprovedEmailPrivacy: true },
@@ -145,11 +163,12 @@ test("the first run publishes the site and tightens every setting, and a second 
     [`/v1/projects/${config.projectId}/databases/(default)/documents/approved/sam@example.org`]: { fields: {} },
     [`/v1/projects/${config.projectId}/databases/(default)`]: { deleteProtectionState: "DELETE_PROTECTION_ENABLED" },
   });
-  assert.deepEqual(first.google.key, [
-    `--allowed-referrers=${SITE}.web.app,${SITE}.web.app/*`,
-    ...["identitytoolkit", "securetoken", "firestore"].map((s) => `--api-target=service=${s}.googleapis.com`),
-  ]);
-  assert.equal(list(first.out).filter((l) => l.startsWith("✓")).length, 10);
+  assert.deepEqual(first.google.key, {
+    browserKeyRestrictions: { allowedReferrers: [`${SITE}.web.app`, `${SITE}.web.app/*`, PAGE, `${PAGE}/*`] },
+    apiTargets: ["identitytoolkit", "securetoken", "firestore"].map((s) => ({ service: `${s}.googleapis.com` })),
+  });
+  assert.equal(list(first.out).filter((l) => l.startsWith("✓")).length, 11);
+  assert.ok(list(first.out).includes("✓ Links in emails open your site"));
   assert.deepEqual(list(first.out).filter((l) => l.startsWith("✗")), []);
   assert.match(first.out, /All set\. Send Claude a picture/);
 
@@ -190,19 +209,36 @@ test("two-step sign-in needs a free upgrade first: it says where to tap, and doe
   assert.match(r.out, /Almost there/);
 });
 
-test("anything Google refuses is listed with what to do, and the other steps still happen", (t) => {
+test("Google doesn't let every project send people straight to its site from an email: that's fine, and isn't put on the list to do", (t) => {
   const p = pretend();
   t.after(p.done);
-  p.refuse("callbackUri", "deleteProtectionState", "api-keys update");
+  p.refuse("callbackUri");
+  const r = p.run();
+  assert.ok(list(r.out).includes("✓ Links in emails open a page of Google's first, and that leads to your site"));
+  assert.match(r.out, /All set\. Send Claude a picture/);
+  assert.doesNotMatch(r.all, /Google said/, "nothing to worry about");
+});
+
+test("anything Google refuses is listed with what to do and why, and the other steps still happen", (t) => {
+  const p = pretend();
+  t.after(p.done);
+  p.refuse("signIn.email", "deleteProtectionState", "updateMask=restrictions");
   const r = p.run();
   assert.equal(r.status, 0, r.all);
   const left = list(r.out).filter((l) => l.startsWith("✗"));
-  assert.deepEqual(left.map((l) => l.split(/[.:]/)[0]), ["✗ Links in emails", "✗ Protecting the database from being deleted", "✗ Tying the key to this site"]);
-  assert.ok(left[0].includes(`${CONSOLE}/emails`) && left[0].endsWith(`enter ${config.home}`));
+  assert.deepEqual(left.map((l) => l.split(/[.:]/)[0]), ["✗ Resetting a forgotten password", "✗ Protecting the database from being deleted", "✗ Tying the key to this site"]);
+  assert.ok(left[0].includes(`${CONSOLE}/providers`) && /Email link/.test(left[0]));
   for (const l of left.slice(1)) assert.match(l, /paste the same line here again/);
-  assert.match(r.err, /Google said: Not allowed: callbackUri/);
+  assert.deepEqual(reasons(r.out), ["signIn.email", "deleteProtectionState", "updateMask=restrictions"].map((what) => `Google said: Not allowed: ${what}`));
   assert.equal(r.google.config.passwordPolicyConfig.passwordPolicyEnforcementState, "ENFORCE");
   assert.ok(r.google.live);
+});
+
+test("a key that Google hasn't really tied to the site is not called tied", (t) => {
+  const p = pretend({ keySlow: 99 });
+  t.after(p.done);
+  const left = list(p.run().out).filter((l) => l.startsWith("✗"));
+  assert.deepEqual(left.map((l) => l.split(/[.:]/)[0]), ["✗ Tying the key to this site"]);
 });
 
 test("nobody is approved without saying so, and the list says what to do about it", (t) => {

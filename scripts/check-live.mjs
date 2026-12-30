@@ -46,9 +46,15 @@ for (const path of ["/pantries", "/people", "/approved", "/pantries/x/members", 
   check((await get(`${store}${path}?key=${apiKey}`, site)).status === 403, `a stranger can't read ${path}`);
 }
 const accounts = "https://identitytoolkit.googleapis.com";
-const policy = await (await get(`${accounts}/v2/passwordPolicy?key=${apiKey}`, site)).json();
-check(policy.enforcementState === "ENFORCE" && policy.customStrengthOptions?.minPasswordLength === 30, "Google refuses any password this site didn't scramble first");
-check((await get(`${accounts}/v2/passwordPolicy?key=${apiKey}`, { referer: "https://example.org/" })).status === 403, "the site's key doesn't work for another site");
+/** Google's own page, which links in emails lead to first. It uses the site's key too. */
+const page = `https://${projectId}.firebaseapp.com/`;
+const policy = (referer) => get(`${accounts}/v2/passwordPolicy?key=${apiKey}`, { referer });
+const rules = await (await policy(home)).json();
+check(rules.enforcementState === "ENFORCE" && rules.customStrengthOptions?.minPasswordLength === 30, "Google refuses any password this site didn't scramble first");
+check((await policy("https://example.org/")).status === 403, "the site's key doesn't work for another site");
+check((await policy(page)).status === 200, "the site's key works on Google's page for links in emails");
+const { authorizedDomains = [] } = await (await get(`${accounts}/v1/projects?key=${apiKey}`, site)).json();
+check(authorizedDomains.length > 0 && authorizedDomains.every((d) => [home, page].includes(`https://${d}/`)), "links in emails can only lead to this site, or to that page");
 
 console.log(problems.length ? `\n${problems.length} problem${problems.length > 1 ? "s" : ""} at ${home}` : `\nAll good at ${home}`);
 process.exitCode = problems.length ? 1 : 0;

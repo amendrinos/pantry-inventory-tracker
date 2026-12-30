@@ -20,7 +20,7 @@ stop() { printf '\nStopped: %s\n' "$*" >&2; exit 1; }
 summary=""
 left=0
 ok() { summary+="  ✓ $1"$'\n'; }
-todo() { summary+="  ✗ $1"$'\n'; left=1; }
+todo() { summary+="  ✗ $1"$'\n'"${2:+    $2$'\n'}"; left=1; } # WHAT TO DO [WHAT GOOGLE SAID]
 
 command -v gcloud >/dev/null || stop "run this in Google Cloud Shell, at https://shell.cloud.google.com"
 version="$(node -p 'require("./package.json").version')"
@@ -62,13 +62,16 @@ fi
 
 # Calls Google directly for settings that the tools can't change. The sign-in token
 # goes in through a pipe, so it never shows up in the list of running programs.
+# If Google refuses, the reason is shown and kept in `said`.
 google() { # METHOD ADDRESS [BODY]
   local answer
+  said=""
   if answer="$(curl -sS --fail-with-body -X "$1" "$2" ${3:+--data "$3"} -H "Content-Type: application/json" \
     -H "X-Goog-User-Project: $project" -H @- <<<"Authorization: Bearer $token")"; then
     printf '%s' "$answer"
   else
-    node -e 'let t = fs.readFileSync(0, "utf8"); try { t = JSON.parse(t).error.message } catch {} console.error("Google said: " + (t.trim() || "nothing"))' <<<"$answer"
+    said="$(node -e 'let t = fs.readFileSync(0, "utf8"); try { t = JSON.parse(t).error.message } catch {} console.log("Google said: " + (t.replace(/\s+/g, " ").trim() || "nothing"))' <<<"$answer")"
+    printf '%s\n' "$said" >&2
     return 1
   fi
 }
@@ -107,45 +110,66 @@ done
 
 say "3 of 6: sign-in settings"
 config="https://identitytoolkit.googleapis.com/admin/v2/projects/$project/config"
+# Where links in emails lead first: a page of Google's that belongs to this project alone. It uses the site's key too.
+page="$project.firebaseapp.com"
 # Each one is tried even if another is refused. What counts is what Google says afterwards.
-change() { google PATCH "$config?updateMask=$1" "$2" >/dev/null || true; }
-change authorizedDomains "{\"authorizedDomains\":[\"$site.web.app\"]}"
-change notification.sendEmail.callbackUri "{\"notification\":{\"sendEmail\":{\"callbackUri\":\"$home/\"}}}"
+declare -A refused
+change() { google PATCH "$config?updateMask=$1" "$2" >/dev/null || refused[$1]="$said"; }
+# A forgotten password is reset through a link that signs in, on this site, and then a new one is chosen here.
+change signIn.email '{"signIn":{"email":{"enabled":true,"passwordRequired":false}}}'
+change authorizedDomains "{\"authorizedDomains\":[\"$site.web.app\",\"$page\"]}"
 change emailPrivacyConfig '{"emailPrivacyConfig":{"enableImprovedEmailPrivacy":true}}'
 # The app sends a 43-character code made from the password, never the password itself, so nothing shorter has a reason to arrive.
 change passwordPolicyConfig '{"passwordPolicyConfig":{"passwordPolicyEnforcementState":"ENFORCE","passwordPolicyVersions":[{"customStrengthOptions":{"minPasswordLength":30}}]}}'
 change mfa '{"mfa":{"providerConfigs":[{"state":"ENABLED","totpProviderConfig":{"adjacentIntervals":1}}]}}'
+# Links in emails could skip Google's page. Google doesn't allow that for every project, and everything works without it.
+google PATCH "$config?updateMask=notification.sendEmail.callbackUri" "{\"notification\":{\"sendEmail\":{\"callbackUri\":\"$home/\"}}}" >/dev/null 2>&1 || true
 now="$(google GET "$config")" || now="{}"
-is() { node -e 'const c = JSON.parse(fs.readFileSync(0)); let yes; try { yes = Function("c", "home", "site", "return " + process.argv[1])(c, process.argv[2], process.argv[3]) } catch {} process.exit(yes ? 0 : 1)' "$1" "$home/" "$site.web.app" <<<"$now"; }
-if is 'c.notification.sendEmail.callbackUri === home'; then ok "Links in emails open your site"
-else todo "Links in emails: open https://console.firebase.google.com/project/$project/authentication/emails, tap the pencil, then Customize action URL, and enter $home/"; fi
-if is 'c.authorizedDomains.join() === site'; then ok "Google's links can't lead anywhere else"
-else todo "Links to this one address only: open https://console.firebase.google.com/project/$project/authentication/settings, then Authorized domains, and keep only $site.web.app"; fi
+is() { # WHAT IS TRUE OF GOOGLE'S LAST ANSWER, c [WHAT IT SHOULD BE, want]
+  node -e 'const c = JSON.parse(fs.readFileSync(0)); let yes; try { yes = Function("c", "want", "return " + process.argv[1])(c, process.argv[2]) } catch {} process.exit(yes ? 0 : 1)' "$1" "${2:-}" <<<"$now"
+}
+console="https://console.firebase.google.com/project/$project/authentication"
+if is 'c.signIn.email.enabled && !c.signIn.email.passwordRequired'; then ok "A forgotten password can be reset by email"
+else todo "Resetting a forgotten password: open $console/providers, then Email/Password, and turn on Email link" "${refused[signIn.email]:-}"; fi
+if is 'c.notification.sendEmail.callbackUri === want' "$home/"; then ok "Links in emails open your site"
+else ok "Links in emails open a page of Google's first, and that leads to your site"; fi
+if is 'c.authorizedDomains.join() === want' "$site.web.app,$page"; then ok "They can't lead anywhere else"
+else todo "Links to this site only: open $console/settings, then Authorized domains, and keep only $site.web.app and $page" "${refused[authorizedDomains]:-}"; fi
 if is 'c.emailPrivacyConfig.enableImprovedEmailPrivacy'; then ok "Signing in doesn't reveal who has an account"
-else todo "Hiding who has an account: open https://console.firebase.google.com/project/$project/authentication/settings, then User actions, and turn on Email enumeration protection"; fi
+else todo "Hiding who has an account: open $console/settings, then User actions, and turn on Email enumeration protection" "${refused[emailPrivacyConfig]:-}"; fi
 if is 'c.passwordPolicyConfig.passwordPolicyEnforcementState === "ENFORCE" && c.passwordPolicyConfig.passwordPolicyVersions[0].customStrengthOptions.minPasswordLength === 30'; then ok "Google refuses any password this site didn't scramble first"
-else todo "Password length: open https://console.firebase.google.com/project/$project/authentication/settings, then Password policy, and require 30 characters"; fi
+else todo "Password length: open $console/settings, then Password policy, and require 30 characters" "${refused[passwordPolicyConfig]:-}"; fi
 if is 'c.mfa.providerConfigs.some((p) => p.totpProviderConfig && p.state === "ENABLED")'; then ok "Two-step sign-in is available"
-else todo "Two-step sign-in: open https://console.firebase.google.com/project/$project/authentication/settings, tap Upgrade (it's free), then paste the same line here again"; fi
+else todo "Two-step sign-in: open $console/settings, tap Upgrade (it's free), then paste the same line here again" "${refused[mfa]:-}"; fi
 
 say "4 of 6: approving $email to start a pantry"
 google PATCH "https://firestore.googleapis.com/v1/projects/$project/databases/(default)/documents/approved/$email" '{"fields":{}}' >/dev/null \
-  && ok "$email can start a pantry" || todo "Approving $email: paste the same line here again. If it stays like this, docs/SHARING_SETUP.md says how to do it by hand"
+  && ok "$email can start a pantry" || todo "Approving $email: paste the same line here again. If it stays like this, docs/SHARING_SETUP.md says how to do it by hand" "$said"
 
 say "5 of 6: protecting the database from being deleted by accident"
 google PATCH "https://firestore.googleapis.com/v1/projects/$project/databases/(default)?updateMask=deleteProtectionState" '{"deleteProtectionState":"DELETE_PROTECTION_ENABLED"}' >/dev/null \
-  && ok "The database can't be deleted by accident" || todo "Protecting the database from being deleted: paste the same line here again"
+  && ok "The database can't be deleted by accident" || todo "Protecting the database from being deleted: paste the same line here again" "$said"
 
 say "6 of 6: tying the site's key to this site"
 # The key isn't a secret, and this isn't what protects the data. It keeps other websites from using it, and it opens no other service.
+limits="$(node -p 'const [site, page] = process.argv.slice(1); JSON.stringify({
+  browserKeyRestrictions: { allowedReferrers: [site, site + "/*", page, page + "/*"] },
+  apiTargets: ["identitytoolkit", "securetoken", "firestore"].map((s) => ({ service: s + ".googleapis.com" })),
+})' "$site.web.app" "$page")"
+tied=""
+said=""
 if gcloud services enable apikeys.googleapis.com --project "$project" --quiet \
   && name="$(gcloud services api-keys lookup "$key" --project "$project" --format='value(name)')" && [[ -n "$name" ]] \
-  && gcloud services api-keys update "$name" --project "$project" --quiet --allowed-referrers="$site.web.app,$site.web.app/*" \
-    --api-target=service=identitytoolkit.googleapis.com --api-target=service=securetoken.googleapis.com --api-target=service=firestore.googleapis.com >/dev/null; then
-  ok "Other websites can't use this site's key"
-else
-  todo "Tying the key to this site: paste the same line here again. The site works without it"
+  && google PATCH "https://apikeys.googleapis.com/v2/$name?updateMask=restrictions&checkExistingUsage=SKIP" "{\"restrictions\":$limits}" >/dev/null; then
+  # Google answers before it is done. What counts is what the key says afterwards.
+  for try in 1 2 3 4; do
+    now="$(google GET "https://apikeys.googleapis.com/v2/$name")" || now="{}"
+    if is '[c.restrictions, JSON.parse(want)].map((r) => [...r.browserKeyRestrictions.allowedReferrers, ...r.apiTargets.map((t) => t.service)].sort().join()).every((x, i, all) => x === all[0])' "$limits"; then tied=1; break; fi
+    [[ "$try" -eq 4 ]] || sleep "$WAIT"
+  done
 fi
+if [[ -n "$tied" ]]; then ok "Other websites can't use this site's key"
+else todo "Tying the key to this site: paste the same line here again. The site works without it" "$said"; fi
 
 say "Checking $home"
 live=""
