@@ -21,6 +21,7 @@ It answers a review of the live site by ChatGPT, an AI made by another company. 
 - Soap and diapers no longer count as meals.
 - A few buttons had a name for screen readers and voice control that didn't match the words on them.
 - Someone on a team with an altered app could have stopped everyone's app from updating. This was found and fixed before release.
+- A page that stayed open while the site was updated only said that its changes were refused. From this version on it says that there is a newer one, and that what was logged is kept until the page is reloaded.
 
 ## 4.0.1 (30 December 2026)
 

@@ -953,7 +953,7 @@
       case "signed-out":
         return { short: "Sign in", long: s.message, tone: "error" };
       case "update":
-        return { short: "Reload", long: s.message, tone: "error", reload: true };
+        return { short: "Reload", long: `${s.message} ${waiting}`, tone: "error", reload: true };
       case "full":
       case "problem":
         return { short: "Not syncing", long: `${s.message} ${waiting}`, tone: "error" };

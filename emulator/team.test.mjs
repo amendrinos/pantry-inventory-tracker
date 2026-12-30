@@ -20,9 +20,11 @@ after(() => google.close());
 // Lets a test cut one device's connection, and remembers everything sent.
 let noSignal = false;
 let sent = null;
+let older = false; // sends changes marked the way the version before this one did
 const realFetch = globalThis.fetch;
 globalThis.fetch = (...args) => {
   if (noSignal) return Promise.reject(new TypeError("no connection"));
+  if (older && args[1]?.body) args[1] = { ...args[1], body: args[1].body.replace(`"v":{"integerValue":"${Cloud.VERSION}"}`, `"v":{"integerValue":"${Cloud.VERSION - 1}"}`) };
   if (sent) sent.push(`${args[0]} ${args[1]?.body || ""}`);
   return realFetch(...args);
 };
@@ -32,7 +34,7 @@ function device(same) {
   const m = same?.m || new Map();
   const backend = { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) };
   const store = S.createStore(backend);
-  const d = { m, store, keychain: same?.keychain || Keychain.inMemory(), data: S.emptyData(), shared: null, told: [], busy: false, online: true, ahead: 0 };
+  const d = { m, store, keychain: same?.keychain || Keychain.inMemory(), data: S.emptyData(), shared: null, told: [], busy: false, online: true, ahead: 0, outdated: false };
   const save = (data, shared) => {
     const r = store.save(data, shared);
     if (r.ok) ((d.data = data), (d.shared = shared));
@@ -45,6 +47,7 @@ function device(same) {
     reload() {},
     replaced: () => (d.replaced = true),
     waiting: () => d.busy,
+    outdated: async () => d.outdated,
     changed() {},
     told: (t) => d.told.push(t),
   };
@@ -1455,6 +1458,34 @@ test("only the access rules decide when everyone needs a newer version of the ap
   assert.equal(await ana.sync(), "update");
   assert.match(ana.team.status().message, /newer version/);
   assert.equal(ana.item("Rice").quantity, 20);
+});
+
+test("a page that stayed open through an update asks for a reload, and what was logged on it arrives after that", async () => {
+  const ana = await coordinator();
+  const ben = await volunteer(ana, "Ben");
+  older = true;
+  try {
+    ben.log("visit", "Rice", 1);
+    assert.equal(await ben.sync(), "problem", "this is the newest version, so a reload wouldn't help");
+    ben.outdated = true;
+    assert.equal(await ben.sync(), "update");
+    assert.match(ben.team.status().message, /newer version of this app.*Reload/);
+    assert.equal(ben.team.status().pending, 1);
+  } finally {
+    older = false;
+  }
+  ben.outdated = false;
+  ben.restart();
+  await settle(ben, ana);
+  assert.deepEqual([ana.item("Rice").quantity, ben.item("Rice").quantity], [19, 19]);
+
+  // Someone who was removed is told that, and not to reload.
+  ben.outdated = true;
+  await ana.team.remove(ben.saved().uid);
+  ben.log("visit", "Rice", 1);
+  await ben.sync();
+  assert.equal(ben.team.on(), false);
+  assert.match(ben.told.at(-1), /no longer on this pantry's team/);
 });
 
 test("undo works after other people's changes have arrived, and keeps them", async () => {

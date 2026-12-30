@@ -14,6 +14,8 @@
     document.documentElement.hidden = true;
     return;
   }
+  // This page's own version, which is in the address of each of its scripts.
+  const VERSION = new URL(document.currentScript.src).searchParams.get("v");
   const L = window.PantryLogic;
   const G = window.PantryLedger;
   const S = window.PantryStorage;
@@ -181,6 +183,11 @@
         render();
       },
       waiting: busy,
+      async outdated() {
+        const page = await (await fetch("index.html", { cache: "no-store" })).text();
+        const newest = /\?v=([\w.-]+)/.exec(page)?.[1];
+        return !!newest && newest !== VERSION;
+      },
       changed() {
         guard();
         teamScreen?.changed();

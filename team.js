@@ -77,6 +77,7 @@
    *   reload()                    pick up a save made by another tab
    *   replaced(data)              the whole inventory was swapped, so half-finished lists are stale
    *   waiting()                   true while someone is mid-edit, so incoming changes should hold off
+   *   outdated()                  a promise: true if the site has another version by now than this page
    *   changed()                   the status changed
    *   told(message, tone)         something the person must know
    */
@@ -1066,10 +1067,13 @@
         if (kind === "ended") return void (await ended());
         if (kind === "no-key") return void (await ended(NO_KEY));
         if (kind === "refused") {
-          // Either this person was removed, or something is wrong with one change.
+          // Either this person was removed, or the site was updated while this page stayed open, or something is wrong with one change.
           const m = await cloud.membership(team.space, team.uid);
           if (life !== mineLife) return;
           if (!inTeam(m)) return void (await outOf(m));
+          const old = await host.outdated();
+          if (life !== mineLife) return;
+          if (old) return void set("update", "There's a newer version of this app, and it's needed to send your changes. Reload this page to update.");
         }
       } catch {
         // No answer to that either. It is asked again the next time.

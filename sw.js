@@ -13,7 +13,7 @@
  */
 // ---------- Written by `npm run seal`. Run that after changing any file ----------
 const VERSION = "4.1.0";
-const CACHE = "pantry-app-4.1.0-4ff6f0dc58d4";
+const CACHE = "pantry-app-4.1.0-fca33de54856";
 const FILES = {
   "index.html": "d21cd8d2c6bcabd83561b1cdaea19cb6532471a387ae21b9504fc76c18ec0ee7",
   "manifest.webmanifest": "8049f56219cd57bc0c9e0dfce2399546ba1dd4f139ea959b19659141d78ffc86",
@@ -36,7 +36,7 @@ const FILES = {
   "auth.js": "a21bc12f9f35ec188f11f6050c2818d0a3b531078e4913600ac8abeb60f30d59",
   "cloud.js": "4d9b8ebfd4ba76dc992745c3c51a740bdde626dad5320739592ca29b86e84b77",
   "team-config.js": "af93928396496249a9261919179baefd38b61afedd1aa231e80a8a689efaa5a7",
-  "team.js": "374ad5a86837a79a3a8dff4b7d63bef38e943d92d0e47c06446e6cdb38f72d46",
+  "team.js": "93531ccf26b6ff7fa7cf5ec5faf7d81de3054d7d4780d505928bea0b97e4caad",
   "ui.js": "6e90f67f0193dd328567d9bb61c367dbaaa2b6607ef412e3ccdc8fb7983fe5a0",
   "hold-screen.js": "94426a593cdb93ba4aeadb99c2e1e0933908daa23f3f946c64597b175b9c5c1f",
   "backup-screen.js": "8eefbe6c6ae06ffae3036e36081cc4e2cef11b54081f327a068d927e9b865049",
@@ -44,13 +44,13 @@ const FILES = {
   "scan.js": "2ad6ab7a80ef05b357f5f65ea50d647f515c51af16ebd5c09cafe085c28a8891",
   "log-screen.js": "5cedafa3e7d02d9353c3a8558b1107c1a324e8d9e6f10affe3c927630633da39",
   "setup-screen.js": "51c6a1459dc100bf1b08e34d9da4bb7787c29eb3e6e34a3a43f515d940b303fd",
-  "team-screen.js": "22c5d272be744346f53f263c6d8cee3439ccc1d19351414215a2b6e5ea8d44a7",
+  "team-screen.js": "dc1519de3ee70766d628758cc226e8cf9ce7d9b7784330c506df7c163ce030ee",
   "assistant.js": "9d290a60988d6439020975834905da344b6ee61c8d9a2ba4631bc0623b925b45",
   "assistant-screen.js": "6f0ffdc66dc52aa9c28d40637d045af2a0ffa0db467d605449065ce0235227f7",
   "home-screen.js": "f0cf0fdcc9945cb2e6dd2097a3ae9020d3b9de4a482b0c14c467a093f58f849b",
   "plan-screen.js": "9b394458d81157beab2c9e6554025aa22eb97b57fe4b7dd462958d9056515ce7",
   "reports-screen.js": "db6553178e7a9be6481be20dcfb7a8d8043db095b84c00a08dc055d054ab68ea",
-  "app.js": "cf1f65dabf11d04782e0bab595fa844472e36430ef6fcd6edc5f2826a4c876f1",
+  "app.js": "85d8c83a54cf48285f0ff5eb77e8c92fc8453f1128fab873f445c97155b368bb",
   "icons/icon-512.png": "c190d1c5d8e4e884f86bee01aaed971903bf358aab07502977740fed1ac424ad",
   "fonts/bricolage-grotesque.woff2": "d76a8e27a4f094d9323282fab39d9a7bd73f9e25cca8ea96e7aa06a142318c73",
   "fonts/figtree.woff2": "85d7f36bea5381fb9d47b8bf214dcac04a358c7f8676cb186cf0ecbc4ca3968f",

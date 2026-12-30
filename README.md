@@ -142,7 +142,7 @@ npm test                            # 265 unit tests (Node's built-in runner)
 npm run test:e2e                    # 38 browser tests in headless Chromium
 npm run check                       # all of the above
 npm run firebase                    # once, Google's emulators for the next two (they need Java 25)
-npm run test:cloud                  # 142 sharing and attack tests in those emulators
+npm run test:cloud                  # 144 sharing and attack tests in those emulators
 npm run test:mutations              # take out each access condition and see that a test notices (about 6 minutes)
 npm run seal                        # after changing a file of the site: update its fingerprint in the offline copy
 npm run check:live                  # is the live site exactly this code, with its protections on?

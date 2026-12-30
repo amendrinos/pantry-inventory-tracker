@@ -795,6 +795,28 @@ describe("sharing in real browsers", { concurrency: 3 }, () => {
     await done(ana);
   });
 
+  test("a page left open while the site was updated says to reload, and what was logged on it arrives after that", async () => {
+    const ana = await coordinator();
+    const ben = await asker(ana.link, "Ben", { ...PHONE, serviceWorkers: "block" });
+    await letIn(ana, ben);
+    // The site now has another version, and Google's rules no longer take what this one sends.
+    const [newer, refused] = [`${base}index.html`, /:commit/];
+    await ben.context.route(refused, (r) => r.fulfill({ status: 403, headers: { "access-control-allow-origin": "*" }, contentType: "application/json", body: JSON.stringify({ error: { code: 403, status: "PERMISSION_DENIED", message: "Missing or insufficient permissions." } }) }));
+    await handOut(ben.page, "Rice", 1);
+    await chip(ben.page, "Not syncing");
+    await ben.context.route(newer, async (r) => r.fulfill({ contentType: "text/html", body: (await readFile("index.html", "utf8")).replace(/\?v=[\w.-]+/g, "?v=99.0.0") }));
+    await ben.page.click("#team-chip");
+    await press(ben.page, "#team-now-actions button:has-text('Try now')");
+    await chip(ben.page, "Reload");
+    await says(ben.page, "#team-now", /newer version of this app.*1 change saved on this device is waiting to be sent/);
+    await ben.context.unroute(refused);
+    await ben.context.unroute(newer);
+    await press(ben.page, "#team-now-actions button:has-text('Reload')");
+    await chip(ben.page, "Up to date");
+    await until("the coordinator sees 19 rice", async () => (await stock(ana.page, "Rice")) === 19);
+    await done(ana, ben);
+  });
+
   test("a paste that isn't an invite link is explained", async () => {
     const p = await person(PHONE, base + "#team");
     await p.page.click("#team-want-link");

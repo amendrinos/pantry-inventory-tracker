@@ -93,16 +93,18 @@ All of these ran on the version described here, and none failed:
 | Unit tests | 265 |
 | The app in a real browser (Chromium) | 38 |
 | Access rules and sign-in, attacked directly in Google's emulators | 54 |
-| Team sharing against the emulators, including a storage service that lies | 69 |
-| Sharing between real browsers | 19 |
+| Team sharing against the emulators, including a storage service that lies | 70 |
+| Sharing between real browsers | 20 |
 
-The code checker reports nothing. GitHub's CodeQL scanner raised nothing about the site's scripts, and one thing about a test script that is meant to be that way (docs/SECURITY_DESIGN.md). `npm audit` knows of no weakness in the two libraries built into the site, or in the tools that test it. In Google's publishing tool it lists two packages with moderate ones, in parts that this project doesn't use to publish (DECISIONS.md D34).
+The code checker reports nothing. GitHub's CodeQL scanner raised nothing about the site's scripts in 4.0.1, and one thing about a test script that is meant to be that way (docs/SECURITY_DESIGN.md). It hadn't read 4.1.0 yet when this was written, because GitHub wasn't starting any of this project's checks on the afternoon of 30 December. Five other scanners were run by hand instead: njsscan and ESLint's security rules on the code, zizmor and actionlint on GitHub's own scripts, and shellcheck on the setup scripts. They found no security mistakes. `npm audit` knows of no weakness in the two libraries built into the site, or in the tools that test it. In Google's publishing tool it lists two packages with moderate ones, in parts that this project doesn't use to publish (DECISIONS.md D34).
 
 **Checking the tests.** A script takes each condition out of the access rules, one at a time, and runs the attack tests on what's left. The first time, 126 of 234 removals went unnoticed. Now there are 229, and none goes unnoticed: a test fails for 226 of them, and the other 3 are checked in two places on purpose.
 
 **Accessibility.** On 30 December a scanner that wasn't written for this project, axe-core 4.14.1, looked at every screen: on a phone and a laptop, light and dark, and at the sign-in and team screens on a phone. It found one kind of problem, buttons whose name for a screen reader didn't match the words on them. After the fix, 133 scans found nothing. This was done by hand and isn't part of the tests that run on every change, but those now check these names on every screen of the app. A scanner can't tell whether the app makes sense to someone who listens to it.
 
-**Upgrades.** Data saved by v2.2 and by the real v1.0 page was loaded in the versions after them, with the same quantities and totals. v4.1 saves inventories in version 4 of the format, because food can be on hold. Data and backups from before load as they are. A page still on v4.0 says that it needs an update, and changes nothing.
+**Upgrades.** Data saved by v2.2 and by the real v1.0 page was loaded in the versions after them, with the same quantities and totals. v4.1 saves inventories in version 4 of the format, because food can be on hold. Data and backups from before load as they are.
+
+The update from 4.0.1 to 4.1.0 was also rehearsed by hand, on this computer, with Google's emulators and five browsers that were in the middle of using the old version. They kept their inventories, a half-finished list and their sign-ins. Food that was logged on an old page, or without a connection, arrived once. It showed one thing to improve: a page of the old version that is still open says only that its change was refused, until a teammate saves something in the new version. Nothing is lost, and reloading the page sends it. The page of 4.0.1 can't be changed any more, but from 4.1.0 on a page like that notices by itself. That was rehearsed too, with a made-up next version.
 
 ## Not tested
 
