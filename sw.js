@@ -13,9 +13,9 @@
  */
 // ---------- Written by `npm run seal`. Run that after changing any file ----------
 const VERSION = "4.1.0";
-const CACHE = "pantry-app-4.1.0-d1a9703bd224";
+const CACHE = "pantry-app-4.1.0-2604a59f4ddf";
 const FILES = {
-  "index.html": "17f1bcba3414dbf99d2af3df7e031d063c8bdaf5207beb4c501d727389d6c6ce",
+  "index.html": "d21cd8d2c6bcabd83561b1cdaea19cb6532471a387ae21b9504fc76c18ec0ee7",
   "manifest.webmanifest": "8049f56219cd57bc0c9e0dfce2399546ba1dd4f139ea959b19659141d78ffc86",
   "icons/icon-192.png": "8b40bf521b5f600393694feef1e36343d3c65005ff366db19e41234748760be5",
   "icons/icon-180.png": "8f9f45d9d5ea5f38f6d382f19614557432a95ff1395bb6c511006def119abe1d",

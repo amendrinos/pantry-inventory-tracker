@@ -14,9 +14,10 @@ test("every file agrees on the version", () => {
   const tags = [...(read("index.html") + read("404.html")).matchAll(/(?:src|href)="([\w./-]+\.(?:js|css))(\?v=[^"]*)?"/g)];
   assert.ok(tags.length > 8);
   for (const [, file, v] of tags) assert.equal(v, `?v=${VERSION}`, file);
-  // People read it to whoever helps them, and it leads to exactly the code they are using.
-  const [, release, shown] = read("index.html").match(/<a href="https:\/\/github\.com\/[\w-]+\/[\w-]+\/releases\/tag\/v([^"]+)"[^>]*>Version ([^<]+)<\/a>/);
-  assert.deepEqual([release, shown], [VERSION, VERSION]);
+  // People read it to whoever helps them, and it leads to what changed in the version they are using.
+  const [, shown] = read("index.html").match(/<a href="https:\/\/github\.com\/[\w-]+\/[\w-]+\/blob\/main\/CHANGELOG\.md"[^>]*>Version ([^<]+)<\/a>/);
+  assert.equal(shown, VERSION);
+  assert.equal(read("CHANGELOG.md").match(/^## (\S+)/m)[1], VERSION, "the newest version comes first in the changelog");
 });
 
 test("links from the page to files in this repository lead somewhere", () => {

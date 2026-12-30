@@ -18,7 +18,7 @@ Alexandros had ChatGPT review version 4.0.1 on 30 December. It used the live sit
 
 | Point | What came of it |
 |---|---|
-| The Security page linked to a document that led nowhere, and the live version was ahead of `main` | Fixed the same afternoon. From now on a version is merged first and published from `main`, the page shows its version and links to the exact code, and the daily check follows the page's links (D39) |
+| The Security page linked to a document that led nowhere, and the live version was ahead of `main` | Fixed the same afternoon. From now on a version is merged first and published from `main`, the page shows its version and leads to what changed in it, and the daily check follows the page's links (D39) |
 | Two-step sign-in was only a must once one coordinator had turned it on, and nothing said how to get back in without the phone | Every coordinator needs it, and so does anyone who starts a pantry. Google enforces it. A script for the owner lets someone back in who lost their codes (D37) |
 | Backup files could be read by anyone | They can be locked with a password. A file without one takes a second press (D38) |
 | Recalled food could still be handed out | Any package date can be put on hold. It then counts as zero everywhere, and the screen says how much of it already went out (D36) |

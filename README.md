@@ -195,10 +195,10 @@ scripts/measure-forecast.js  the forecast measurements above
 tests/            unit tests;  e2e/  browser tests;  emulator/  sharing and attack tests
 tools/firebase/   Google's publishing tool and emulators, every part fixed by its fingerprint
 docs/SECURITY_DESIGN.md  how it is protected;  SECURITY.md  how to report a problem
-TASKS.md          progress tracker;  DECISIONS.md  architecture decisions
+CHANGELOG.md      what changed in each version;  TASKS.md  progress tracker;  DECISIONS.md  architecture decisions
 ```
 
-To release a change, raise the version in `package.json`, `package-lock.json`, `index.html`, `404.html` and `sw.js` together, so that phones with an offline copy pick it up, and run `npm run seal`. A unit test fails if any of that is forgotten. Then merge it, make a release for that version on GitHub, and run the line in [docs/SHARING_SETUP.md](docs/SHARING_SETUP.md) again. Only the owner of the Google project can publish, so nothing on GitHub can change the live site by itself.
+To release a change, raise the version in `package.json`, `package-lock.json`, `index.html`, `404.html` and `sw.js` together, so that phones with an offline copy pick it up, and run `npm run seal`. A unit test fails if any of that is forgotten. Say what changed at the top of [CHANGELOG.md](CHANGELOG.md), where the bottom of the page leads. Then merge it, and run the line in [docs/SHARING_SETUP.md](docs/SHARING_SETUP.md) again. Only the owner of the Google project can publish, so nothing on GitHub can change the live site by itself.
 
 ### Data formats
 

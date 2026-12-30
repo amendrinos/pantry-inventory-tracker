@@ -249,5 +249,5 @@ Proposed shape: Node.js + SQLite (or a managed Postgres), session-cookie auth wi
 
 ## D39. What is live is what is on main, and says which version it is — 2026-12-30 (changes D25)
 **Context:** Version 4.0.1 went live from a branch, about half an hour before its code was merged. Meanwhile the Security page linked to a document that wasn't on `main` yet. ChatGPT's review found the dead link.
-**Decision:** A version is merged first and published from `main`, which is what the line in the setup guide does. Each one gets a release on GitHub. The bottom of the page shows the version and links to that release, so anyone can see the exact code they are using. The daily check now also follows the page's links to GitHub.
-**Trade-off:** One more step for each version. The daily check fails if it is forgotten.
+**Decision:** A version is merged first and published from `main`, which is what the line in the setup guide does. The bottom of the page shows the version and leads to CHANGELOG.md, which says what changed in it. The daily check compares the live site with `main` file by file, and now also follows the page's links to GitHub.
+**Trade-off:** One more thing to write for each version. A unit test fails if it is forgotten.
