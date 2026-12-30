@@ -3,7 +3,7 @@
 import { createRequire } from "node:module";
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import { Auth, Cloud, PASSWORD, Vault, altered, approve, asOwner, auth, confirmEmail, emailedCode, freshEmail } from "./helpers.mjs";
+import { Auth, Cloud, PASSWORD, Vault, altered, approve, asOwner, auth, confirmEmail, emailed, freshEmail } from "./helpers.mjs";
 import { LEAKED, codeFor, standIn } from "./stand-in.mjs";
 const require = createRequire(import.meta.url);
 const L = require("../logic.js");
@@ -94,6 +94,8 @@ const view = (d) => ({
   name: d.data.settings.pantryName,
 });
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+/** What the link in the newest email about a forgotten password holds. */
+const resetLink = async (email) => ({ mode: "signIn", code: (await emailed(email, "EMAIL_SIGNIN")).code });
 /** Every change stored for a pantry, oldest first: [{ id, by }]. */
 async function changesOf(space) {
   const { documents } = await asOwner(`/pantries/${space}/changes?pageSize=300`);
@@ -416,11 +418,9 @@ test("someone who was removed can't get back in through a teammate's email", asy
   const [mine] = Vault.unpair((await boxesOf(space, 1))[kept.uid]);
   const first = await Vault.openPantry(space, 1, (await Vault.openSeal(kept, root, `key/${space}/1/${kept.uid}`, mine)).key);
   await ana.team.remove(kept.uid);
-  // Then he gets into Cy's email, resets the password, and puts his own key in Cy's record.
+  // Then he gets into Cy's email, signs in with a link from there, and puts his own key in Cy's record.
   await auth.sendReset(cy.email);
-  const login = Vault.newKey();
-  await auth.resetLogin(await emailedCode(cy.email, "PASSWORD_RESET"), login);
-  const { idToken } = await auth.signIn(cy.email, login);
+  const { idToken } = await auth.openLink(cy.email, (await resetLink(cy.email)).code);
   const { uid } = Auth.claims(idToken);
   const asCy = Cloud.connect(google.config, async () => idToken);
   const thief = await Vault.newPerson();
@@ -440,7 +440,7 @@ test("someone who was removed can't get back in through a teammate's email", asy
   // Cy is let back in like anyone else, and Ben's key is out for good.
   await ana.team.remove(uid);
   await cy.team.resetPassword(cy.email);
-  await cy.team.finishReset(await emailedCode(cy.email, "PASSWORD_RESET"), cy.email, "cy has a new password now");
+  await cy.team.finishReset(await resetLink(cy.email), cy.email, "cy has a new password now");
   assert.deepEqual([cy.team.on(), cy.data.items.length], [false, 0], "his phone is cleared, since he was removed");
   cy.team.openLink((await ana.team.newInvite(PAGE)).link);
   await cy.team.signIn({ email: cy.email, password: "cy has a new password now" });
@@ -594,11 +594,14 @@ test("a forgotten password: a device that was signed in opens the pantry again b
   const ana = await coordinator();
   const ben = await volunteer(ana, "Ben");
   const before = (await ben.keychain.get()).pub;
-  await ben.team.resetPassword(ben.email);
-  const code = await emailedCode(ben.email, "PASSWORD_RESET");
-  assert.deepEqual(await ben.team.readEmailLink(code), { email: ben.email, does: "PASSWORD_RESET" });
+  assert.equal(await ben.team.resetPassword(` ${ben.email} `), "open");
+  const link = await resetLink(ben.email);
+  assert.equal((await ben.team.readEmailLink(link.code)).does, "EMAIL_SIGNIN");
   const next = "a completely new password";
-  await ben.team.finishReset(code, ben.email, next);
+  // Neither of these uses the link up.
+  await fails(ben.team.finishReset(link, ben.email, "too short"), "wrong", /at least 15/);
+  await fails(ben.team.finishReset(link, ana.email, next), "wrong", /This device is signed in as ben/);
+  assert.equal(await ben.team.finishReset(link, ` ${ben.email} `, next), "");
   assert.notDeepEqual((await ben.keychain.get()).pub, before, "with a new key of his own");
   ben.log("visit", "Rice", 2);
   await settle(ben, ana);
@@ -616,14 +619,16 @@ test("getting into someone's email isn't enough to open the pantry", async () =>
   // An attacker who reads Ben's email resets his password on their own computer.
   const thief = device();
   await thief.team.resetPassword(ben.email);
-  await thief.team.finishReset(await emailedCode(ben.email, "PASSWORD_RESET"), ben.email, "the attacker's password");
+  const link = await resetLink(ben.email);
+  await fails(thief.team.finishReset(link, ana.email, "the attacker's password"), "wrong", /sent to a different email address/);
+  await thief.team.finishReset(link, ben.email, "the attacker's password");
   assert.equal(thief.team.who().role, "");
   assert.match(thief.told[0], /old key can't be opened/);
   assert.equal(thief.data.items.length, 0);
   assert.equal(thief.team.on(), false);
   // Ben takes his account back, and his own phone still has what it needs.
   await ben.team.resetPassword(ben.email);
-  await ben.team.finishReset(await emailedCode(ben.email, "PASSWORD_RESET"), ben.email, "ben has a new password now");
+  await ben.team.finishReset(await resetLink(ben.email), ben.email, "ben has a new password now");
   ben.restart();
   await settle(ben);
   assert.deepEqual(view(ben), view(ana));
@@ -714,8 +719,8 @@ test("a password reset on a new computer first: the phone that holds the key han
   const next = "a completely new password";
   const laptop = device();
   await laptop.team.resetPassword(ben.email);
-  await laptop.team.finishReset(await emailedCode(ben.email, "PASSWORD_RESET"), ben.email, next);
-  assert.equal(laptop.team.who().role, "");
+  await laptop.team.finishReset(await resetLink(ben.email), ben.email, next, true);
+  assert.deepEqual([laptop.team.who().role, laptop.team.who().borrowed], ["", true]);
   await ben.team.signIn({ email: ben.email, password: next });
   ben.log("visit", "Rice", 2);
   await settle(ben, ana);
@@ -731,11 +736,33 @@ test("a busy moment while the key is handed over doesn't throw the key away", as
   const ana = await coordinator();
   const next = "a completely new password";
   await ana.team.resetPassword(ana.email);
-  const code = await emailedCode(ana.email, "PASSWORD_RESET");
   const back = instead((url, body) => url.includes(":commit") && body.includes("rekey"), busy);
-  await fails(ana.team.finishReset(code, ana.email, next), "busy");
+  await assert.rejects(ana.team.finishReset(await resetLink(ana.email), ana.email, next), (e) => e.saved === true && /new password is saved.*sign in with it/.test(e.message));
   back();
   await ana.team.signIn({ email: ana.email, password: next });
+  await settle(ana);
+  const phone = await another(ana, next);
+  await phone.team.enter();
+  assert.deepEqual(view(phone), view(ana));
+});
+
+test("a reset that is cut off while the new password is sent says that it may or may not have worked", async () => {
+  const ana = await coordinator();
+  await ana.team.resetPassword(ana.email);
+  const back = instead((url) => url.includes("accounts:update"), cutOff);
+  await fails(ana.team.finishReset(await resetLink(ana.email), ana.email, "a completely new password"), "offline", /may or may not have changed.*ask for another link/);
+  back();
+  await settle(ana);
+});
+
+test("when Google has no links left for the day, one that is copied and pasted sets the password", async () => {
+  const ana = await coordinator();
+  google.spent.add(ana.email);
+  assert.equal(await ana.team.resetPassword(ana.email), "copy");
+  const { code } = await emailed(ana.email, "PASSWORD_RESET");
+  assert.deepEqual(await ana.team.readEmailLink(code), { email: ana.email, does: "PASSWORD_RESET" });
+  const next = "a completely new password";
+  assert.equal(await ana.team.finishReset({ mode: "resetPassword", code }, ana.email, next), "");
   await settle(ana);
   const phone = await another(ana, next);
   await phone.team.enter();
@@ -886,6 +913,40 @@ test("two-step sign-in: the password alone no longer gets in, and coordinators m
   const mine = await ben.team.startSecond();
   await ben.team.finishSecond(mine.session, codeFor(mine.key));
   assert.equal((await ben.team.people()).length, 2);
+});
+
+test("with two-step sign-in, a link from someone's email isn't enough to set a new password", async () => {
+  const ana = await coordinator();
+  const s = await ana.team.startSecond();
+  await ana.team.finishSecond(s.session, codeFor(s.key));
+  // Someone reads her email.
+  const thief = device();
+  await thief.team.resetPassword(ana.email);
+  assert.equal(await thief.team.finishReset(await resetLink(ana.email), ana.email, "the thief's own password"), "code");
+  await fails(thief.team.enterCode("123456"), "wrong", /code isn't right/);
+  assert.deepEqual([thief.team.who(), await thief.keychain.get()], [null, null]);
+  thief.ahead = 5 * 60000;
+  await fails(thief.team.enterCode(codeFor(s.key)), "wrong", /your password wasn't changed/);
+  assert.equal(await device().team.signIn({ email: ana.email, password: PASSWORD }), "code", "the old password still works");
+  // She has the code, so she can.
+  const next = "a completely new password";
+  await ana.team.resetPassword(ana.email);
+  assert.equal(await ana.team.finishReset(await resetLink(ana.email), ana.email, next), "code");
+  await ana.team.enterCode(codeFor(s.key));
+  ana.log("visit", "Rice", 1);
+  await settle(ana);
+  await fails(device().team.signIn({ email: ana.email, password: PASSWORD }), "wrong");
+  const phone = device();
+  assert.equal(await phone.team.signIn({ email: ana.email, password: next }), "code");
+  await phone.team.enterCode(codeFor(s.key));
+  await phone.team.enter();
+  assert.deepEqual(view(phone), view(ana));
+  // On a shared computer it signs itself out, however someone signed in.
+  const desk = device();
+  await desk.team.resetPassword(ana.email);
+  await desk.team.finishReset(await resetLink(ana.email), ana.email, "yet another password", true);
+  await desk.team.enterCode(codeFor(s.key));
+  assert.equal(desk.team.who().borrowed, true);
 });
 
 test("two-step sign-in on a site where it hasn't been switched on says so", async () => {
@@ -1281,7 +1342,7 @@ test("a name typed on one device follows its owner to the next, and never comes 
   await account(cy, "Cy");
   const other = device();
   await other.team.resetPassword(cy.email);
-  await other.team.finishReset(await emailedCode(cy.email, "PASSWORD_RESET"), cy.email, "cy has a new password now");
+  await other.team.finishReset(await resetLink(cy.email), cy.email, "cy has a new password now");
   assert.equal(other.team.who().name, "");
   other.team.openLink((await ana.team.newInvite(PAGE)).link);
   await fails(other.team.ask(), "wrong", /your name/);

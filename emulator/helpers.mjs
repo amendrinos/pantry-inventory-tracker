@@ -16,6 +16,7 @@ export const CONFIG = {
   accountsHost: `${AUTH}/identitytoolkit.googleapis.com`,
   tokensHost: `${AUTH}/securetoken.googleapis.com`,
   storageHost: STORE,
+  home: "https://example.org/app/",
 };
 export const PASSWORD = "correct horse battery staple";
 export const auth = Auth.connect(CONFIG);
@@ -23,15 +24,18 @@ export const auth = Auth.connect(CONFIG);
 let n = 0;
 export const freshEmail = (who) => `${who}-${process.pid}-${Date.now().toString(36)}-${n++}@example.org`;
 
-/** The code inside the newest email of one kind: "VERIFY_EMAIL" or "PASSWORD_RESET". */
-export async function emailedCode(email, kind) {
+/**
+ * The newest email of one kind: the link in it, and the code inside that. EMAIL_SIGNIN is the usual one for a
+ * forgotten password, PASSWORD_RESET the spare, and VERIFY_EMAIL confirms an address.
+ */
+export async function emailed(email, kind) {
   const { oobCodes } = await (await fetch(`${AUTH}/emulator/v1/projects/${ACCOUNTS_PROJECT}/oobCodes`)).json();
   const found = oobCodes.filter((c) => c.email === email && c.requestType === kind).pop();
   if (!found) throw new Error(`no ${kind} email to ${email}`);
-  return found.oobCode;
+  return { link: found.oobLink, code: found.oobCode };
 }
 /** Use the link in the newest confirmation email. */
-export const confirmEmail = async (email) => auth.useLink(await emailedCode(email, "VERIFY_EMAIL"));
+export const confirmEmail = async (email) => auth.useLink((await emailed(email, "VERIFY_EMAIL")).code);
 
 const documents = `${STORE}/v1/projects/${PROJECT}/databases/(default)/documents`;
 /** As the owner of the Google project, whom no rule stops. */

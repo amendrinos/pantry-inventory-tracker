@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { teamServer } from "./server.mjs";
 import { codeFor, standIn } from "./stand-in.mjs";
-import { PASSWORD, approve, emailedCode, freshEmail } from "./helpers.mjs";
+import { PASSWORD, approve, emailed, freshEmail } from "./helpers.mjs";
 
 const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
 let google;
@@ -96,20 +96,18 @@ async function handOut(page, name, n) {
   await page.click("#log-save");
   await says(page, "#toast", /Visit saved/);
 }
-/** The link in an email, as Google makes it once the site's own page is set as the place to go. */
-async function mailLink(email, kind, mode) {
-  let code = "";
-  await until(`an email to ${email}`, async () => !!(code = await emailedCode(email, kind).catch(() => "")));
-  return `${base}?mode=${mode}&oobCode=${code}&apiKey=k&lang=en`;
+/** The newest email of one kind, once it is there: { link, code }. The link opens a page of Google's first, as on the real site. */
+async function mailed(email, kind) {
+  let found = null;
+  await until(`an email to ${email}`, async () => !!(found = await emailed(email, kind).catch(() => null)));
+  return found;
 }
-/** Press the link in the confirmation email: in another tab of the same browser, or on another device. */
+/** Open the link in the confirmation email: in another tab of the same browser, or on another device. */
 async function confirm(who, context = who.context) {
-  const tab = await open(context, await mailLink(who.email, "VERIFY_EMAIL", "verifyEmail"));
-  await title(tab.page, "Confirm your email");
-  assert.equal(new URL(tab.page.url()).search, "", "the code is taken out of the address bar");
-  await tab.page.click("#team-mail");
-  await says(tab.page, "#toast", /Email confirmed/);
-  await tab.page.waitForFunction(() => !/Confirm your email|Join this pantry/.test(document.querySelector("#team-h").textContent));
+  const tab = await open(context, (await mailed(who.email, "VERIFY_EMAIL")).link);
+  await see(tab.page, "Google's page leading back to the tracker", () => !document.querySelector("#team").hidden && !/Check your email|Join this pantry/.test(document.querySelector("#team-h").textContent));
+  // In the same browser that tab goes straight on. Any other browser still shows its own account, or none.
+  if (context === who.context) assert.notEqual(await tab.page.textContent("#team-h"), "Sign in");
   assert.deepEqual(tab.problems, []);
   await tab.page.close();
 }
@@ -435,41 +433,109 @@ describe("sharing in real browsers", { concurrency: 3 }, () => {
   test("a forgotten password is reset from the email, and only a device that was signed in gets back in", async () => {
     const ana = await coordinator();
     const next = "a new password for ana";
-    await ana.page.click("#team-leave summary");
     // Someone who got into Ana's email, on their own computer.
     const thief = await person({}, base + "#team");
+    await thief.page.click("text=Forgot your password?");
+    await says(thief.page, "#team-body .status", /Enter your email first/);
     await thief.page.fill("#team-body [name=email]", ana.email);
     await thief.page.click("text=Forgot your password?");
-    await says(thief.page, "#team-body .status", /is on its way/);
-    await thief.page.goto(await mailLink(ana.email, "PASSWORD_RESET", "resetPassword"));
+    await title(thief.page, "Check your email");
+    assert.equal(await thief.page.textContent("#team-chip"), "Sign in", "the button at the top keeps its label");
+    for (const part of [ana.email, "noreply@demo-pantry.firebaseapp.com"]) assert.ok((await thief.page.textContent("#team-body")).includes(part), part);
+    await thief.page.goto((await mailed(ana.email, "EMAIL_SIGNIN")).link);
     await title(thief.page, "Set a new password");
-    assert.ok((await thief.page.textContent("#team-body")).includes(ana.email));
-    await thief.page.fill("#team-body [name=password]", "too short");
-    await thief.page.click("#team-body button[type=submit]");
+    assert.deepEqual([thief.page.url(), await thief.page.inputValue("#team-body [name=email]")], [base + "#team", ""], "the code is out of the address bar, and the link doesn't say whose it is");
+    await signIn(thief.page, "someone.else@example.org", "the thief's own password");
+    await says(thief.page, "#team-body .status", /sent to a different email address/);
+    await signIn(thief.page, ana.email, "too short");
     await says(thief.page, "#team-body .status", /at least 15/);
-    await thief.page.fill("#team-body [name=password]", "the thief's own password");
-    await thief.page.click("#team-body button[type=submit]");
+    await signIn(thief.page, ana.email, "the thief's own password");
     await says(thief.page, "#banner", /old key can't be opened/);
     assert.equal((await saved(thief.page))?.items.length || 0, 0);
     await title(thief.page, "Share this inventory");
     assert.equal(await thief.page.inputValue("#team-body [name=name]"), "", "not even Ana's name is known here");
 
-    // Ana does the same on the laptop she already uses.
-    await thief.page.evaluate((e) => window.PantryAuth && e, ana.email);
+    // Google cancels Ana's own sign-in with that. (Its emulator doesn't, so this page says it.)
+    // She keeps the tracker in a window of its own, so she pastes the link there.
+    const cancelled = { status: 400, headers: { "access-control-allow-origin": "*" }, json: { error: { code: 400, message: "TOKEN_EXPIRED" } } };
+    await ana.page.route("**/v1/token?*", (route) => route.fulfill(cancelled));
+    await ana.page.goto("about:blank");
     await ana.page.goto(base + "#team");
-    await fetch(`${google.config.accountsHost}/v1/accounts:sendOobCode?key=k`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ requestType: "PASSWORD_RESET", email: ana.email }) });
-    await ana.page.goto(await mailLink(ana.email, "PASSWORD_RESET", "resetPassword"));
-    await title(ana.page, "Set a new password");
-    await ana.page.fill("#team-body [name=password]", next);
+    await title(ana.page, "Please sign in again");
+    await ana.page.unroute("**/v1/token?*");
+    await ana.page.click("text=Forgot your password?");
+    await title(ana.page, "Check your email");
+    await ana.page.fill("#team-body [name=link]", "see you on Tuesday");
     await ana.page.click("#team-body button[type=submit]");
+    await says(ana.page, "#team-body .status", /isn't the link from the email/);
+    await ana.page.fill("#team-body [name=link]", (await mailed(ana.email, "EMAIL_SIGNIN")).link);
+    await ana.page.click("#team-body button[type=submit]");
+    await title(ana.page, "Set a new password");
+    assert.equal(await ana.page.inputValue("#team-body [name=email]"), ana.email);
+    await signIn(ana.page, ana.email, next);
     await chip(ana.page, "Up to date");
     await handOut(ana.page, "Rice", 1);
     await chip(ana.page, "Up to date");
     const phone = await person(PHONE, base + "#team");
     await signIn(phone.page, ana.email, next);
     await chip(phone.page, "Up to date");
-    assert.equal(await stock(phone.page, "Rice"), 19);
+    await until("what Ana handed out, on her phone", async () => (await stock(phone.page, "Rice")) === 19);
     await done(ana, thief, phone);
+  });
+
+  test("when Google has no links left for the day, the page says to copy the one it did send, and takes it", async () => {
+    const dee = await person(PHONE, base + "#team");
+    await dee.page.click("#team-switch");
+    await createAccount(dee, "Dee");
+    await confirm(dee);
+    await dee.page.click("#team-leave summary");
+    await twice(dee.page, "#team-sign-out");
+    await title(dee.page, "Sign in");
+    google.spent.add(dee.email);
+    await dee.page.fill("#team-body [name=email]", dee.email);
+    await dee.page.click("text=Forgot your password?");
+    await title(dee.page, "Check your email");
+    await says(dee.page, "#team-body", /has an account.*Don't open it/);
+    await dee.page.click("text=Back to signing in");
+    await title(dee.page, "Sign in");
+    assert.equal(await dee.page.inputValue("#team-body [name=email]"), dee.email);
+    await dee.page.click("text=Forgot your password?");
+    await title(dee.page, "Check your email");
+    await dee.page.fill("#team-body [name=link]", ` Follow this link: ${(await mailed(dee.email, "PASSWORD_RESET")).link} `);
+    await dee.page.click("#team-body button[type=submit]");
+    await title(dee.page, "Set a new password");
+    assert.ok((await dee.page.textContent("#team-body")).includes(dee.email));
+    await dee.page.fill("#team-body [name=password]", "a new password for dee");
+    await dee.page.click("#team-body button[type=submit]");
+    await title(dee.page, "Share this inventory");
+    await done(dee);
+  });
+
+  test("a new password from an email needs the code too, once two-step sign-in is on", async () => {
+    const eve = await person({}, base + "#team");
+    await eve.page.click("#team-switch");
+    await createAccount(eve, "Eve");
+    await confirm(eve);
+    await title(eve.page, "Share this inventory");
+    await eve.page.click("summary:has-text('Two-step sign-in')");
+    await eve.page.click("#team-second");
+    const key = (await eve.page.textContent("#team-you .setup-key")).replace(/\s/g, "");
+    await eve.page.fill("#team-you [name=code]", codeFor(key));
+    await eve.page.click("#team-you button:has-text('Turn it on')");
+    await says(eve.page, "#team-you", /Two-step sign-in is on/);
+
+    const phone = await person(PHONE, base + "#team");
+    await phone.page.fill("#team-body [name=email]", eve.email);
+    await phone.page.click("text=Forgot your password?");
+    await title(phone.page, "Check your email");
+    await phone.page.goto((await mailed(eve.email, "EMAIL_SIGNIN")).link);
+    await title(phone.page, "Set a new password");
+    await signIn(phone.page, eve.email, "a new password for eve");
+    await title(phone.page, "Enter your code");
+    await phone.page.fill("#team-body [name=code]", codeFor(key));
+    await phone.page.click("#team-body button[type=submit]");
+    await title(phone.page, "Share this inventory");
+    await done(eve, phone);
   });
 
   test("a phone whose sign-in was cancelled shows nothing until the new password is typed", async () => {
@@ -523,7 +589,7 @@ describe("sharing in real browsers", { concurrency: 3 }, () => {
     await done(ana, ben);
   });
 
-  test("a leaked password is refused, and a used email link says so", async () => {
+  test("a leaked password is refused, and a link that opens the site itself waits for a press and works once", async () => {
     const p = await person({}, base + "#team");
     await p.page.click("#team-switch");
     const email = freshEmail("dee");
@@ -535,10 +601,16 @@ describe("sharing in real browsers", { concurrency: 3 }, () => {
     await p.page.fill("#team-body [name=password]", PASSWORD);
     await p.page.click("#team-body button[type=submit]");
     await title(p.page, "Check your email");
-    const link = await mailLink(email, "VERIFY_EMAIL", "verifyEmail");
-    p.email = email;
-    await confirm(p);
+    // Where Google lets the owner of a project choose where links go, they skip its page.
+    const link = `${base}?mode=verifyEmail&oobCode=${(await mailed(email, "VERIFY_EMAIL")).code}&apiKey=k&lang=en`;
+    const tab = await open(p.context, link);
+    await title(tab.page, "Confirm your email");
+    assert.equal(tab.page.url(), base + "#team", "the code is taken out of the address bar");
+    await tab.page.click("#team-mail");
+    await says(tab.page, "#toast", /Email confirmed/);
+    await title(tab.page, "Share this inventory");
     await title(p.page, "Share this inventory");
+    await tab.page.close();
     const again = await open(p.context, link);
     await again.page.click("#team-mail");
     await says(again.page, "#team-status", /expired or was already used/);

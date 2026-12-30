@@ -266,23 +266,26 @@
     }
     async function enterCode(code) {
       if (!half || now() > half.until) {
+        const reset = !!half?.login;
         half = null;
-        throw wrong("That took too long. Enter your password again.");
+        throw wrong(reset ? "That took too long, so your password wasn't changed. Ask for another link." : "That took too long. Enter your password again.");
       }
       const s = await auth.finishSignIn(half.pending, half.factor, String(code).replace(/\D/g, ""));
-      const { wrap, borrowed } = half;
+      const { wrap, borrowed, login } = half;
       half = null;
-      await arrive(s, wrap, { borrowed });
+      if (login) await newStart(s, login, wrap, borrowed);
+      else await arrive(s, wrap, { borrowed });
     }
     function dropCode() {
       half = null;
       host.changed();
     }
 
+    const taken = () => wrong(`This device is signed in as ${team.email}. Use that email, or sign out first.`);
     /** Signed in: get this person's own key, and find out where they belong. */
     async function arrive(s, wrap, { name, borrowed } = {}) {
       const c = Auth.claims(s.idToken);
-      if (inPantry() && team.uid !== c.uid) throw wrong(`This device is signed in as ${team.email}. Use that email, or sign out first.`);
+      if (inPantry() && team.uid !== c.uid) throw taken();
       const kept = await keychain.get();
       const old = kept?.uid === c.uid && kept.priv ? kept : null;
       if (team?.uid && team.uid !== c.uid) {
@@ -450,14 +453,17 @@
         }
       );
 
+    /** Give the account a new password. If the connection is cut, there is no telling whether it happened, only what to do `next`. */
+    const setLogin = (token, login, next) =>
+      auth.setLogin(token, login).catch((e) => {
+        if (e.kind !== "offline") throw e;
+        throw new CloudError("offline", `The connection was cut, so your password may or may not have changed. ${next}`);
+      });
     async function changePassword(password) {
       needProof();
       await checkNew(password, team.email);
       const p = await Vault.fromPassword(team.email, password);
-      const s = await auth.setLogin(await token(), p.login).catch((e) => {
-        if (e.kind !== "offline") throw e;
-        throw new CloudError("offline", "The connection was cut, so your password may or may not have changed. Try again in a moment. If you're asked to sign in and the old one doesn't work, use the new one.");
-      });
+      const s = await setLogin(await token(), p.login, "Try again in a moment. If you're asked to sign in and the old one doesn't work, use the new one.");
       // From here on only the new password works. What is stored online is still behind the old one, and this device can fix that.
       try {
         const again = await auth.signIn(team.email, p.login).catch(() => s);
@@ -487,13 +493,39 @@
       await auth.useLink(code);
       if (team?.uid) await checkConfirmed().catch(() => {});
     }
-    /** Set a new password from the link in a reset email, then sign in with it. */
-    async function finishReset(code, email, password) {
+    /**
+     * Set a new password with a link from an email, { mode, code }, and sign in with it. Returns "code" when a code
+     * from the person's authenticator app is needed first: see enterCode(). Nothing changes until that is right.
+     */
+    async function finishReset({ mode, code }, email, password, borrowed) {
+      email = String(email).trim();
+      // A link works once, so everything that can be wrong is checked before it is used.
+      if (inPantry() && email.toLowerCase() !== team.email.toLowerCase()) throw taken();
       await checkNew(password, email);
-      const p = await Vault.fromPassword(email, password);
-      await auth.resetLogin(code, p.login);
-      return signIn({ email, password });
+      const { login, wrap } = await Vault.fromPassword(email, password);
+      if (mode !== "signIn") {
+        await auth.resetLogin(code, login);
+        return afterReset(() => signIn({ email, password, borrowed }));
+      }
+      const s = await auth.openLink(email, code);
+      if (s.pending) {
+        half = { ...s, wrap, login, borrowed, until: now() + 4 * MINUTE };
+        host.changed();
+        return "code";
+      }
+      await newStart(s, login, wrap, borrowed);
+      return "";
     }
+    /** Signed in with a link instead of a password: set the new one first. */
+    async function newStart(s, login, wrap, borrowed) {
+      const changed = await setLogin(s.idToken, login, "Try to sign in with the new one. If that doesn't work, ask for another link.");
+      await afterReset(() => arrive(changed, wrap, { borrowed }));
+    }
+    /** By now the link is used up and the new password works, whatever happens next. */
+    const afterReset = (fn) =>
+      fn().catch((e) => {
+        throw Object.assign(new CloudError(e.kind || "problem", "Your new password is saved, but signing in didn't finish. Wait a moment, then sign in with it.", e.code), { saved: true });
+      });
 
     // ---------- two-step sign-in ----------
     async function startSecond() {
@@ -1354,6 +1386,7 @@
         host.told("Sharing has a new, safer sign-in. This device kept its copy of the inventory. Sign in to share it again.", "info");
       },
       signUp, signIn, enterCode, dropCode, resendConfirmation, checkConfirmed, signOut, deleteAccount, changePassword, proved,
+      /** Returns "open" or "copy", for what to do with the link in the email: see auth.js. */
       resetPassword: (email) => auth.sendReset(String(email).trim()),
       readEmailLink, useEmailLink, finishReset,
       startSecond, finishSecond, dropSecond,

@@ -19,11 +19,14 @@
   let want = ""; // "link" once someone has said they have one
   let creating = false; // the account form: a new account, or one they already have
   let typedEmail = "";
+  let sent = null; // someone forgot their password and is waiting for the email: { to, how }
   let mail = null; // a link from an email: { mode, code, email }
   let proving = false; // the "confirm it's you" box is open
   let nameless = false; // someone was just let in, and their device hasn't sent their name yet
 
   const page = () => location.href.split(/[?#]/)[0];
+  /** Who Google's emails for this project come from. */
+  const SENDER = `noreply@${root.PantryTeamConfig.projectId}.firebaseapp.com`;
   const pantryName = () => ctx.data().settings.pantryName;
   const own = () => Setup.withoutSample(ctx.data());
 
@@ -82,6 +85,8 @@
   }
   const passwordHint = () => el("p", { class: "hint", text: `At least ${MIN_PASSWORD} characters. Four or more random words work well, or let your phone suggest one. It is checked against lists of leaked passwords, without being sent.` });
   const nameField = () => field("Your name", { name: "name", maxlength: "40", autocomplete: "name", required: true });
+  const emailField = (value, props) => field("Email", { name: "email", type: "email", maxlength: "320", autocomplete: "username", inputmode: "email", value, required: true, ...props });
+  const sharedField = (checked) => el("label", { class: "check" }, el("input", { type: "checkbox", name: "borrowed", checked }), el("span", { text: `This is a shared computer. Sign me out when it isn't used for ${IDLE_MS / MINUTE} minutes.` }));
   const codeField = () => field("6-digit code", { name: "code", inputmode: "numeric", autocomplete: "one-time-code", maxlength: "7", required: true });
 
   async function copyText(text, done) {
@@ -182,10 +187,10 @@
       { class: "account" },
       [
         isNew && nameField(),
-        field("Email", { name: "email", type: "email", maxlength: "320", autocomplete: "username", inputmode: "email", value: fixed ? me.email : typedEmail, readonly: fixed, required: true }),
+        emailField(fixed ? me.email : typedEmail, { readonly: fixed }),
         passwordField(isNew ? "Choose a password" : "Password", isNew),
         isNew && passwordHint(),
-        el("label", { class: "check" }, el("input", { type: "checkbox", name: "borrowed", checked: fixed && me.borrowed }), el("span", { text: `This is a shared computer. Sign me out when it isn't used for ${IDLE_MS / MINUTE} minutes.` })),
+        sharedField(fixed && me.borrowed),
         out,
         el("div", { class: "actions" }, el("button", { type: "submit", class: "primary large", text: isNew ? "Create account" : "Sign in" }), !isNew && forgot(() => form.elements.email.value.trim(), out)),
         !fixed &&
@@ -218,9 +223,34 @@
       work(btn, "Sending…", async () => {
         const to = address();
         if (!to) return flash(out, "Enter your email first.", "error");
-        await team.resetPassword(to);
-        return flash(out, `If ${to} has an account, a link to set a new password is on its way. Check the spam folder too.`);
+        const how = await team.resetPassword(to);
+        sent = { to, how };
+        typedEmail = to;
+        return draw();
       }, out), { class: "link" });
+  /** What a link from an email holds, wherever it leads and whatever was copied along with it. */
+  function linkIn(text) {
+    try {
+      const { searchParams } = new URL(String(text).match(/https?:\/\/\S+/)[0]);
+      const [mode, code] = [searchParams.get("mode"), searchParams.get("oobCode")];
+      return mode && code ? { mode, code } : null;
+    } catch {
+      return null;
+    }
+  }
+  /** A link from an email was opened or pasted. Resolves once there is something to show. */
+  async function openMail(mode, code) {
+    sent = null;
+    mail = { mode, code, email: "", loading: mode === "resetPassword" || mode === "signIn" };
+    if (!mail.loading) return;
+    try {
+      mail.email = (await team.readEmailLink(code)).email;
+      mail.loading = false;
+    } catch (e) {
+      mail = null;
+      showBanner(e.kind === "offline" ? "Connect to the internet, then open the link from the email again." : e.message, "error");
+    }
+  }
 
   /** Take the next step for someone who has just signed in, if there is nothing to decide. */
   async function proceed() {
@@ -229,6 +259,13 @@
     if (w.link && w.name) await team.ask();
     else if (!w.link && w.closed && !own().items.length) await enter();
     plan();
+  }
+
+  /** Back from the email app, perhaps with the link opened. */
+  async function noticeConfirmed() {
+    if (!ctx.visible() || view() !== "confirm" || !(await team.checkConfirmed().catch(() => false))) return;
+    announce("Email confirmed.");
+    await proceed().catch(() => {});
   }
 
   // ---------- the views ----------
@@ -252,6 +289,32 @@
         ],
       };
     },
+    reset: () => ({
+      title: "Check your email",
+      body: [
+        ...(sent.how === "open"
+          ? [
+              el("p", null, "We sent a link to ", el("strong", { text: sent.to }), ". Open it, and you can choose a new password. The email talks about signing in, because the link does that too."),
+              el("p", { text: "Is the tracker on your home screen? Then don't open the link. Press and hold it, copy it, and paste it here." }),
+            ]
+          : [
+              el("p", null, "If ", el("strong", { text: sent.to }), " has an account, a link is on its way. ", el("strong", { text: "Don't open it." }), " Press and hold it, copy it, and paste it here."),
+              el("p", { text: "It leads to a page of Google's that can't set your password for the tracker." }),
+            ]),
+        formOf(
+          {},
+          [field("Paste the link from the email", { name: "link", autocomplete: "off", autocapitalize: "none", spellcheck: "false" }), say(), el("div", { class: "actions" }, el("button", { type: "submit", class: sent.how === "open" ? "" : "primary", text: "Continue" }), button("Back to signing in", () => ((sent = null), draw()), { class: "link" }))],
+          "Checking…",
+          async (f) => {
+            const link = linkIn(f.link.value);
+            if (!link) return flash($("#team-body .status"), "That isn't the link from the email. Copy the whole link and try again.", "error");
+            await openMail(link.mode, link.code);
+            return draw();
+          }
+        ),
+        el("p", { class: "hint", text: `The email comes from ${SENDER}. If you don't see it in a few minutes, look in the spam folder.` }),
+      ],
+    }),
     link: () => ({
       title: "Join your pantry",
       body: [
@@ -279,7 +342,8 @@
     confirm: () => ({
       title: "Check your email",
       body: [
-        el("p", null, "We sent a link to ", el("strong", { text: team.who().email }), ". Open it, then come back here. If you don't see it, look in the spam folder."),
+        el("p", null, "We sent a link to ", el("strong", { text: team.who().email }), ". Open it, then come back here."),
+        el("p", { class: "hint", text: `The email comes from ${SENDER}. If you don't see it in a few minutes, look in the spam folder.` }),
         el(
           "div",
           { class: "actions" },
@@ -402,19 +466,34 @@
       if (mail.mode === "revertSecondFactorAddition") {
         return { title: "Was this you?", body: [el("p", { text: "Two-step sign-in was just turned on for your account. If that wasn't you, someone knows your password. Turn it off here, then set a new password straight away." }), el("div", { class: "actions" }, act("It wasn't me, turn it off", "Turning off…", "Two-step sign-in is off. Now set a new password."), button("It was me", over))] };
       }
-      if (mail.mode !== "resetPassword") {
+      const signsIn = mail.mode === "signIn";
+      if (!signsIn && mail.mode !== "resetPassword") {
         return { title: "Undo a change to your account", body: [el("p", { text: "This link puts your sign-in back the way it was. Use it if you didn't make the change yourself." }), el("div", { class: "actions" }, act("Put it back", "Putting it back…", "Done. Now set a new password."), button("Not now", over))] };
       }
       const out = say();
       return {
         title: "Set a new password",
         body: [
-          el("p", null, "For ", el("strong", { text: mail.email }), "."),
-          formOf({ class: "account" }, [el("input", { type: "email", name: "email", value: mail.email, autocomplete: "username", readonly: true, hidden: true }), passwordField("New password", true), passwordHint(), out, el("div", { class: "actions" }, el("button", { type: "submit", class: "primary large", text: "Save and sign in" }))], "Saving…", async (f) => {
-            await team.finishReset(mail.code, mail.email, f.password.value);
-            mail = null;
-            draw();
-            await proceed();
+          signsIn ? el("p", { text: "Type the email address that the link was sent to, and choose a new password." }) : el("p", null, "For ", el("strong", { text: mail.email }), "."),
+          formOf({ class: "account" }, [
+            signsIn ? emailField(team.who()?.email || typedEmail) : el("input", { type: "email", name: "email", value: mail.email, autocomplete: "username", readonly: true, hidden: true }),
+            passwordField("New password", true),
+            passwordHint(),
+            sharedField(team.who()?.borrowed),
+            out,
+            el("div", { class: "actions" }, el("button", { type: "submit", class: "primary large", text: "Save and sign in" })),
+          ], "Saving…", async (f) => {
+            typedEmail = f.email.value;
+            try {
+              await team.finishReset(mail, typedEmail, f.password.value, f.borrowed.checked);
+            } catch (e) {
+              if (!e.saved) throw e;
+              // The link has done its work, so there is nothing left to do on this page.
+              over();
+              return flash(status(), e.message, "error");
+            }
+            over();
+            return proceed();
           }, out),
           el("p", { class: "hint", text: "If you share an inventory, do this on a phone or computer that was already signed in. It holds what's needed to open the pantry again. Anywhere else, a coordinator has to let you back in, so that someone who gets into your email can't get into the pantry." }),
         ],
@@ -759,7 +838,9 @@
     const w = team.who();
     if (mail) return "mail";
     if (team.needsCode() && !proving) return "code";
-    if (team.on()) return w.over || team.status().state === "signed-out" ? "again" : "on";
+    const again = team.on() && (w.over || team.status().state === "signed-out");
+    if (sent && (again || !w?.uid)) return "reset";
+    if (team.on()) return again ? "again" : "on";
     if (!w?.uid) return w?.link ? "invited" : want === "link" ? "link" : "signin";
     if (!w.confirmed) return "confirm";
     if (w.link) return "ask";
@@ -774,6 +855,7 @@
     // Most people who open an invite link are new.
     if (v === "invited" && !drawn.startsWith("invited")) creating = true;
     if (!["signin", "invited", "link", "mail"].includes(v)) creating = false;
+    if (v !== "reset") sent = null;
     const key = [v, v === "mail" ? [mail.mode, mail.loading] : "", w ? [w.role, w.second, w.mustSecond, w.over] : "", ["signin", "invited"].includes(v) ? creating : ""].join();
     if (key === drawn && $("#team-body").childNodes.length) return drawNow();
     const moved = drawn && drawn.split(",")[0] !== v;
@@ -820,7 +902,7 @@
     if (s.state !== "ok") return { short: s.pending ? "Sending" : "Checking", long: s.pending ? "Sending your changes…" : "Checking for changes…", tone: "ok" };
     return { short: "Up to date", long: `Everyone sees the same inventory. Last checked ${ago(s.lastChecked)}.${s.unreadable ? ` ${plural(s.unreadable, "change")} couldn't be read and ${s.unreadable === 1 ? "was" : "were"} skipped.` : ""}`, tone: "ok" };
   }
-  const SHORT = { signin: "Sign in", link: "Sign in", invited: "Sign in", mail: "Sign in", code: "Enter code", confirm: "Confirm email", ask: "Join", waiting: "Waiting", open: "Open pantry", start: "Account" };
+  const SHORT = { signin: "Sign in", reset: "Sign in", link: "Sign in", invited: "Sign in", mail: "Sign in", code: "Enter code", confirm: "Confirm email", ask: "Join", waiting: "Waiting", open: "Open pantry", start: "Account" };
 
   function drawNow() {
     const on = team.on();
@@ -933,18 +1015,7 @@
           draw();
           if (!timer) plan();
         },
-        /** A link from an email was opened. Resolves once there is something to show. */
-        async openMail(mode, code) {
-          mail = { mode, code, email: "", loading: mode === "resetPassword" };
-          if (!mail.loading) return;
-          try {
-            mail.email = (await team.readEmailLink(code)).email;
-            mail.loading = false;
-          } catch (e) {
-            mail = null;
-            showBanner(e.kind === "offline" ? "Connect to the internet, then open the link from the email again." : e.message, "error");
-          }
-        },
+        openMail,
         /** `closed` is true when the browser was closed since this page was last used. */
         start(closed) {
           document.querySelectorAll(".team-link").forEach((n) => (n.hidden = !team.available));
@@ -955,11 +1026,7 @@
             opened = Date.now();
             await watchIdle(IDLE_MS);
             if (team.on()) return go();
-            // Back from the email app, perhaps with the link opened.
-            if (ctx.visible() && view() === "confirm" && (await team.checkConfirmed().catch(() => false))) {
-              announce("Email confirmed.");
-              await proceed().catch(() => {});
-            }
+            await noticeConfirmed();
             return plan();
           };
           document.addEventListener("visibilitychange", back);
@@ -967,7 +1034,11 @@
           root.addEventListener("offline", () => team.on() && go());
           setInterval(() => watchIdle(IDLE_MS), 15000);
           for (const type of ["pointerdown", "keydown"]) root.addEventListener(type, () => warned && watchIdle(IDLE_MS));
-          watchIdle(closed ? 2 * MINUTE : IDLE_MS).then(() => (team.on() ? go() : plan()));
+          watchIdle(closed ? 2 * MINUTE : IDLE_MS).then(async () => {
+            if (team.on()) return go();
+            await noticeConfirmed();
+            return plan();
+          });
         },
       };
     },

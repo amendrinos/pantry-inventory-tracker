@@ -147,7 +147,8 @@
   }
   // People only ever sign in at the site's own address. The old one, on github.io, is shared
   // with other projects, and Google answers at a second one too (firebaseapp.com).
-  const { home: newAddress, ...teamConfig } = window.PantryTeamConfig;
+  const teamConfig = window.PantryTeamConfig;
+  const { home: newAddress } = teamConfig;
   const moved = !!(newAddress && teamConfig.projectId) && location.protocol === "https:" && location.origin !== new URL(newAddress).origin;
   const team = Team.create({
     config: moved ? null : teamConfig,

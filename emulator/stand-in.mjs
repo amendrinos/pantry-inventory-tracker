@@ -1,7 +1,8 @@
-// Google's local emulator can't do two parts of the real service, so this small
+// Google's local emulator can't do some parts of the real service, so this small
 // server stands in for them, answering the way Google's documentation and its
 // own web library say the real one does:
 //   - two-step sign-in with an authenticator app
+//   - running out of links for the day (five on the free plan)
 //   - Have I Been Pwned's list of leaked passwords (a list of one, here)
 // Everything else is passed on to the emulator untouched.
 import { createHash, createHmac, randomBytes } from "node:crypto";
@@ -22,14 +23,17 @@ export function codeFor(secret, at = Date.now()) {
   return String((mac.readUInt32BE(mac[19] & 15) & 0x7fffffff) % 1e6).padStart(6, "0");
 }
 
-/** { config, close(), off } to pass to the app. Set `off` to act like a project without two-step sign-in. */
+/**
+ * { config, close(), off, spent }: `config` is for the app. Set `off` to act like a project without two-step sign-in,
+ * and add an email to `spent` to act as if the day's sign-in links were used up when that address asks for one.
+ */
 export async function standIn() {
   const factors = new Map(); // account → { id, secret }
   const starting = new Map(); // session → { uid, secret }
   const half = new Map(); // pending credential → { uid, tokens }
   const behind = new Map(); // refresh token we made up → the emulator's
   const latest = new Map(); // account → the emulator's newest refresh token
-  const me = { off: false };
+  const me = { off: false, spent: new Set() };
   const uidOf = (idToken) => JSON.parse(Buffer.from(idToken.split(".")[1], "base64url")).user_id;
   const good = (secret, code) => [-30000, 0, 30000].some((d) => codeFor(secret, Date.now() + d) === code);
   const strong = (idToken, id) => altered(idToken, (t) => void Object.assign(t.firebase, { sign_in_second_factor: "totp", second_factor_identifier: id }));
@@ -91,7 +95,11 @@ export async function standIn() {
           half.delete(json.mfaPendingCredential);
           return { status: 200, body: issue(h.uid, h.idToken) };
         }
+        case "accounts:sendOobCode":
+          if (json.requestType === "EMAIL_SIGNIN" && me.spent.has(json.email)) return no("QUOTA_EXCEEDED : Exceeded daily quota for email sign-in.");
+          return pass();
         case "accounts:signUp":
+        case "accounts:signInWithEmailLink":
         case "accounts:signInWithPassword": {
           const r = await pass();
           if (r.status !== 200) return r;

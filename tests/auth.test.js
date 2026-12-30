@@ -99,7 +99,9 @@ test("Google's errors are explained without saying whether an account exists", a
   assert.equal((await said("SOMETHING_NEW", 403)).kind, "refused");
   assert.equal((await said("", 503)).kind, "busy");
   code = "EMAIL_NOT_FOUND";
-  assert.equal(await auth.sendReset("nobody@example.org"), undefined);
+  assert.equal(await auth.sendReset("nobody@example.org"), "copy", "not said, even if Google does");
+  code = "INVALID_EMAIL";
+  await assert.rejects(auth.sendReset("nobody"), /doesn't look like an email address/);
 });
 
 test("a page that isn't Google's, like a Wi-Fi sign-in page, counts as no connection", async (t) => {

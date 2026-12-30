@@ -102,7 +102,7 @@
     };
   }
 
-  /** config: { apiKey, accountsHost?, tokensHost? } */
+  /** config: { apiKey, home, accountsHost?, tokensHost? }. `home` is the site's own address, where links in emails end up. */
   function connect(config) {
     const key = `?key=${encodeURIComponent(config.apiKey)}`;
     async function post(url, headers, body) {
@@ -119,16 +119,16 @@
     const account = (what, body) => json(`v1/accounts:${what}`, body);
     const factor = (what, body) => json(`v2/accounts/${what}`, body);
     const session = (a) => ({ idToken: a.idToken || a.id_token, refreshToken: a.refreshToken || a.refresh_token });
+    /** { idToken, refreshToken }, or { pending, factor } when a code from an authenticator app is needed too. */
+    function signedIn(a) {
+      if (!a.mfaPendingCredential) return session(a);
+      const app = (a.mfaInfo || []).find((f) => f.totpInfo) || {};
+      return { pending: a.mfaPendingCredential, factor: app.mfaEnrollmentId || "" };
+    }
 
     return {
       signUp: async (email, login) => session(await account("signUp", { email, password: login, returnSecureToken: true })),
-      /** { idToken, refreshToken }, or { pending, factor } when a code from an authenticator app is needed too. */
-      async signIn(email, login) {
-        const a = await account("signInWithPassword", { email, password: login, returnSecureToken: true });
-        if (!a.mfaPendingCredential) return session(a);
-        const app = (a.mfaInfo || []).find((f) => f.totpInfo) || {};
-        return { pending: a.mfaPendingCredential, factor: app.mfaEnrollmentId || "" };
-      },
+      signIn: async (email, login) => signedIn(await account("signInWithPassword", { email, password: login, returnSecureToken: true })),
       finishSignIn: async (pending, id, code) =>
         session(await factor("mfaSignIn:finalize", { mfaPendingCredential: pending, mfaEnrollmentId: id, totpVerificationInfo: { verificationCode: code } })),
       /** A fresh ID token. They last an hour. */
@@ -158,13 +158,34 @@
       },
 
       // ----- links in emails -----
-      sendConfirmation: (idToken) => account("sendOobCode", { requestType: "VERIFY_EMAIL", idToken }),
-      /** Always looks successful, so nobody can use it to find out who has an account. */
+      // They open a page of Google's first. It confirms an address by itself, and then shows a way back to this one.
+      sendConfirmation: (idToken) => account("sendOobCode", { requestType: "VERIFY_EMAIL", idToken, continueUrl: `${config.home}#team` }),
+      /**
+       * Send a link for setting a new password. Says the same whether or not the email has an account.
+       *   "open"  Google's page passes it on to this site, which signs in with it: see openLink()
+       *   "copy"  it has to be copied and pasted here, because the page it opens can't set a password that works with
+       *           this site. Sent when Google refuses the first kind. On the free plan it sends five of those a day.
+       */
       async sendReset(email) {
+        try {
+          await account("sendOobCode", { requestType: "EMAIL_SIGNIN", email, continueUrl: config.home, canHandleCodeInApp: true });
+          return "open";
+        } catch (e) {
+          if (e.kind === "offline" || ["INVALID_EMAIL", "MISSING_EMAIL"].includes(e.code)) throw e;
+        }
         try {
           await account("sendOobCode", { requestType: "PASSWORD_RESET", email });
         } catch (e) {
           if (e.code !== "EMAIL_NOT_FOUND") throw e;
+        }
+        return "copy";
+      },
+      /** Sign in with a link of the first kind. Google wants the address it was sent to as well, so that nobody can be signed in to someone else's account by a link. */
+      async openLink(email, code) {
+        try {
+          return signedIn(await account("signInWithEmailLink", { email, oobCode: code }));
+        } catch (e) {
+          throw e.code === "INVALID_EMAIL" ? new CloudError("wrong", "That link was sent to a different email address. Type the one you asked with.", e.code) : e;
         }
       },
       /** What a link in an email is for: { email, does }. */
