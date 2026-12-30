@@ -7,7 +7,7 @@
  */
 (function (root) {
   "use strict";
-  const { el, svg, fmtNum } = root.PantryUI;
+  const { el, svg, fmtNum, amount } = root.PantryUI;
 
   /** Round numbers for an axis: [0, 50, 100, 150]. */
   function ticks(max, want) {
@@ -84,7 +84,7 @@
       o.slots.forEach((s, i) => {
         const x = pad.l + slotW * i;
         const from = x + (slotW - (bar * n + gap * (n - 1))) / 2;
-        const rows = o.series.map((q, k) => ({ cls: many ? q.cls : "", name: q.name.toLowerCase(), value: `${fmtNum(s.values[k])}${o.unit ? ` ${o.unit}` : ""}` })).concat((o.extra?.(s) || []).map((e) => ({ name: e, value: "" })));
+        const rows = o.series.map((q, k) => ({ cls: many ? q.cls : "", name: o.unit ? q.name.toLowerCase() : root.PantryLogic.unitFor(s.values[k], q.name.toLowerCase()), value: o.unit ? amount(s.values[k], o.unit) : fmtNum(s.values[k]) })).concat((o.extra?.(s) || []).map((e) => ({ name: e, value: "" })));
         const say = () => t.show(x + slotW / 2, y(Math.max(...s.values)), s.title, rows);
         const g = svg("g", { class: "slot", tabindex: "0", role: "img", "aria-label": `${s.title}: ${rows.map((r) => `${r.value} ${r.name}`.trim()).join(", ")}` });
         g.append(svg("rect", { x, y: pad.t, width: slotW, height: H - pad.t - pad.b, class: "hit" }));

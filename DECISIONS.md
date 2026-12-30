@@ -133,7 +133,7 @@ Proposed shape: Node.js + SQLite (or a managed Postgres), session-cookie auth wi
 ## D24. Team changes are version 2 — 2026-12-28 (adds to D16)
 **Decision:** Items can now carry nutrition numbers, and settings the weeks to plan for. A phone still running v2.2 would silently drop both, so changes are now marked version 2. An older page asks its user to reload. Version 1 changes are still read.
 
-## D25. Its own web address, on Google's free hosting — 2026-12-28 (replaces GitHub Pages in D1)
+## D25. Its own web address, on Google's free hosting — 2026-12-28 (replaces GitHub Pages in D1; how a version goes out changed by D39)
 **Decision:** The live site is https://foodpantrytracker.web.app, on Firebase Hosting. The code stays on GitHub. Alexandros asked for an address without "github" in it, for the site to look professional on LinkedIn, and chose this one.
 **Why it is also safer:**
 - Everything under `amendrinos.github.io` counts as one site to a browser. A hole in any other project there could have read the tracker's data. An address under `web.app` is kept apart from all others.
@@ -161,7 +161,7 @@ Proposed shape: Node.js + SQLite (or a managed Postgres), session-cookie auth wi
 **The hard part:** with public keys kept on Google's servers, whoever controls the servers could swap in their own key and be let in instead. The code from the invite link is mixed into the first thing sealed to a new person, but links go through email, and an old one can leak. So the newcomer also reads out 12 digits worked out from their key, the idea behind Signal's safety numbers. They only match if nobody swapped it. The tests play a server that tries.
 **Trade-offs:** A step more for both, and it only works if the coordinator hears the digits from the person, not in an email or a text.
 
-## D28. What Google is told to enforce — 2026-12-28
+## D28. What Google is told to enforce — 2026-12-28 (two-step sign-in changed by D37)
 **Decision:** Sign-ins count for 30 days, and for 15 minutes when changing who has access. Two-step sign-in with an authenticator app, which a pantry's coordinators all need once one of them turns it on. Links in emails can lead to this site only, or to the project's own page at Google (D35). Other websites can't use the project's key, and it opens three services. (A program can pretend to be this site, so the key's limits aren't what protects the data.) Signing in and resetting a password don't show whether an email has an account. All of it is set by a script that lists what took effect.
 **Cost:** Two-step sign-in needs the project upgraded to Identity Platform. That is free up to 3,000 people a day on the plan without a card. D16 had assumed it needed a paid plan, which was wrong.
 **Left out:**
@@ -215,3 +215,39 @@ Proposed shape: Node.js + SQLite (or a managed Postgres), session-cookie auth wi
 - *A mail server or a function of our own:* both need a paid plan or one more account to protect.
 
 **Trade-offs:** Whoever gets into someone's inbox can now sign in without changing the password, so its owner might not notice. The pantry stays closed to them all the same, and two-step sign-in stops them completely. If Google ever allows the setting, links open this site directly, and that route still works and is still tested.
+
+## D36. Food can be put on hold — 2026-12-30 (adds to D4 and D10)
+**Context:** Alexandros had ChatGPT review version 4.0.1. One of its points: nothing kept recalled food from being handed out while someone decides what to do with it. "Recalled" was only a reason for throwing food away.
+**Decision:** Any package date of an item can be put on hold, with a reason and a note. Food on hold stays in the stock but counts as zero for handing out, bags, forecasts and donation requests. Every way of handing something out (tapping, typing, scanning, a standard bag, the plan) leaves it alone and says why. The form also says how much food with that date already went out, in how many visits and when, because a recall is about that too.
+- **A hold is on the date, not the packages.** More food that comes in with that date is on hold as well, and the hold stays when the last can is gone.
+- **Anyone can put food on hold,** because stopping is always safe. On a team, only coordinators are offered to take it off.
+- Every hold and every end of one is in the history, with who did it. Neither can be undone there. A hold is ended in the item's own window, which asks why the food is fine.
+
+**Alternatives:**
+- *A field for lot numbers:* recall notices name them, but nobody at a small pantry writes one down for every can. It fits in the note, and the package date is already there.
+- *Putting the whole item on hold:* simpler, but it stops good food as well.
+- *Letting only coordinators start a hold:* then a volunteer who hears of a recall at 9 am has to wait for someone.
+
+**Trade-offs:** Who may take food off hold is a rule of the app. Google can't enforce it, because it can't read the entries, but the history shows who did it. Inventories are now saved in version 4 of the format and team changes are version 3. Version 4.0 says that it needs an update instead of losing the holds.
+
+## D37. Coordinators can't do without two-step sign-in — 2026-12-30 (changes D28)
+**Context:** D28 left it to each pantry: once one coordinator turned it on, all of them needed it. Until then a stolen password, or a stolen inbox, was enough to remove people or delete the shared copy. ChatGPT's review said the same.
+**Decision:** Google's access rules treat a coordinator who signed in without a second step like a volunteer. Starting a pantry needs it too. The Team screen asks for it at the moment it is needed, and not when someone makes an account, so volunteers aren't bothered with it.
+**Getting back in:** Google has no way to do that by itself, on purpose. Many authenticator apps keep a copy, and the app now says to keep the key on paper. Otherwise the owner of the project runs `scripts/reset-two-step.sh`, which turns it off for one account and ends its sign-ins. It asks for the email twice and tells the owner to call the person first, because this is what a thief would ask for.
+**Alternatives:**
+- *Backup codes:* the usual answer, but they would have to be made and checked on a server, and there is none.
+- *Letting another coordinator turn it off:* the same problem. It would also mean that one stolen account opens the others.
+
+**Trade-offs:** One more app before the first pantry can start. A pantry with a single coordinator depends on the owner answering the phone, so the screen suggests a second one. Google's email about it has a link that turns it off again. No setting was found that changes this, so the app asks people to delete that email.
+
+## D38. Backups can be locked with a password — 2026-12-30
+**Context:** The shared copy was locked, but a backup file with the same contents was plain text. The write-up said so and advised keeping it private. ChatGPT's review asked for better.
+**Decision:** Saving or sending a backup asks for a password for the file, or makes one up (20 random characters). It is stretched like the sign-in password and locks the file with AES-256-GCM. [docs/SECURITY_DESIGN.md](docs/SECURITY_DESIGN.md#keys) describes the file well enough to open one without the app, and a test does that. Saving without a password is still possible, takes a second press, and gives the same readable file as before. Every older backup still opens.
+**Why not always locked:** For a small pantry, a file that nobody can open in two years is probably a bigger risk than a thief who finds it. So it is a choice, with the safer one first.
+**Why a password of its own:** it works for someone without an account, and the pantry can still open the file after the person who saved it has left.
+**Trade-offs:** A lost password can't be reset, and the window says so before the file is made. The app doesn't check this password against the list of leaked ones, because used alone the tracker sends nothing to anyone.
+
+## D39. What is live is what is on main, and says which version it is — 2026-12-30 (changes D25)
+**Context:** Version 4.0.1 went live from a branch, about half an hour before its code was merged. Meanwhile the Security page linked to a document that wasn't on `main` yet. ChatGPT's review found the dead link.
+**Decision:** A version is merged first and published from `main`, which is what the line in the setup guide does. The bottom of the page shows the version and leads to CHANGELOG.md, which says what changed in it. The daily check compares the live site with `main` file by file, and now also follows the page's links to GitHub.
+**Trade-off:** One more thing to write for each version. A unit test fails if it is forgotten.

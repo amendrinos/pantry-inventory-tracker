@@ -22,7 +22,8 @@ const get = (url, headers) => fetch(url, { headers: { "cache-control": "no-cache
 // ---------- the files ----------
 const { version } = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 const front = await get(home);
-const live = /\?v=([\w.-]+)/.exec(await front.text())?.[1];
+const html = await front.text();
+const live = /\?v=([\w.-]+)/.exec(html)?.[1];
 check(live === version, live === version ? `version ${version} is live` : `version ${live} is live, and this code is version ${version}. To publish it, run scripts/firebase-setup.sh again`);
 let same = 0;
 const wrongHeaders = new Set();
@@ -41,6 +42,16 @@ check(!front.headers.get("set-cookie"), "no cookies");
 const plain = await get(home.replace("https:", "http:")).catch(() => null);
 check(plain?.status === 301 && plain.headers.get("location")?.startsWith("https://"), "an unencrypted visit is sent to the encrypted address");
 for (const f of ["package.json", "firestore.rules", "firebase.json", ".git/config", "emulator/helpers.mjs", "README.md"]) check((await get(home + f)).status === 404, `${f} isn't published`);
+
+// ---------- the page's links to GitHub ----------
+// Version 4.0.1 was published before the security design it points to was on GitHub.
+const links = [...new Set([...html.matchAll(/href="(https:\/\/github\.com\/[^"]+)"/g)].map((m) => m[1]))];
+const statuses = await Promise.all(links.map(async (link) => (await get(link)).status));
+const lost = links.filter((_, i) => statuses[i] === 404);
+const unsure = statuses.filter((s) => s >= 400 && s !== 404).length;
+for (const link of lost) check(false, `the page links to something that isn't there: ${link}`);
+if (unsure) console.log(`note couldn't look at ${unsure} of the page's links to GitHub, which may be busy`);
+else if (!lost.length) check(true, `the page's ${links.length} links to GitHub lead somewhere`);
 
 // ---------- what a stranger gets from Google ----------
 const site = { referer: home };

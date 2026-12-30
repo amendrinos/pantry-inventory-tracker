@@ -1,6 +1,6 @@
 {
   "name": "pantry-inventory-tracker",
-  "version": "4.0.1",
+  "version": "4.1.0",
   "description": "Free, private inventory tracker for small food pantries.",
   "private": true,
   "license": "MIT",
@@ -15,6 +15,7 @@
     "check:live": "node scripts/check-live.mjs",
     "test:mutations": "node tools/firebase/node_modules/firebase-tools/lib/bin/firebase.js emulators:exec --project demo-pantry --only auth,firestore \"node emulator/mutate-rules.mjs\"",
     "measure": "node scripts/measure-forecast.js",
+    "pictures": "node tools/firebase/node_modules/firebase-tools/lib/bin/firebase.js emulators:exec --project demo-pantry --only auth,firestore \"node emulator/pictures.mjs\"",
     "check": "npm run lint && npm test && npm run test:e2e"
   },
   "engines": {

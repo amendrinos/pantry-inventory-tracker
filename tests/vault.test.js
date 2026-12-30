@@ -1,6 +1,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createHash, hkdfSync, pbkdf2Sync } = require("node:crypto");
+const { createDecipheriv, createHash, hkdfSync, pbkdf2Sync } = require("node:crypto");
+const { gunzipSync } = require("node:zlib");
+const Auth = require("../auth.js");
 const V = require("../vault.js");
 
 const EMAIL = "ana@example.org";
@@ -152,4 +154,54 @@ test("keys and codes are random, and long enough not to be guessed", () => {
     assert.equal(all.size, 200);
     for (const t of all) assert.equal(V.toBytes(t).length * 8, bits);
   }
+});
+
+const WHEN = "2026-12-30T21:00:00.000Z";
+test("a file locked with a password opens with it again, and with nothing else", async () => {
+  const value = { items: ["Rice"], note: "beans ".repeat(200) };
+  const file = await V.lockFile(PASSWORD, WHEN, value);
+  assert.deepEqual(Object.keys(file).sort(), ["box", "salt"]);
+  assert.deepEqual(await V.openFile(` ${PASSWORD} `, WHEN, file), value);
+  const altered = [
+    ["a password one letter off", PASSWORD + "r", WHEN, file],
+    ["another date on the outside", PASSWORD, "2026-12-31T21:00:00.000Z", file],
+    ["another salt", PASSWORD, WHEN, { ...file, salt: V.newSpace() }],
+    ["one bit changed", PASSWORD, WHEN, { ...file, box: V.toText(bent(V.toBytes(file.box))) }],
+    ["cut short", PASSWORD, WHEN, { ...file, box: file.box.slice(0, 60) }],
+    ["empty", PASSWORD, WHEN, { ...file, box: "" }],
+  ];
+  await Promise.all(altered.map(([why, password, at, f]) => assert.rejects(V.openFile(password, at, f), why)));
+});
+
+test("a locked file can be opened without this app, from the description in docs/SECURITY_DESIGN.md", async () => {
+  const { salt, box } = await V.lockFile(PASSWORD, WHEN, { hello: "beans ".repeat(200) });
+  const app = "pantry-inventory-tracker/v2";
+  const key = hkdfSync("sha256", pbkdf2Sync(PASSWORD, `${app}/backup/${salt}`, 600000, 32, "sha256"), app, "backup", 32);
+  const all = Buffer.from(box, "base64url");
+  const open = createDecipheriv("aes-256-gcm", Buffer.from(key), all.subarray(0, 12));
+  open.setAAD(Buffer.from(`${app}/backup/${WHEN}`));
+  open.setAuthTag(all.subarray(-16));
+  const plain = Buffer.concat([open.update(all.subarray(12, -16)), open.final()]);
+  assert.equal(plain[0], 1, "squeezed first");
+  assert.deepEqual(JSON.parse(gunzipSync(plain.subarray(1))), { hello: "beans ".repeat(200) });
+});
+
+test("the same password never locks two files the same way", async () => {
+  const [a, b] = await Promise.all([1, 2].map(() => V.lockFile(PASSWORD, WHEN, "the same")));
+  assert.notEqual(a.salt, b.salt);
+  assert.notEqual(a.box, b.box);
+});
+
+test("a suggested password is random, long, and has no letters that look alike", () => {
+  const some = Array.from({ length: 200 }, V.suggestPassword);
+  assert.equal(new Set(some).size, 200);
+  for (const p of some) {
+    assert.match(p, /^[a-z2-9]{4}(-[a-z2-9]{4}){4}$/);
+    assert.doesNotMatch(p, /[ilo]/);
+    assert.equal(Auth.problemWith(p, ""), "");
+  }
+  // Every character turns up about as often as the others: 4,000 of them, 31 kinds, so 129 each.
+  const counts = Object.values(Object.groupBy(some.join("").replaceAll("-", ""), (c) => c)).map((c) => c.length);
+  assert.equal(counts.length, 31);
+  assert.ok(Math.min(...counts) > 70 && Math.max(...counts) < 200, String(counts));
 });

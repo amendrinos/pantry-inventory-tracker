@@ -1,6 +1,6 @@
-# Project report: Pantry Inventory Tracker v4.0
+# Project report: Pantry Inventory Tracker v4.1
 
-_29 December 2026. Replaces the v3.0 report of the day before (in the git history)._
+_30 December 2026. Replaces the v4.0 report of the day before (in the git history)._
 
 ## Executive summary
 
@@ -8,9 +8,33 @@ The Pantry Inventory Tracker is a free web app for small food pantries. Voluntee
 
 Version 4.0 is about security. Alexandros asked for the tracker to be as secure as possible and to have its own web address. The review of v3.0 found twelve weaknesses, listed below with what replaced them. Writing the threat model and re-reading the code against it found two more. Two fresh copies of Claude then attacked the result. They found no way in for a stranger, and five more problems. All nineteen are fixed.
 
+Version 4.1 answers a review of the live site by ChatGPT, an AI made by another company. Recalled food can be put on hold, coordinators can't do without two-step sign-in, and backups can be locked.
+
 The design, who might attack it and how, and what it can't stop are in [docs/SECURITY_DESIGN.md](docs/SECURITY_DESIGN.md). **No security professional has reviewed it**, no pantry has used it yet, and some things can only be tried on the real service (see [Not tested](#not-tested)).
 
-## What v4.0 changes
+## What v4.1 changes
+
+Alexandros had ChatGPT review version 4.0.1 on 30 December. It used the live site with sample data and read the code and the documents, but ran no attack and none of the tests. Its report made 12 points. Each was checked against the code first, because a reviewer can be wrong too.
+
+| Point | What came of it |
+|---|---|
+| The Security page linked to a document that led nowhere, and the live version was ahead of `main` | Fixed the same afternoon. From now on a version is merged first and published from `main`, the page shows its version and leads to what changed in it, and the daily check follows the page's links (D39) |
+| Two-step sign-in was only a must once one coordinator had turned it on, and nothing said how to get back in without the phone | Every coordinator needs it, and so does anyone who starts a pantry. Google enforces it. A script for the owner lets someone back in who lost their codes (D37) |
+| Backup files could be read by anyone | They can be locked with a password. A file without one takes a second press (D38) |
+| Recalled food could still be handed out | Any package date can be put on hold. It then counts as zero everywhere, and the screen says how much of it already went out (D36) |
+| "Households" in reports were really visits, and numbers weren't explained | Renamed, and each number has a definition. Soap and diapers no longer count as meals |
+| "1 cans" | "1 can" |
+| Only the newest corrections are kept, and backups leave them out | True, and listed under the limits. The history file now also says which package dates came in or went out, so that a recalled one can be followed |
+| Donation requests and the plan seemed to cover different times | They use the same amounts. The page now says so |
+| Two devices at once, repeated and late changes | Already covered by tests that shuffle the changes of three devices. Trying it on real phones is still to do |
+| The assistant should show what it sends, and never store its key | Already the case |
+| Forecasts run behind climbing demand | True, measured and disclosed since v3.0. Three fixes were tried then, and none was good enough (D18) |
+| Keeping track of what donors promised | Waits until a pantry asks for it |
+| The encryption needs an outside reviewer | True. It still needs a person |
+
+Found in a last read-through, and fixed before release: someone on a team with an altered app could have stopped everyone's app from updating, with two changes that were each fine alone. A test now plays 1,500 runs of odd changes to look for more of these.
+
+## What v4.0 changed
 
 | In v3.0 | In v4.0 |
 |---|---|
@@ -38,7 +62,8 @@ Found by the two reviewers, and fixed: a removed person who got into a teammate'
 | Area | Status | Evidence |
 |---|---|---|
 | Sign in, create an account, confirm the email, reset the password, change it, delete the account | Completed, verified against Google's emulators | `tests/auth.test.js`, `emulator/auth.test.mjs`, `emulator/browser.test.mjs` |
-| Two-step sign-in | Completed, verified with a stand-in for the part Google's emulator doesn't have. **Not yet tried against the real service** | `emulator/browser.test.mjs` |
+| Two-step sign-in, a must for coordinators, and getting back in without the phone | Completed, verified with a stand-in for the part Google's emulator doesn't have. **Not yet tried against the real service** | `emulator/browser.test.mjs`, `emulator/team.test.mjs`, `tests/reset-script.test.js` |
+| Putting food on hold for a recall, alone and on a team | Completed, verified | `tests/holds.test.js`, `tests/sync.test.js`, e2e |
 | Asking to join, the 12-digit check code, letting in, promoting, removing with a new key, leaving, the access log | Completed, verified with several real browsers at once | `emulator/` |
 | Offline and simultaneous changes from several devices | Completed, verified | `tests/sync.test.js`, `emulator/` |
 | Access rules | Completed, every condition shown to matter | `emulator/rules.test.mjs`, `rules-exact.test.mjs`, `mutate-rules.mjs` |
@@ -54,32 +79,36 @@ Found by the two reviewers, and fixed: a removed person who got into a teammate'
 | Nutrition ranks | Completed, verified against the published table's limits | `tests/plan.test.js`, e2e |
 | Reports, history, CSV export, donation drafts | Completed, verified | unit + e2e |
 | Claude assistant (questions, reading a delivery, letters) | Completed, verified with a stand-in for Claude. **Not tried with a real key**, so the quality of its answers is unknown | `tests/assistant.test.js`, e2e |
-| Backup, restore, CSV import, upgrade from every earlier version | Completed, verified | unit + e2e |
+| Backup with or without a password, restore, CSV import, upgrade from every earlier version | Completed, verified. One test opens a locked backup without the app | unit + e2e |
 | Offline use, phone layout, dark mode, keyboard use, text contrast | Completed, verified in Chromium (every screen at 360 px, WCAG AA contrast) | e2e |
 | Print views | Completed, not tested on paper | |
 | Real-pantry pilot | **Not started**: one pantry emailed 23 December 2026 | |
 
-## Testing results (29 December 2026)
+## Testing results (30 December 2026)
 
 All of these ran on the version described here, and none failed:
 
 | What | Tests |
 | --- | --- |
-| Unit tests | 212 |
-| The app in a real browser (Chromium) | 33 |
-| Access rules and sign-in, attacked directly in Google's emulators | 51 |
-| Team sharing against the emulators, including a storage service that lies | 61 |
-| Sharing between real browsers | 18 |
+| Unit tests | 265 |
+| The app in a real browser (Chromium) | 40 |
+| Access rules and sign-in, attacked directly in Google's emulators | 54 |
+| Team sharing against the emulators, including a storage service that lies | 70 |
+| Sharing between real browsers | 20 |
 
-The code checker reports nothing. GitHub's CodeQL scanner raised nothing about the site's scripts, and one thing about a test script that is meant to be that way (docs/SECURITY_DESIGN.md). `npm audit` knows of no weakness in the two libraries built into the site, or in the tools that test it. In Google's publishing tool it lists two packages with moderate ones, in parts that this project doesn't use to publish (DECISIONS.md D34).
+The code checker reports nothing. GitHub's CodeQL scanner raised nothing about the site's scripts in 4.0.1, and one thing about a test script that is meant to be that way (docs/SECURITY_DESIGN.md). It hadn't read 4.1.0 yet when this was written, because GitHub wasn't starting any of this project's checks on the afternoon of 30 December. Five other scanners were run by hand instead: njsscan and ESLint's security rules on the code, zizmor and actionlint on GitHub's own scripts, and shellcheck on the setup scripts. They found no security mistakes. `npm audit` knows of no weakness in the two libraries built into the site, or in the tools that test it. In Google's publishing tool it lists two packages with moderate ones, in parts that this project doesn't use to publish (DECISIONS.md D34).
 
-**Checking the tests.** A script takes each condition out of the access rules, one at a time, and runs the attack tests on what's left. The first time, 126 of 234 removals went unnoticed. Now there are 232, and none goes unnoticed: a test fails for 229 of them, and the other 3 are checked in two places on purpose.
+**Checking the tests.** A script takes each condition out of the access rules, one at a time, and runs the attack tests on what's left. The first time, 126 of 234 removals went unnoticed. Now there are 229, and none goes unnoticed: a test fails for 226 of them, and the other 3 are checked in two places on purpose.
 
-**Upgrades.** Data saved by v2.2 and by the real v1.0 page was loaded in the versions after them, with the same quantities and totals. v4.0 doesn't change how an inventory is saved.
+**Accessibility.** On 30 December a scanner that wasn't written for this project, axe-core 4.14.1, looked at every screen: on a phone and a laptop, light and dark, and at the sign-in and team screens on a phone. It found one kind of problem, buttons whose name for a screen reader didn't match the words on them. After the fix, 133 scans found nothing. This was done by hand and isn't part of the tests that run on every change, but those now check these names on every screen of the app. A scanner can't tell whether the app makes sense to someone who listens to it.
+
+**Upgrades.** Data saved by v2.2 and by the real v1.0 page was loaded in the versions after them, with the same quantities and totals. v4.1 saves inventories in version 4 of the format, because food can be on hold. Data and backups from before load as they are.
+
+The update from 4.0.1 to 4.1.0 was also rehearsed by hand, on this computer, with Google's emulators and five browsers that were in the middle of using the old version. They kept their inventories, a half-finished list and their sign-ins. Food that was logged on an old page, or without a connection, arrived once. It showed one thing to improve: a page of the old version that is still open says only that its change was refused, until a teammate saves something in the new version. Nothing is lost, and reloading the page sends it. The page of 4.0.1 can't be changed any more, but from 4.1.0 on a page like that notices by itself. That was rehearsed too, with a made-up next version.
 
 ## Not tested
 
-- Two-step sign-in, the emails and the page of Google's that their links lead through, starting and joining a pantry on Google's real service, and the free plan's limits.
+- Two-step sign-in, the script for someone who lost their codes, the emails and the page of Google's that their links lead through, starting and joining a pantry on Google's real service, and the free plan's limits.
 - Real phones, real cameras, real barcodes on packages, or a USB scanner.
 - Safari and Firefox. The automated tests run in Chromium only.
 - Screen readers. Labels, focus and announcements are in place, but nobody has used the app with one.
@@ -94,7 +123,7 @@ The code checker reports nothing. GitHub's CodeQL scanner raised nothing about t
 
 **Who reviewed it.** The Claude session that wrote it, and two more copies of Claude that hadn't seen its reasoning. v1.0 and v3.0 had separate Claude reviews. No security professional has looked at it. That should happen before a pantry relies on sharing.
 
-**Accepted risks**, each explained in [what it can't protect against](docs/SECURITY_DESIGN.md#what-it-cant-protect-against): an unlocked or infected device, people who were let in, whoever controls the site or the accounts behind it, a coordinator's inbox being taken over without two-step sign-in, a script that gets into the page anyway, limits of the free plan being used up on purpose, and backup files that aren't encrypted.
+**Accepted risks**, each explained in [what it can't protect against](docs/SECURITY_DESIGN.md#what-it-cant-protect-against): an unlocked or infected device, people who were let in, whoever controls the site or the accounts behind it, a coordinator's inbox being taken over with Google's email about two-step sign-in still in it, a script that gets into the page anyway, limits of the free plan being used up on purpose, and backup files saved without a password.
 
 **Parts that sharing doesn't touch**
 
@@ -143,7 +172,8 @@ index.html ── styles.css
     ├─ ui.js, charts.js  page helpers and SVG charts
     ├─ scan.js        camera and USB scanning, loads vendor/zxing.min.js when needed
     ├─ home-screen.js, plan-screen.js, reports-screen.js, assistant-screen.js
-    ├─ log-screen.js  the Log screen
+    ├─ log-screen.js  the Log screen;  hold-screen.js  putting food on hold
+    ├─ backup-screen.js saving, sending and restoring backups
     ├─ setup-screen.js the setup questions
     ├─ team-screen.js signing in, the team, the access log
     └─ app.js         the other screens; the only place that saves
@@ -152,19 +182,19 @@ firebase.json         headers and hosting ──► foodpantrytracker.web.app
 tools/firebase/       Google's publishing tool and emulators, every part fixed by its fingerprint
 ```
 
-The pure modules run unchanged in the browser and under Node tests. The data model is `{ schemaVersion: 3, items[], transactions[], bags[], settings }`. An item's quantity is the sum of its lots. Transactions (signed `delta`) are the history that reports read.
+The pure modules run unchanged in the browser and under Node tests. The data model is `{ schemaVersion: 4, items[], transactions[], bags[], settings }`. An item's quantity is the sum of its lots. Transactions (signed `delta`) are the history that reports read.
 
 **Built with** HTML, CSS and vanilla JavaScript, with no build step. Two bundled libraries, each loaded only when needed (ZXing 0.21.3 for barcodes, Anthropic SDK 1.25.0 for the assistant), and two bundled fonts. For development: Node.js 22's test runner, ESLint 9, Playwright 1.63 (Chromium), Firebase's tool and emulators 16.0 (which need Java 25), GitHub Actions and CodeQL.
 
-**Why it is built this way** is in [DECISIONS.md](DECISIONS.md). New in v4.0: D25 its own address, D26 the split password and personal keys, D27 invites and removal, D28 what Google enforces, D29 the page policy, D30 testing the tests, D31 what the reviewers found, D32 the checked offline copy, D33 the publishing tool, D34 the daily look for known weaknesses, D35 replacing a forgotten password.
+**Why it is built this way** is in [DECISIONS.md](DECISIONS.md). New in v4.0: D25 its own address, D26 the split password and personal keys, D27 invites and removal, D28 what Google enforces, D29 the page policy, D30 testing the tests, D31 what the reviewers found, D32 the checked offline copy, D33 the publishing tool, D34 the daily look for known weaknesses, D35 replacing a forgotten password. New in v4.1: D36 food on hold, D37 two-step sign-in for every coordinator, D38 locked backups, D39 publishing from `main`.
 
 ## Known limitations
 
 - One device per inventory unless a pantry turns on sharing.
-- If everyone on a team forgets their password and has no signed-in device, the online copy can't be opened. Backups help, and aren't encrypted.
+- If everyone on a team forgets their password and has no signed-in device, the online copy can't be opened. Backups help.
 - A removed person's phone is cleared when it next connects. What they already saw or copied can't be taken back.
 - Forecasts need about three weeks of logged hand-outs, and run behind when demand climbs steadily.
-- Clearing browser data deletes that device's inventory. Backups are manual (the app reminds).
+- Clearing browser data deletes that device's inventory. Backups are manual (the app reminds). A locked one can't be opened without its password.
 - On an iPhone, the home screen version and the Safari version keep separate data. The Settings page explains how to move it.
 - Visits are counted, not unique households.
 - Barcodes are not looked up, so each one is named by hand the first time.

@@ -10,7 +10,7 @@
   const Setup = root.PantrySetup;
   const { MIN_PASSWORD } = root.PantryAuth;
   const { IDLE_MS } = root.PantryTeam;
-  const { $, el, fill, svg, icon, fmtNum, plural, flash, toast, armed, announce, showBanner, openDialog } = root.PantryUI;
+  const { $, el, fill, svg, icon, fmtNum, plural, flash, toast, armed, announce, showBanner, openDialog, passwordField } = root.PantryUI;
   const MINUTE = 60000;
 
   let ctx;
@@ -32,6 +32,15 @@
 
   // ---------- small pieces ----------
   const status = () => $("#team-status");
+  /**
+   * Can typing the password sort this out? Anything that changes who has access needs it again after a few minutes.
+   * And Google can end a sign-in, which hides a pantry's inventory behind a screen of its own: see VIEWS.again.
+   */
+  function fixable(e) {
+    if (e.kind === "prove") return true;
+    const me = team.who();
+    return e.kind === "signed-out" && !!me?.uid && !me.over && !proving;
+  }
   /** Run something slow from a button: no double taps, and problems are shown beside it. */
   async function work(btn, doing, fn, where) {
     const out = where || status();
@@ -43,8 +52,7 @@
       try {
         return await fn();
       } catch (e) {
-        // Anything that changes who has access needs the password again after a few minutes.
-        if (e.kind !== "prove" || !(await prove())) throw e;
+        if (!fixable(e) || !(await prove(e.code === "SECOND_FACTOR_EXISTS" ? e.message : ""))) throw e;
         return await fn();
       }
     } catch (e) {
@@ -70,19 +78,6 @@
     return form;
   }
 
-  let fields = 0;
-  /** A password box that can be shown, because long passwords are hard to type blind. */
-  function passwordField(label, isNew) {
-    const id = `pw-${++fields}`;
-    const input = el("input", { id, name: "password", type: "password", maxlength: "200", autocomplete: isNew ? "new-password" : "current-password", autocapitalize: "none", spellcheck: "false", required: true });
-    const show = button("Show", () => {
-      const hidden = input.type === "password";
-      input.type = hidden ? "text" : "password";
-      show.textContent = hidden ? "Hide" : "Show";
-      show.setAttribute("aria-label", hidden ? "Hide password" : "Show password");
-    }, { "aria-label": "Show password" });
-    return el("div", { class: "field" }, el("label", { for: id, text: label }), el("div", { class: "withbtn" }, input, show));
-  }
   const passwordHint = () => el("p", { class: "hint", text: `At least ${MIN_PASSWORD} characters. Four or more random words work well, or let your phone suggest one. It is checked against lists of leaked passwords, without being sent.` });
   const nameField = () => field("Your name", { name: "name", maxlength: "40", autocomplete: "name", required: true });
   const emailField = (value, props) => field("Email", { name: "email", type: "email", maxlength: "320", autocomplete: "username", inputmode: "email", value, required: true, ...props });
@@ -134,8 +129,8 @@
   }
 
   // ---------- confirming it's you ----------
-  /** Ask for the password (and code, if they use one). True if it was right. */
-  function prove() {
+  /** Ask for the password (and code, if they use one). True if it was right. `why` is said instead of the usual reason. */
+  function prove(why) {
     const dlg = $("#prove-dialog");
     const me = team.who();
     proving = true;
@@ -149,7 +144,7 @@
       };
       fill(
         $("#prove-body"),
-        el("p", { text: "This changes who can get in or how you sign in, so type your password again." }),
+        el("p", { text: why || "This changes who can get in or how you sign in, so type your password again." }),
         formOf(
           { class: "account" },
           [
@@ -286,6 +281,11 @@
         body: [
           el("p", { text: "Your account uses two-step sign-in. Open your authenticator app and type the code for Pantry Tracker." }),
           formOf({ class: "account" }, [codeField(), out, el("div", { class: "actions" }, el("button", { type: "submit", class: "primary large", text: "Sign in" }), button("Start over", () => team.dropCode(), { class: "link" }))], "Checking…", async (f) => (await team.enterCode(f.code.value), await proceed()), out),
+          details(
+            "I don't have my codes any more",
+            el("p", { text: "Many authenticator apps keep a copy. Sign in to the same app on your new phone, and look for Pantry Tracker there. If you kept the key from when you set it up, you can also type that in." }),
+            el("p", { text: "Otherwise, call the person who runs this site. They check that it's really you and turn the codes off. Then you sign in with your password and set them up again. Another coordinator can look after the team meanwhile." })
+          ),
         ],
       };
     },
@@ -396,31 +396,16 @@
         more: [account()],
       };
     },
-    start: () => {
-      const d = own();
-      const things = [plural(d.items.length, "item"), plural(d.transactions.length, "history entry", "history entries"), d.bags.length ? plural(d.bags.length, "standard bag") : ""].filter(Boolean);
-      return {
-        title: "Share this inventory",
-        body: [
-          el("p", { text: "You're signed in, and not on a pantry's team yet. Start one here, or join with an invite link." }),
-          el("p", { text: d.items.length ? `Your team will get everything on this device: ${things.join(", ").replace(/, ([^,]*)$/, " and $1")}.` : "There's nothing in the inventory yet. You can share now and fill it in together." }),
-          Setup.hasSample(ctx.data()) ? el("p", { class: "hint", text: "The made-up sample data is cleared first." }) : null,
-          formOf(
-            { class: "account" },
-            [
-              !team.who().name && nameField(),
-              el("div", { class: "actions" }, el("button", { type: "submit", class: "primary", id: "team-start", text: "Start sharing" }), button("I have an invite link", () => ((want = "link"), draw()))),
-            ],
-            "Starting…",
-            async (f) => {
-              await team.start(own(), f.name?.value);
-              toast("Your inventory is shared. Now invite your team.");
-            }
-          ),
-        ],
-        more: [account(), protection()],
-      };
-    },
+    start: () => ({
+      title: "Share this inventory",
+      body: [
+        el("p", { text: "You're signed in, and not on a pantry's team yet. Start one here, or join with an invite link." }),
+        el("div", { id: "team-begin" }, el("p", { class: "hint", text: "One moment…" })),
+        el("p", { class: "switch" }, "Invited by a coordinator? ", button("Use your invite link", () => ((want = "link"), draw()), { class: "link" })),
+      ],
+      more: [account(), protection()],
+      after: () => loadStart(),
+    }),
     again: () => ({
       title: "Please sign in again",
       body: [
@@ -433,16 +418,34 @@
     }),
     on: () => {
       const { role, second } = team.who();
-      const lead = role === "lead";
+      const lead = role === "lead" && second;
       return {
         title: pantryName() ? `${pantryName()} team` : "Your team",
         body: [el("p", { id: "team-now", class: "teamnow" }), el("div", { class: "actions", id: "team-now-actions" })],
         more: [
+          role === "lead" &&
+            !second &&
+            el(
+              "div",
+              { class: "box attention", id: "team-second-box" },
+              el("h2", { text: "Coordinators need two-step sign-in" }),
+              el("p", { text: "You can log food as usual. Once this is set up, you can also invite people, let them in and remove them. It asks for a code from your phone as well as your password, so a stolen password isn't enough to do any of that." }),
+              secondStep()
+            ),
           lead && el("div", { class: "box attention", id: "team-asked", hidden: true }),
           lead && lockBox(),
-          lead && !second && el("div", { class: "box", id: "team-second-box" }, el("h2", { text: "Turn on two-step sign-in" }), el("p", { text: "Coordinators decide who gets in, so yours is the account worth protecting most. With two steps, a stolen password isn't enough. Make someone else a coordinator too: if you lose the app with the codes, only they can let you back in." }), secondStep()),
           lead && el("div", { class: "box", id: "team-invite" }, el("h2", { text: "Invite people" }), el("div", { id: "team-invite-body" }, el("p", { class: "hint", text: "Loading…" }))),
-          lead && el("div", { class: "box" }, el("h2", { text: "People" }), el("ul", { class: "plainlist", id: "team-people" }, el("li", { class: "hint", text: "Loading…" })), el("p", { class: "status", role: "status", id: "team-people-status" }), el("p", { class: "hint", text: "A coordinator can let people in and remove them. Ask someone to turn on two-step sign-in, further down on their own Team screen, before you make them one." }), record()),
+          lead &&
+            el(
+              "div",
+              { class: "box" },
+              el("h2", { text: "People" }),
+              el("ul", { class: "plainlist", id: "team-people" }, el("li", { class: "hint", text: "Loading…" })),
+              el("p", { class: "status", role: "status", id: "team-people-status" }),
+              el("p", { id: "team-only", hidden: true, text: "You're the only coordinator. If you lose your phone, nobody else can let people in, so make someone you trust a coordinator too." }),
+              el("p", { class: "hint", text: "A coordinator can let people in and remove them. Before they can, their own Team screen asks them to set up two-step sign-in." }),
+              record()
+            ),
           account(),
         ],
         after: lead ? () => (loadInvite(), loadPeople()) : null,
@@ -545,6 +548,51 @@
     return true;
   }
 
+  // ---------- starting ----------
+  /** What is still needed before this person can start a pantry: approval, two-step sign-in, and then their word. */
+  async function loadStart() {
+    const box = $("#team-begin");
+    let approved;
+    try {
+      approved = await team.mayStart();
+    } catch (e) {
+      if (box.isConnected) fill(box, el("p", { class: "hint", text: whyNot(e, "start sharing") }), el("div", { class: "actions" }, button("Try again", loadStart)));
+      return;
+    }
+    if (!box.isConnected) return;
+    const { second, name, email } = team.who();
+    const out = say();
+    if (!approved) {
+      fill(
+        box,
+        el("p", null, el("strong", { text: "Your email isn't approved yet." }), ` To keep strangers out, the person who runs this site approves everyone who starts a pantry. Ask them to approve ${email}, then check again.`),
+        out,
+        el("div", { class: "actions" }, button("Check again", (btn) => work(btn, "Checking…", async () => ((await team.mayStart()) ? loadStart() : flash(out, "Not yet.")), out), { class: "primary", id: "team-approved" }))
+      );
+    } else if (second) {
+      const d = own();
+      const things = [plural(d.items.length, "item"), plural(d.transactions.length, "history entry", "history entries"), d.bags.length ? plural(d.bags.length, "standard bag") : ""].filter(Boolean);
+      fill(
+        box,
+        el("p", { text: d.items.length ? `Your team will get everything on this device: ${things.join(", ").replace(/, ([^,]*)$/, " and $1")}.` : "There's nothing in the inventory yet. You can share now and fill it in together." }),
+        Setup.hasSample(ctx.data()) ? el("p", { class: "hint", text: "The made-up sample data is cleared first." }) : null,
+        formOf({ class: "account" }, [!name && nameField(), out, el("div", { class: "actions" }, el("button", { type: "submit", class: "primary", id: "team-start", text: "Start sharing" }))], "Starting…", async (f) => {
+          await team.start(own(), f.name?.value);
+          toast("Your inventory is shared. Now invite your team.");
+        }, out)
+      );
+    }
+    if (second) return;
+    // It can be set up in either order, so waiting for someone's approval doesn't hold it up.
+    const steps = [
+      el("h3", { text: approved ? "First, set up two-step sign-in" : "Meanwhile, set up two-step sign-in" }),
+      el("p", { text: "As a coordinator you decide who sees the inventory. This asks for a code from your phone as well as your password, so a stolen password isn't enough to do that." }),
+      secondStep(),
+    ];
+    if (approved) fill(box, ...steps);
+    else box.append(...steps);
+  }
+
   // ---------- inviting ----------
   function drawInvite(i) {
     const box = $("#team-invite-body");
@@ -570,10 +618,7 @@
   }
   /** Why something for coordinators couldn't be loaded. */
   function whyNot(e, what) {
-    const { mustSecond, second } = team.who() || {};
-    if (e.kind === "offline") return `Connect to the internet to ${what}.`;
-    if (mustSecond && !second) return "Your pantry's coordinators use two-step sign-in. Set it up above, or sign out and in again with your code.";
-    return "This couldn't be loaded.";
+    return e.kind === "offline" ? `Connect to the internet to ${what}.` : "This couldn't be loaded.";
   }
   async function loadInvite() {
     try {
@@ -626,13 +671,14 @@
               "div",
               { class: "actions" },
               p.role === "member"
-                ? button("Make coordinator", change(() => team.setRole(p.uid, "lead"), `${name} is now a coordinator.`), { class: "small" })
-                : button("Make volunteer", change(() => team.setRole(p.uid, "member"), `${name} is now a volunteer.`), { class: "small" }),
+                ? button("Make coordinator", change(() => team.setRole(p.uid, "lead"), `${name} is now a coordinator.`), { class: "small", "aria-label": `Make coordinator: ${name}` })
+                : button("Make volunteer", change(() => team.setRole(p.uid, "member"), `${name} is now a volunteer.`), { class: "small", "aria-label": `Make volunteer: ${name}` }),
               button("Remove", change(async () => (await team.remove(p.uid), loadInvite()), `${name} was removed, and the pantry has a new lock.`), { class: "small danger", "aria-label": `Remove ${name}` })
             )
       );
     };
     box.replaceChildren(...people.filter((p) => p.role !== "waiting").map(row));
+    $("#team-only").hidden = people.filter((p) => p.role === "lead").length > 1 || !people.some((p) => p.role === "member");
   }
   function drawAsked(waiting) {
     const box = $("#team-asked");
@@ -742,7 +788,15 @@
   function secondStep() {
     const box = el("div");
     const out = say();
-    const first = () => fill(box, el("div", { class: "actions" }, button("Set it up", (btn) => work(btn, "Starting…", async () => steps(await team.startSecond()), out), { class: "primary", id: "team-second" })), out);
+    const settled = () => {
+      toast("Two-step sign-in is on.");
+      startOver();
+    };
+    const begin = async () => {
+      const s = await team.startSecond();
+      return s ? steps(s) : settled(); // nothing to set up if they did it on another device, and just typed a code
+    };
+    const first = () => fill(box, out, el("div", { class: "actions" }, button("Set it up", (btn) => work(btn, "Starting…", begin, out), { class: "primary", id: "team-second" })));
     async function steps(s) {
       const picture = el("div", { class: "qrbox" });
       fill(
@@ -751,14 +805,14 @@
           "ol",
           { class: "steps second" },
           el("li", null, el("p", { text: "Get an authenticator app if you don't have one. The Passwords app on an iPhone, Google Authenticator and Microsoft Authenticator all work." })),
-          el("li", null, el("p", null, "Add this account to it. On a phone, ", el("a", { href: s.link, text: "open it in your app" }), ". Otherwise scan this with your phone, or type the key in."), picture, el("p", null, "Key: ", el("code", { class: "setup-key", text: s.key.match(/.{1,4}/g).join(" ") }))),
+          el("li", null, el("p", null, "Add this account to it. On a phone, ", el("a", { href: s.link, text: "open it in your app" }), ". Otherwise scan this with your phone, or type the key in."), picture, el("p", null, "Key: ", el("code", { class: "setup-key", text: s.key.match(/.{1,4}/g).join(" ") })), el("p", { class: "hint", text: "Keep the key somewhere safe too, for example on paper in a locked drawer. If you lose your phone, it gets your codes back." })),
           el(
             "li",
             null,
-            formOf({ class: "account" }, [codeField(), out, el("div", { class: "actions" }, el("button", { type: "submit", class: "primary", text: "Turn it on" }), button("Not now", first, { class: "link" }))], "Checking…", async (f) => {
-              await team.finishSecond(s.session, f.code.value);
-              toast("Two-step sign-in is on.");
-              drawAgain();
+            formOf({ class: "account" }, [codeField(), el("p", { class: "hint", text: "Google then emails you that it's on. If it was you, delete that email, because its link turns it off again." }), out, el("div", { class: "actions" }, el("button", { type: "submit", class: "primary", text: "Turn it on" }), button("Not now", first, { class: "link" }))], "Checking…", async (f) => {
+              // Google may want to see both steps once more before it counts this sign-in as one with two.
+              if (!(await team.finishSecond(s.session, f.code.value))) await prove("Two-step sign-in is on. To go on here, type your password, and then the next code from your app.");
+              settled();
             }, out)
           )
         )
@@ -775,6 +829,7 @@
     const me = team.who();
     const on = team.on();
     const lead = me.role === "lead";
+    const starting = view() === "start";
     const out = say();
     const leaving = async (btn, fn, doing) => {
       await work(btn, doing, fn, out);
@@ -801,17 +856,17 @@
         formOf({ class: "account", id: "team-password" }, [passwordField("New password", true), passwordHint(), el("div", { class: "actions" }, el("button", { type: "submit", text: "Change password" }))], "Changing…", async (f) => {
           await team.changePassword(f.password.value);
           f.password.value = "";
-          flash(out, "Your password was changed.");
+          toast("Your password was changed.");
         }, out)
       ),
       me.second
         ? details(
             "Turn off two-step sign-in",
-            el("p", { text: me.mustSecond && lead ? "Your pantry requires it for coordinators, so you couldn't manage people until it's on again." : "Your password alone would be enough to sign in." }),
-            el("div", { class: "actions" }, button("Turn it off", (btn) => armed(btn, "Press again to turn it off") && work(btn, "Turning off…", async () => (await team.dropSecond(), toast("Two-step sign-in is off."), drawAgain()), out)))
+            el("p", { text: lead || starting ? "Coordinators need it, so you couldn't invite or remove people until it's on again. To move it to a new phone, turn it off and set it up again with that phone." : "Your password alone would be enough to sign in." }),
+            el("div", { class: "actions" }, button("Turn it off", (btn) => armed(btn, "Press again to turn it off") && work(btn, "Turning off…", async () => (await team.dropSecond(), toast("Two-step sign-in is off."), startOver()), out)))
           )
-        : on && lead
-          ? null // it has its own box, higher up
+        : lead || starting
+          ? null // it is asked for higher up
           : details("Two-step sign-in", el("p", { text: "Asks for a code from your phone as well as your password." }), secondStep()),
       el(
         "details",
@@ -856,7 +911,7 @@
     if (v === "invited" && !drawn.startsWith("invited")) creating = true;
     if (!["signin", "invited", "link", "mail"].includes(v)) creating = false;
     if (v !== "reset") sent = null;
-    const key = [v, v === "mail" ? [mail.mode, mail.loading] : "", w ? [w.role, w.second, w.mustSecond, w.over] : "", ["signin", "invited"].includes(v) ? creating : ""].join();
+    const key = [v, v === "mail" ? [mail.mode, mail.loading] : "", w ? [w.role, w.second, w.over] : "", ["signin", "invited"].includes(v) ? creating : ""].join();
     if (key === drawn && $("#team-body").childNodes.length) return drawNow();
     const moved = drawn && drawn.split(",")[0] !== v;
     drawn = key;
@@ -873,7 +928,13 @@
     }
     return undefined;
   }
-  const drawAgain = () => ((drawn = ""), draw());
+  /** Something about this person changed what the screen offers. Whoever uses a keyboard or a screen reader goes on from the top. */
+  function startOver() {
+    drawn = "";
+    draw();
+    root.scrollTo(0, 0);
+    $("#team-h").focus({ preventScroll: true });
+  }
 
   function ago(ms) {
     const min = Math.floor((Date.now() - ms) / MINUTE);
@@ -892,7 +953,7 @@
       case "signed-out":
         return { short: "Sign in", long: s.message, tone: "error" };
       case "update":
-        return { short: "Reload", long: s.message, tone: "error", reload: true };
+        return { short: "Reload", long: `${s.message} ${waiting}`, tone: "error", reload: true };
       case "full":
       case "problem":
         return { short: "Not syncing", long: `${s.message} ${waiting}`, tone: "error" };

@@ -34,7 +34,8 @@ function check(change = "") {
       } else if (url.includes("identitytoolkit.googleapis.com/v1/projects?")) {
         const domains = [site, page].map((a) => new URL(a).host);
         body = JSON.stringify({ projectId: "1", authorizedDomains: ${change === "domain" ? '[...domains, "localhost"]' : "domains"} });
-      }
+      } else if (url.startsWith("https://github.com/")) status = ${change === "link" ? 'url.endsWith("SECURITY_DESIGN.md") ? 404 : 200' : change === "busy" ? 429 : 200};
+      else throw new Error("nobody should ask for " + url);
       return new Response(body, { status, headers: sent });
     };`;
   const r = spawnSync(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(fake)}`, join(__dirname, "../scripts/check-live.mjs")], { encoding: "utf8", timeout: 30000 });
@@ -46,6 +47,12 @@ test("a site that matches the code passes the daily check", () => {
   assert.deepEqual(r.failed, [], r.err);
   assert.equal(r.status, 0, r.err);
   assert.match(r.out, /All good at https:\/\/foodpantrytracker\.web\.app\//);
+});
+
+test("a busy moment at GitHub isn't called a broken link", () => {
+  const r = check("busy");
+  assert.deepEqual(r.failed, [], r.err);
+  assert.match(r.out, /couldn't look at 4 of the page's links to GitHub/);
 });
 
 test("the daily check notices anything that isn't as it should be", () => {
@@ -62,6 +69,7 @@ test("the daily check notices anything that isn't as it should be", () => {
     ["key", /^the site's key doesn't work for another site/],
     ["page", /^the site's key works on Google's page for links in emails/],
     ["domain", /^links in emails can only lead to this site/],
+    ["link", /^the page links to something that isn't there: https:\/\/github\.com\/amendrinos\/pantry-inventory-tracker\/blob\/main\/docs\/SECURITY_DESIGN\.md$/],
   ]) {
     const r = check(change);
     assert.equal(r.status, 1, change);

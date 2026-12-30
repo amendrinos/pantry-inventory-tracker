@@ -48,6 +48,15 @@ function phone(name, clock) {
     return r.errors;
   };
   me.item = (n) => me.data.items.find((i) => i.name === n);
+  const holds = (work) => (name, dates, more) => {
+    const r = G[work](me.data.items, { itemId: me.item(name).id, dates, why: "Recalled", ...more }, NOW);
+    assert.deepEqual(r.errors, []);
+    return me.save({ ...me.data, items: r.items, transactions: [...me.data.transactions, ...r.transactions] });
+  };
+  me.hold = holds("setHold");
+  me.free = holds("endHold");
+  /** What the Undo button does right after a save. */
+  me.take = (before) => me.send(Y.inverse(before, me.data, me.doc));
   return me;
 }
 const view = (d) => ({
@@ -330,6 +339,98 @@ test("label numbers and the weeks to plan for reach every phone, and can be take
   assert.equal(a.data.items[0].quantity, 5);
 });
 
+const JAN = "2027-01-10";
+const JUN = "2027-06-01";
+const usable = (p, name) => L.usableQuantity(p.item(name), NOW);
+const heldDates = (p, name) => (p.item(name).holds || []).map((h) => h.expires);
+
+test("food put on hold on one phone can't be handed out on any other, and everyone sees who did it", () => {
+  const { a, b, swap } = pair();
+  a.hold("Rice", [JAN], { note: "FDA notice" });
+  swap();
+  assert.equal(usable(b, "Rice"), 5);
+  assert.deepEqual(b.item("Rice").holds, [{ expires: JAN, why: "Recalled", note: "FDA notice", since: "2026-12-23" }]);
+  const t = b.data.transactions.at(-1);
+  assert.deepEqual([t.type, t.held, t.by, t.lots], ["hold", 7, "account-aaaaaa", [{ expires: JAN, delta: 0 }]]);
+  b.free("Rice", [JAN], { note: "Other lot number" });
+  swap();
+  assert.equal(usable(a, "Rice"), 12);
+  // These phones write everything down at the same moment, so the order of the two is up to chance.
+  assert.deepEqual(a.data.transactions.map((x) => [x.type, x.by]).sort(), [["hold", "account-aaaaaa"], ["release", "account-bbbbbb"]]);
+  assert.deepEqual([a.other(), b.other()], [[], []]);
+});
+
+test("two people putting different dates on hold at the same moment both get their way", () => {
+  const { a, b, swap } = pair();
+  a.hold("Rice", [JAN]);
+  b.hold("Rice", [JUN], { why: "Other" });
+  swap();
+  assert.deepEqual(heldDates(a, "Rice"), [JAN, JUN]);
+  assert.equal(usable(a, "Rice"), 0);
+});
+
+test("a change from a phone that doesn't know about a hold yet can't lift it", () => {
+  const { a, b, swap } = pair();
+  a.hold("Rice", [JAN]);
+  b.save({ ...b.data, items: b.data.items.map((i) => (i.id === "rice" ? { ...i, name: "Brown rice", par: 40 } : i)) });
+  b.visit([{ itemId: "rice", quantity: 3 }]);
+  b.batch("receive", [{ itemId: "rice", quantity: 6, expires: JAN }]);
+  b.batch("adjust", [{ itemId: "corn", quantity: 4 }]);
+  swap();
+  assert.deepEqual(heldDates(b, "Brown rice"), [JAN]);
+  assert.equal(b.item("Brown rice").quantity, 15);
+  assert.equal(usable(b, "Brown rice"), 5, "what came in with that date is on hold as well");
+});
+
+test("taking back a hold right away, or taking food off hold, reaches every phone and is explained", () => {
+  const { a, b, swap } = pair();
+  const before = a.data;
+  a.hold("Rice", [JAN, JUN]);
+  swap();
+  a.take(before);
+  swap();
+  assert.deepEqual(heldDates(b, "Rice"), []);
+  assert.deepEqual(b.data.transactions, []);
+  assert.deepEqual(Y.trail(b.doc).undone.map((u) => [u.entry.type, u.by]), [["hold", "account-aaaaaa"], ["hold", "account-aaaaaa"]]);
+  a.hold("Rice", [JAN]);
+  const on = a.data;
+  a.free("Rice", [JAN]);
+  a.take(on);
+  swap();
+  assert.deepEqual(heldDates(b, "Rice"), [JAN]);
+  assert.deepEqual([a.other(), b.other()], [[], []]);
+});
+
+test("an altered copy of the app that takes food off hold without an entry is named for it", () => {
+  const { a, b, swap } = pair();
+  a.hold("Rice", [JAN, JUN]);
+  swap();
+  b.send({ items: { rice: { hold: { [JAN]: null } } } });
+  swap();
+  assert.deepEqual(a.other(), ["bbbbbb: Rice release"]);
+  assert.deepEqual(Y.trail(a.doc).other[0].items, [{ id: "rice", name: "Rice", unit: "units", kind: "release", quantity: undefined, dates: [JAN] }]);
+  // An entry about another item, or another date, doesn't cover for it.
+  b.free("Rice", [JUN]);
+  b.hold("Rice", [JAN, JUN]);
+  const r = G.endHold(b.data.items, { itemId: "rice", dates: [JUN] }, NOW);
+  b.send({ items: { rice: { hold: { [JAN]: null, [JUN]: null } } }, tx: r.transactions });
+  swap();
+  assert.deepEqual(Y.trail(a.doc).other[0].items.map((i) => i.dates), [[JAN]]);
+});
+
+test("cans handed out twice are never taken from what is on hold", () => {
+  const { a, b, swap } = pair();
+  a.hold("Rice", [JAN]);
+  swap();
+  a.visit([{ itemId: "rice", quantity: 4 }]);
+  b.visit([{ itemId: "rice", quantity: 4 }]);
+  swap();
+  assert.deepEqual(a.item("Rice").lots, [{ expires: JAN, quantity: 7 }]);
+  a.batch("receive", [{ itemId: "rice", quantity: 10, expires: "2027-09-01" }]);
+  swap();
+  assert.equal(usable(b, "Rice"), 10, "what was counted in the new delivery is what is there");
+});
+
 test("a removed item stays removed, unless the removal is undone", () => {
   const { a, b, swap } = pair();
   const before = a.data;
@@ -390,6 +491,7 @@ test("a whole inventory survives being shared in pieces", () => {
 test("hundreds of random changes on three phones, delivered late, twice and out of order, end up the same", () => {
   let seed = 7;
   const rand = (n) => ((seed = (seed * 48271) % 2147483647) % n);
+  let heldOnes = 0;
   for (let round = 0; round < 25; round++) {
     let ms = T0;
     const phones = ["aaaaaa", "bbbbbb", "cccccc"].map((n) => phone(n, () => (ms += rand(3) * 500)));
@@ -397,10 +499,10 @@ test("hundreds of random changes on three phones, delivered late, twice and out 
       const p = phones[rand(3)];
       const item = p.data.items[rand(Math.max(1, p.data.items.length))];
       const before = p.data;
-      const kind = rand(9);
+      const kind = rand(11);
       if (!item || kind === 0) p.save({ ...before, items: [...before.items, L.normalizeItem({ name: `Food ${step}`, quantity: rand(20) }).item] });
       else if (kind === 1) p.batch("receive", [{ itemId: item.id, quantity: 1 + rand(9), expires: ["", "2027-02-01", "2027-08-01"][rand(3)] }]);
-      else if (kind <= 3 && item.quantity > 0) p.visit([{ itemId: item.id, quantity: 1 + rand(item.quantity) }]);
+      else if (kind <= 3 && L.usableQuantity(item, NOW) > 0) p.visit([{ itemId: item.id, quantity: 1 + rand(L.usableQuantity(item, NOW)) }]);
       else if (kind === 4) p.batch("adjust", [{ itemId: item.id, quantity: rand(15) }]);
       else if (kind === 5) p.save({ ...before, items: before.items.map((i) => (i.id === item.id ? { ...i, par: rand(50) } : i)) });
       else if (kind === 6 && before.transactions.length) {
@@ -409,6 +511,11 @@ test("hundreds of random changes on three phones, delivered late, twice and out 
       }
       else if (kind === 7 && rand(4) === 0) p.save({ ...before, items: before.items.filter((i) => i.id !== item.id) });
       else if (kind === 8) p.save({ ...before, bags: [{ id: `b${rand(3)}`, name: `Bag ${step}`, lines: [{ itemId: item.id, quantity: 1 }] }] });
+      else if (kind === 9 && item.lots.length) {
+        const free = item.lots.map((l) => l.expires).filter((d) => !L.holdOf(item, d));
+        if (free.length) p.hold(item.name, free.slice(0, 1 + rand(2)));
+        if (free.length && rand(4) === 0) p.take(before);
+      } else if (kind === 10 && item.holds) p.free(item.name, [item.holds[rand(item.holds.length)].expires]);
       if (rand(4) === 0) p.get(phones[rand(3)].sent.slice(-rand(8)));
     }
     const all = phones.flatMap((p) => p.sent);
@@ -421,7 +528,9 @@ test("hundreds of random changes on three phones, delivered late, twice and out 
     assert.deepEqual(Y.trail(phones[1].doc), Y.trail(phones[0].doc));
     assert.deepEqual(Y.trail(phones[2].doc), Y.trail(phones[0].doc));
     assert.ok(phones[0].data.items.every((i) => i.quantity >= 0));
+    heldOnes += phones[0].data.items.filter((i) => i.holds).length;
   }
+  assert.ok(heldOnes > 10, "holds were part of it");
 });
 
 test("saving on one phone shows exactly what the app worked out", () => {
@@ -434,7 +543,7 @@ test("saving on one phone shows exactly what the app worked out", () => {
 });
 
 test("malformed patches are refused or cleaned", () => {
-  for (const bad of [null, 1, {}, { v: 3, at: "x" }, { v: 1, at: "nope" }]) assert.equal(Y.cleanPatch(bad), null);
+  for (const bad of [null, 1, {}, { v: Y.PATCH_VERSION + 1, at: "x" }, { v: 1, at: "nope" }]) assert.equal(Y.cleanPatch(bad), null);
   const at = Y.nextStamp("", T0, "aaaaaa");
   const p = Y.cleanPatch({ v: 1, at, items: { x: { add: 1, set: { name: "Rice", evil: 1, quantity: 99 }, count: [["2027-01-01", 5], ["bad", 2], ["", -4], "x"], delta: "no" }, y: 5 }, tx: [{ type: "receive" }, { id: "t1", type: "receive", date: "2026-12-01", delta: -5 }], txDel: [1, "t9"], bags: { b: 7 }, settings: { pantryName: "Hope", lastBackupAt: "x" } });
   assert.deepEqual(p.items.x, { add: 1, set: { name: "Rice" }, count: [["2027-01-01", 5]], delta: [] });
@@ -444,6 +553,10 @@ test("malformed patches are refused or cleaned", () => {
   // One bad field doesn't take the good ones with it.
   const mixed = Y.cleanPatch({ v: 2, at, items: { x: { set: { name: "Rice", notes: { a: 1 }, nutrition: { sodium: 5, sugar: {} }, barcodes: ["12", {}] } } }, bags: { b: { name: {}, lines: [{ itemId: "x", quantity: 2, more: {} }, 7] } }, settings: { pantryName: "Hope", contactName: {} } });
   assert.deepEqual([mixed.items.x.set, mixed.bags.b, mixed.settings], [{ name: "Rice", nutrition: { sodium: 5 }, barcodes: ["12"] }, { name: "", lines: [{ itemId: "x", quantity: 2 }] }, { pantryName: "Hope" }]);
+  // Names that every JavaScript object already has can't be ids. Looking one up would find something else.
+  const [corn, hold] = [{ add: 1, set: { name: "Corn" } }, { type: "hold", date: "2026-12-01", delta: 0, held: 1, lots: [{ expires: "", delta: 0 }] }];
+  const taken = Y.cleanPatch(JSON.parse(`{"v":3,"at":"${at}","items":{"__proto__":${JSON.stringify(corn)},"constructor":${JSON.stringify(corn)}},"bags":{"toString":{"name":"Bag"}},"txDel":["valueOf","t9"],"txBack":["__proto__"],"tx":${JSON.stringify([{ ...hold, id: "constructor", itemId: "x" }, { ...hold, id: "t1", itemId: "constructor" }, { ...hold, id: "t2", itemId: "x" }])}}`));
+  assert.deepEqual([Object.keys(taken.items), taken.bags, taken.txDel, taken.txBack, taken.tx.map((t) => t.id)], [[], {}, ["t9"], [], ["t2"]]);
 });
 
 test("undo puts stock back as a difference, so what others logged meanwhile stays", () => {
@@ -485,6 +598,20 @@ test("who logged something comes from the storage service, not from the patch", 
   assert.deepEqual(Y.trail(past.doc).other.map((o) => [o.by, o.start, o.items.map((i) => i.name)]), [["uid-maria", true, ["Beans"]]]);
 });
 
+test("only real holds come in from outside", () => {
+  const at = Y.nextStamp("", T0, "aaaaaa");
+  const hold = { [JAN]: { why: "<img>", note: { a: 1 }, since: "soon", evil: 1 }, "2027-02-31": { why: "Recalled" }, "": { why: "Recalled", note: "y".repeat(900), since: JAN }, [JUN]: null, "2027-07-01": true, "2027-08-01": [1] };
+  const p = Y.cleanPatch({ v: Y.PATCH_VERSION, at, items: { x: { add: 1, set: { name: "Rice" }, count: [[JAN, 5]], hold } } });
+  assert.deepEqual(p.items.x.hold, { [JAN]: { why: "Other", note: "", since: "" }, "": { why: "Recalled", note: "y".repeat(200), since: JAN }, [JUN]: null });
+  const r = Y.apply(Y.emptyDoc(), [], [p]);
+  const doc = Y.cleanDoc(JSON.parse(JSON.stringify(r.doc)));
+  assert.deepEqual(JSON.parse(JSON.stringify(doc)), JSON.parse(JSON.stringify(r.doc)), "a saved record can be read back");
+  assert.deepEqual(Y.toData(doc, [], {}).items[0].holds.map((h) => h.expires), [JAN, ""]);
+  const broken = Y.cleanDoc({ items: { x: { add: at, h: { nope: { at, v: {} }, [JAN]: { at: "x", v: {} }, [JUN]: { at, v: "yes" } } } }, odd: { [at]: { by: "b", items: {}, freed: { x: "all", y: [JAN, 7, "soon"] } } } });
+  assert.deepEqual(broken.items.x.h, {});
+  assert.deepEqual(broken.odd[at].freed, { y: [JAN] });
+});
+
 test("no patch, however broken, can stop the app", () => {
   const evil = { toString: null, valueOf: null };
   const deep = JSON.parse(`${"[".repeat(3000)}${"]".repeat(3000)}`);
@@ -495,8 +622,8 @@ test("no patch, however broken, can stop the app", () => {
   for (const x of bads) {
     const set = Object.fromEntries(["name", "category", "unit", "par", "dateType", "location", "notes", "lbsPerUnit", "barcodes", "countedAt", "uncounted", "nutrition"].map((k) => [k, x]));
     const t = Object.fromEntries(["id", "date", "recordedAt", "itemId", "itemName", "category", "unit", "delta", "lbs", "source", "reason", "lots", "visitId", "groupId", "householdSize", "note", "by"].map((k) => [k, x]));
-    wires.push({ v: 2, at, items: { a: x, b: { add: x, set, count: x, delta: x }, c: { add: 1, set: { ...set, name: "Corn" }, count: [x, [x, x], ["", 1]] } }, who: x, start: x });
-    wires.push({ v: 2, at, tx: [x, { ...t, type: "receive" }, { ...t, type: x }, { ...t, type: "receive", id: "k", date: "2026-12-01", delta: 1 }], txDel: x, txBack: [x], bags: { b: x, c: { name: x, lines: x }, d: { name: "Bag", lines: [x, { itemId: x, quantity: x }] } } });
+    wires.push({ v: 2, at, items: { a: x, b: { add: x, set, count: x, delta: x }, c: { add: 1, set: { ...set, name: "Corn" }, count: [x, [x, x], ["", 1]], hold: x }, d: { add: 1, set: { name: "Peas" }, hold: { "": x, [JAN]: { why: x, note: x, since: x } } } }, who: x, start: x });
+    wires.push({ v: 2, at, tx: [x, { ...t, type: "receive" }, { ...t, type: x }, { ...t, type: "receive", id: "k", date: "2026-12-01", delta: 1 }, { ...t, type: "hold", id: "h", date: "2026-12-01", delta: 0, held: x, lots: [{ expires: "", delta: 0 }] }], txDel: x, txBack: [x], bags: { b: x, c: { name: x, lines: x }, d: { name: "Bag", lines: [x, { itemId: x, quantity: x }] } } });
     wires.push({ v: 2, at, settings: Object.fromEntries(["pantryName", "contactName", "contactInfo", "soonDays", "watchDays", "lowStockRatio", "coverWeeks", "__proto__"].map((k) => [k, x])) });
     wires.push({ v: x, at }, { v: 2, at: x }, x);
   }
@@ -515,6 +642,50 @@ test("no patch, however broken, can stop the app", () => {
   }
 });
 
+test("no run of odd changes can stop the app either, or make two phones disagree", () => {
+  // Each is fine alone, so this is about what they do together. Some use names that every JavaScript object already has.
+  const items = ["corn", "__proto__", "rice", "constructor", "corn", "toString"];
+  const dates = ["", JAN, JUN];
+  let seed = 11; // the same "random" changes every time
+  const pick = (list) => list[(seed = (seed * 48271) % 2147483647) % list.length];
+  const some = (counts, make) => Array.from({ length: pick(counts) }, make);
+  const keyed = (names, make) => Object.fromEntries([[pick(names), make()]]);
+  for (let run = 0; run < 1500; run++) {
+    const unused = ["t1", "t2", "__proto__", "t3", "constructor", "t4", "t5", "t6"];
+    const ids = [...unused];
+    const entry = () => {
+      const type = pick(["receive", "distribute", "hold", "release"]);
+      const delta = { receive: 3, distribute: -2 }[type] || 0;
+      return { id: unused.pop(), type, date: "2026-12-20", itemId: pick(items), itemName: "Corn", delta, held: 1, lots: [{ expires: pick(dates), delta }] };
+    };
+    let at = "";
+    const patches = some([2, 3, 4], () => {
+      at = Y.nextStamp(at, T0, pick(["aaaaaa", "bbbbbb"]));
+      const item = () => ({ add: pick([0, 1]), del: pick([0, 0, 1]), set: { name: "Corn" }, ...pick([{}, { count: [[pick(dates), 4]] }, { delta: [[pick(dates), pick([-2, 3])]] }]), hold: keyed(dates, () => pick([null, { why: "Recalled" }])) });
+      const raw = { v: Y.PATCH_VERSION, at, items: pick([{}, keyed(items, item)]), tx: some([0, 1, 2], entry), txDel: some([0, 1], () => pick(ids)), txBack: some([0, 0, 1], () => pick(ids)), bags: keyed(items, () => pick([null, { name: "Bag", lines: [{ itemId: pick(items), quantity: 1 }] }])) };
+      return Y.cleanPatch(JSON.parse(JSON.stringify(raw)), "ben", T0);
+    });
+    const play = (batches) => {
+      let out = { doc: Y.emptyDoc(), transactions: [] };
+      for (const b of batches) out = Y.apply(out.doc, out.transactions, b);
+      const doc = Y.cleanDoc(JSON.parse(JSON.stringify(out.doc)));
+      assert.deepEqual(Y.trail(doc), Y.trail(out.doc), "a saved record says the same");
+      return Y.toData(doc, out.transactions, S.emptyData().settings);
+    };
+    const data = play(patches.map((p) => [p]));
+    assert.deepEqual(play([patches]), data, "all at once");
+    assert.deepEqual(play(patches.map((p) => [p]).reverse()), data, "in another order");
+    assert.deepEqual(S.normalizeData(JSON.parse(JSON.stringify(data))).data.items, data.items, "what is saved can be read back");
+  }
+});
+
+test("a record saved by 4.0.1, which still took such names as ids, can't stop the app", () => {
+  const at = Y.nextStamp("", T0, "aaaaaa");
+  const doc = Y.cleanDoc(JSON.parse(`{"items":{"constructor":{"add":"${at}"},"corn":{"add":"${at}"}},"bags":{"toString":{"at":"${at}","v":null}},"gone":{"valueOf":{"del":"${at}"}},"odd":{"${at}":{"by":"ben","items":{"toString":{"count":4}},"freed":{"constructor":["${JAN}"]}}}}`));
+  assert.deepEqual(Y.trail(doc), { undone: [], other: [] });
+  assert.deepEqual([doc.items, doc.bags, doc.gone].map((o) => Object.keys(o)), [["corn"], [], []]);
+});
+
 test("a stamp from a broken clock is refused everywhere, and never made here", () => {
   assert.equal(Y.cleanPatch({ v: 1, at: "zzzzzzzzz-000-aaaaaa", items: {} }), null);
   // Clocks differ a little. More than that is refused, and so is a change that nobody knows the arrival time of.
@@ -530,9 +701,10 @@ test("a stamp from a broken clock is refused everywhere, and never made here", (
 test("changes from the last version of the app still count, and from the next one they are left alone", () => {
   const a = phone("aaaaaa", () => T0);
   const wire = a.save({ ...a.data, settings: { ...a.data.settings, coverWeeks: 6 } });
-  assert.equal(wire.v, 2);
+  assert.equal(wire.v, 3);
   assert.equal(Y.cleanPatch({ ...wire, v: 1 }).settings.coverWeeks, 6, "changes saved by 2.2.0 still count");
-  assert.equal(Y.cleanPatch({ ...wire, v: 3 }), null);
+  assert.equal(Y.cleanPatch({ ...wire, v: 2 }).settings.coverWeeks, 6, "and those saved by 4.0.1");
+  assert.equal(Y.cleanPatch({ ...wire, v: 4 }), null);
   assert.equal(Y.cleanPatch({ ...wire, v: 0 }), null);
   // Everyone is asked to update when the number on the outside of a change goes up, so only the access rules may do that.
   const rules = readFileSync(join(__dirname, "../firestore.rules"), "utf8");

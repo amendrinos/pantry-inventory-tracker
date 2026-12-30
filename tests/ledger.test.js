@@ -36,6 +36,7 @@ test("receive accepts a weighed total that overrides lbsPerUnit", () => {
 test("discard can't remove more than on hand, and records a reason", () => {
   const bad = G.recordMovement(items(), { type: "discard", itemId: "tuna", quantity: 6 }, NOW);
   assert.match(bad.errors[0], /only 5 cans on hand/);
+  assert.match(G.recordMovement([{ id: "one", name: "Corn", unit: "cans", quantity: 1 }], { type: "discard", itemId: "one", quantity: 2 }, NOW).errors[0], /only 1 can on hand/);
   const ok = G.recordMovement(items(), { type: "discard", itemId: "formula", quantity: 3, reason: "Past use-by date" }, NOW);
   assert.deepEqual(ok.errors, []);
   assert.equal(ok.items.find((i) => i.id === "formula").quantity, 0);
@@ -153,6 +154,16 @@ test("buildActivityReport totals a date range", () => {
   assert.deepEqual(all.adjustments, { count: 1, net: -1 });
   assert.deepEqual(all.weekly.map((w) => [w.week, w.visits]), [["2027-01-04", 2]]);
 
+  const soap = { ...txs.find((t) => t.type === "distribute"), itemId: "soap", category: "Hygiene & household", delta: -4, lbs: 6 };
+  const mixed = G.buildActivityReport([...txs, soap]).distributed;
+  assert.deepEqual([mixed.lbs, mixed.foodLbs], [12.63, 6.63], "nobody eats soap, so it can't count as meals");
+  // Baby food and diapers share a category.
+  for (const [itemName, food] of [["Diapers size 4", false], ["Baby wipes", false], ["Pull-ups", false], ["Infant formula", true], ["Baby cereal", true]]) {
+    const baby = G.buildActivityReport([{ ...soap, category: "Baby & infant", itemName }]).distributed;
+    assert.equal(baby.foodLbs, food ? 6 : 0, itemName);
+    assert.equal(L.isFood({ category: "Baby & infant", name: itemName }), food, itemName);
+  }
+
   const range = G.buildActivityReport(txs, { from: "2027-01-04", to: "2027-01-08" });
   assert.equal(range.received.quantity, 8);
   assert.equal(range.distributed.visits, 1);
@@ -166,6 +177,16 @@ test("transactionsToCSV filters by range, labels types and escapes formulas", ()
   assert.match(csv, /2027-01-09,Received,Rice/);
   assert.match(csv, /'=cmd\(\)/);
   assert.equal(G.transactionsToCSV([r.transaction], { from: "2027-01-10" }).trim().split("\n").length, 1);
+});
+
+test("a file of the history says which package dates came in or went out, so a recalled one can be followed", () => {
+  const stock = items().map((i) => (i.id === "rice" ? L.withLots(i, [{ expires: "2027-02-01", quantity: 2 }, { expires: "", quantity: 9 }]) : i));
+  const visit = G.recordVisit(stock, { lines: [{ itemId: "rice", quantity: 3 }], date: "2027-01-09" }, NOW);
+  const more = G.recordMovement(stock, { type: "receive", itemId: "rice", quantity: 6, expires: "2027-03-01", date: "2027-01-09" }, NOW);
+  const old = { ...more.transaction, id: "old", lots: [] };
+  const [head, ...rows] = L.parseCSV(G.transactionsToCSV([...visit.transactions, more.transaction, old]));
+  const dates = rows.map((r) => r[head.indexOf("packageDates")]);
+  assert.deepEqual(dates, ["2027-02-01: 2; no date: 1", "2027-03-01: 6", ""]);
 });
 
 test("normalizeTransaction rejects malformed history entries", () => {

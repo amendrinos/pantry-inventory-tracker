@@ -42,6 +42,8 @@
 
   const fmtNum = (n) => Number(n).toLocaleString(undefined, { maximumFractionDigits: 2 });
   const plural = (n, one, many) => `${fmtNum(n)} ${n === 1 ? one : many || one + "s"}`;
+  /** An amount of an item, in its own unit: "1 can", "12 cans". */
+  const amount = (n, unit) => `${fmtNum(n)} ${root.PantryLogic.unitFor(n, unit)}`;
   /** "Jan 7, 2027" from "2027-01-07". */
   function fmtDate(dateStr) {
     const d = root.PantryLogic.parseDate(dateStr);
@@ -126,6 +128,9 @@
     );
     box.dataset.tone = tone || "ok";
     box.hidden = false;
+    // Nothing outside an open window can be pressed or is read out, so the message goes inside it.
+    const inside = [...document.querySelectorAll("dialog[open]")].at(-1) || document.body;
+    if (box.parentNode !== inside) inside.append(box);
     toastAt = Date.now();
     box.onpointerenter = box.onfocusin = () => clearTimeout(toastTimer);
     box.onpointerleave = box.onfocusout = wait;
@@ -134,18 +139,24 @@
 
   /** Two-press confirm without a blocking dialog, for things Undo can't cover. True on the second press. */
   function armed(btn, confirmText) {
+    const show = (text, name) => {
+      btn.textContent = text;
+      if (name) btn.setAttribute("aria-label", name); // what a screen reader says instead of the words on it
+    };
     const reset = () => {
       btn.dataset.armed = "";
-      btn.textContent = btn.dataset.label;
+      show(btn.dataset.label, btn.dataset.name);
     };
     if (btn.dataset.armed === "1") {
       reset();
       return true;
     }
+    const name = btn.getAttribute("aria-label") || "";
     btn.dataset.label = btn.textContent;
+    btn.dataset.name = name;
     btn.dataset.armed = "1";
-    btn.textContent = confirmText;
-    announce(`Press again to confirm: ${btn.dataset.label}.`);
+    show(confirmText, name && `${confirmText}: ${name}`);
+    announce(`Press again to confirm: ${name || btn.dataset.label}.`);
     setTimeout(() => btn.dataset.armed === "1" && reset(), 6000);
     return false;
   }
@@ -158,6 +169,25 @@
       URL.revokeObjectURL(a.href);
       a.remove();
     }, 1000);
+  }
+
+  let fields = 0;
+  /** A password box that can be shown, because long passwords are hard to type blind. */
+  function passwordField(label, isNew) {
+    const id = `pw-${++fields}`;
+    const input = el("input", { id, name: "password", type: "password", maxlength: "200", autocomplete: isNew ? "new-password" : "current-password", autocapitalize: "none", spellcheck: "false", required: true });
+    const show = el("button", {
+      type: "button",
+      text: "Show",
+      "aria-label": "Show password",
+      onclick: () => {
+        const hidden = input.type === "password";
+        input.type = hidden ? "text" : "password";
+        show.textContent = hidden ? "Hide" : "Show";
+        show.setAttribute("aria-label", hidden ? "Hide password" : "Show password");
+      },
+    });
+    return el("div", { class: "field" }, el("label", { for: id, text: label }), el("div", { class: "withbtn" }, input, show));
   }
 
   // The only scripts that may be added once the page has opened. Browsers with
@@ -191,8 +221,10 @@
 
   /** Open a <dialog>. The browser keeps focus inside it and gives focus back on close. */
   function openDialog(dlg) {
-    if (!dlg.open) dlg.showModal();
+    if (dlg.open) return;
+    dlg.addEventListener("close", () => dlg.contains($("#toast")) && document.body.append($("#toast")), { once: true });
+    dlg.showModal();
   }
 
-  root.PantryUI = { $, el, fill, svg, icon, fmtNum, plural, fmtDate, flash, announce, showBanner, toast, clearToast, armed, download, openDialog, stepper, scriptUrl, loadScript };
+  root.PantryUI = { $, el, fill, svg, icon, fmtNum, plural, amount, fmtDate, flash, announce, showBanner, toast, clearToast, armed, download, openDialog, passwordField, stepper, scriptUrl, loadScript };
 })(window);

@@ -18,7 +18,8 @@
   const APP_ID = "pantry-inventory-tracker";
   // Version 3 lets an item hold several package dates and adds standard bags.
   // Version 2 data is upgraded as it is read. The storage key keeps its name.
-  const SCHEMA_VERSION = 3;
+  // Version 4 lets food be on hold. An app that doesn't know that would hand it out, so it must refuse the data.
+  const SCHEMA_VERSION = 4;
   const KEY = "pantry.data.v2";
   const DRAFT_KEY = "pantry.draft.v1"; // an unfinished list on the Log screen
   const SETUP_KEY = "pantry.setup.v1"; // answers to the setup questionnaire
@@ -77,7 +78,7 @@
       const lines = (Array.isArray(r.lines) ? r.lines.slice(0, MAX_BAG_LINES) : [])
         .map((l) => ({ itemId: String(l?.itemId ?? ""), quantity: L.round2(Number(l?.quantity)) }))
         .filter((l) => known.has(l.itemId) && l.quantity > 0 && l.quantity <= 1e6);
-      if (name && lines.length) bags.push({ id: String(r.id ?? "").slice(0, 40) || "b" + L.makeId().slice(1), name, lines });
+      if (name && lines.length) bags.push({ id: L.cleanId(r.id) || "b" + L.makeId().slice(1), name, lines });
     }
     return bags;
   }
@@ -280,36 +281,56 @@
     return { load, save, peek, loadDraft, saveDraft, loadSetup, saveSetup, loadTeam, saveTeam, dropOldTeam, KEY };
   }
 
-  function makeBackup(data, now) {
+  // ---------- backup files ----------
+  const outside = (now) => ({ app: APP_ID, schemaVersion: SCHEMA_VERSION, exportedAt: (now || new Date()).toISOString() });
+  const inside = (data) => ({ items: data.items, transactions: data.transactions, bags: data.bags, settings: data.settings });
+  /** A backup that anyone who has the file can read. */
+  const makeBackup = (data, now) => JSON.stringify({ ...outside(now), ...inside(data) }, null, 2);
+  /**
+   * A backup that only opens with a password. The outside says what the file is and when it was made, and carries
+   * the version, so that an app from before this doesn't take it for an empty inventory. `home` is the site's address.
+   */
+  async function lockBackup(vault, data, now, password, home) {
+    const label = outside(now);
     return JSON.stringify(
       {
-        app: APP_ID,
-        schemaVersion: SCHEMA_VERSION,
-        exportedAt: (now || new Date()).toISOString(),
-        items: data.items,
-        transactions: data.transactions,
-        bags: data.bags,
-        settings: data.settings,
+        ...label,
+        about: `A locked backup from Pantry Inventory Tracker. To open it, choose Restore a backup at ${home}#settings and type its password. Nobody can open it without that.`,
+        locked: 1,
+        ...(await vault.lockFile(password, label.exportedAt, { ...label, ...inside(data) })),
       },
       null,
       2
     );
   }
 
-  /** Parse a backup file's text. Returns { data, warnings, error }. */
+  const DAMAGED = "That backup is damaged. Try another copy of it.";
+  const noBackup = (error) => ({ data: null, warnings: [], error });
+  /** Parse a backup file's text: { data, warnings, error }. If it takes a password there is `locked`, for openBackup(), and no data yet. */
   function readBackup(text) {
-    if (typeof text !== "string" || text.length > MAX_BACKUP_BYTES) {
-      return { data: null, warnings: [], error: "That file is too large to be a backup from this app." };
-    }
+    if (typeof text !== "string" || text.length > MAX_BACKUP_BYTES) return noBackup("That file is too large to be a backup from this app.");
     const raw = parseJSON(text);
-    if (!raw || typeof raw !== "object" || raw.app !== APP_ID) {
-      return { data: null, warnings: [], error: "That file isn't a backup from this app." };
+    if (!raw || typeof raw !== "object" || raw.app !== APP_ID) return noBackup("That file isn't a backup from this app.");
+    if (Number(raw.schemaVersion) > SCHEMA_VERSION || Number(raw.locked) > 1) return noBackup("That backup is from a newer version of the app. Update the app first.");
+    if (!raw.locked) {
+      try {
+        return { ...normalizeData(raw), error: "" };
+      } catch {
+        return noBackup(DAMAGED);
+      }
     }
-    if (Number(raw.schemaVersion) > SCHEMA_VERSION) {
-      return { data: null, warnings: [], error: "That backup is from a newer version of the app. Update the app first." };
+    const whole = /^[\w-]{22}$/.test(raw.salt) && /^[\w-]{40,}$/.test(raw.box) && /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(raw.exportedAt);
+    return whole ? { ...noBackup(""), locked: { at: raw.exportedAt, salt: raw.salt, box: raw.box } } : noBackup(DAMAGED);
+  }
+  /** Open a locked backup: { data, warnings, error }. */
+  async function openBackup(vault, locked, password) {
+    let raw;
+    try {
+      raw = await vault.openFile(password, locked.at, locked);
+    } catch {
+      return noBackup("That password doesn't open this file. If you're sure it's right, the file was changed or damaged.");
     }
-    const { data, warnings } = normalizeData(raw);
-    return { data, warnings, error: "" };
+    return raw?.locked ? noBackup(DAMAGED) : readBackup(JSON.stringify(raw));
   }
 
   return {
@@ -331,6 +352,8 @@
     emptyData,
     createStore,
     makeBackup,
+    lockBackup,
     readBackup,
+    openBackup,
   };
 });

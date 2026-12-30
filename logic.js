@@ -34,6 +34,11 @@
     "Other",
   ];
 
+  // Baby food and these share a category.
+  const NOT_FOOD = /\b(diapers?|napp(y|ies)|wipes|pull-?ups)\b/i;
+  /** Whether an item, or an entry about one, is something to eat. Only food counts as meals. */
+  const isFood = (x) => x.category !== "Hygiene & household" && !NOT_FOOD.test(x.name || x.itemName || "");
+
   // Column order for CSV import/export.
   const CSV_COLUMNS = [
     "id",
@@ -48,6 +53,7 @@
     "notes",
     "lbsPerUnit",
     "barcodes",
+    "onHold",
   ];
 
   const DEFAULT_SETTINGS = {
@@ -163,18 +169,96 @@
     return { taken, rest, left };
   }
 
+  // ---------- food that can't be handed out ----------
+
   /** Past a use-by date: must not be handed out. */
   function lotExpired(item, lot, today) {
     const days = daysUntil(lot.expires, today);
     return item.dateType === "use-by" && days !== null && days < 0;
   }
 
-  /** How many can still be handed out (everything except lots past a use-by date). */
+  // Why food can be on hold. The first is what a recall notice asks for.
+  const HOLD_REASONS = ["Recalled", "May be spoiled or damaged", "Other"];
+  const MAX_HOLD_NOTE = 200;
+
+  /**
+   * The package dates of an item that are on hold, as [{ expires, why, note, since }], one for each date.
+   * A hold belongs to the date and not to the packages, so more food with that date is on hold as well,
+   * and it lasts until someone ends it, even if there is none left.
+   */
+  function cleanHolds(raw) {
+    const byDate = new Map();
+    for (const h of Array.isArray(raw) ? raw.slice(0, 400) : []) {
+      if (!h || typeof h !== "object") continue;
+      const expires = String(h.expires ?? "").trim();
+      if ((expires && !parseDate(expires)) || byDate.has(expires)) continue;
+      byDate.set(expires, {
+        expires,
+        why: HOLD_REASONS.includes(h.why) ? h.why : "Other",
+        note: String(h.note ?? "").trim().slice(0, MAX_HOLD_NOTE),
+        since: parseDate(h.since) ? String(h.since).trim() : "",
+      });
+    }
+    return [...byDate.values()].sort((a, b) => (a.expires && b.expires ? a.expires.localeCompare(b.expires) : a.expires ? -1 : 1));
+  }
+
+  /** A copy of the item with these holds. An item without any has no list at all. */
+  function withHolds(item, holds) {
+    const { holds: before, ...rest } = item;
+    const clean = cleanHolds(holds);
+    return clean.length ? { ...rest, holds: clean } : before ? rest : item;
+  }
+
+  /** Why food is on hold, as the start of a sentence: "Recalled, lot 4412", or "" when nothing was filled in. */
+  const holdReason = (hold) => [hold.why === "Other" ? "" : hold.why, (hold.note || "").replace(/[.\s]+$/, "")].filter(Boolean).join(", ");
+
+  /** The hold on a package date ("" for food without one), or null. */
+  function holdOf(item, expires) {
+    return item.holds?.find((h) => h.expires === (expires || "")) || null;
+  }
+
+  /** Whether food from this lot may be handed out. Everything that offers or counts on food asks this. */
+  function canHandOut(item, lot, today) {
+    return !lotExpired(item, lot, today) && !holdOf(item, lot.expires);
+  }
+
+  /** How many can be handed out: everything except what is on hold or past a use-by date. */
   function usableQuantity(item, today) {
-    return round2(lotsOf(item).reduce((n, l) => n + (lotExpired(item, l, today) ? 0 : l.quantity), 0));
+    return round2(lotsOf(item).reduce((n, l) => n + (canHandOut(item, l, today) ? l.quantity : 0), 0));
+  }
+
+  /** What is there but can't be handed out, as { hold, expired }. Food that is both counts as on hold. */
+  function heldBack(item, today) {
+    const out = { hold: 0, expired: 0 };
+    for (const l of lotsOf(item)) {
+      const why = holdOf(item, l.expires) ? "hold" : lotExpired(item, l, today) ? "expired" : "";
+      if (why) out[why] = round2(out[why] + l.quantity);
+    }
+    return out;
+  }
+
+  /** Why fewer can be handed out than there are, such as "4 more are on hold.", or "". */
+  function whyFewer(item, today) {
+    const { hold, expired } = heldBack(item, today);
+    const say = (n, one, many) => (n ? [`${n} more ${n === 1 ? `is ${one}` : `are ${many}`}`] : []);
+    const parts = [...say(hold, "on hold", "on hold"), ...say(expired, "past its use-by date", "past their use-by date")];
+    return parts.length ? `${parts.join(" and ")}.` : "";
   }
 
   // ---------- items ----------
+
+  // What pantries count in. A unit that isn't here is written the way it was typed.
+  const PLURALS = new Set(
+    ("bags bars blocks bottles boxes bricks bunches canisters cans cartons cases containers crates cups dozens gallons heads items jars jugs kits lbs loaves " +
+      "logs meals packages packets packs pairs pieces pouches pounds quarts rolls sacks servings sets sheets sleeves sticks trays tubes tubs units visits").split(" ")
+  );
+  /** The unit that goes with a number: "can" for 1, otherwise "cans". */
+  function unitFor(n, unit) {
+    const word = String(unit).match(/[a-z]+$/i)?.[0] || "";
+    if (n !== 1 || !PLURALS.has(word.toLowerCase())) return unit;
+    if (/loaves$/i.test(word)) return `${unit.slice(0, -3)}f`;
+    return unit.slice(0, /(x|ch)es$/i.test(word) ? -2 : -1);
+  }
 
   /**
    * One spelling per barcode. The same package can scan as a 12-digit UPC-A or
@@ -198,6 +282,14 @@
 
   function makeId() {
     return "i" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  }
+  /**
+   * An id from a file or another device, or "" if it can't be one. Names that every JavaScript object
+   * already has, such as "constructor", are refused: looking one up would find something else.
+   */
+  function cleanId(raw) {
+    const id = String(raw ?? "").slice(0, 40);
+    return id in Object.prototype ? "" : id;
   }
 
   /**
@@ -241,7 +333,7 @@
     const safeQty = Number.isFinite(quantity) ? Math.min(Math.max(0, quantity), 1e6) : 0;
     const lots = givenLots.length ? givenLots : cleanLots([{ expires, quantity: safeQty }]);
     const item = {
-      id: String(raw.id ?? "").trim().slice(0, 40) || makeId(),
+      id: cleanId(String(raw.id ?? "").trim()) || makeId(),
       name,
       category,
       quantity: safeQty,
@@ -261,6 +353,8 @@
     // Numbers from the Nutrition Facts label, only when someone has entered them.
     const nutrition = Nutrition.clean(raw.nutrition);
     if (nutrition) item.nutrition = nutrition;
+    const holds = cleanHolds(raw.holds);
+    if (holds.length) item.holds = holds;
     return { item, errors };
   }
 
@@ -286,22 +380,23 @@
     return "ok";
   }
 
-  /** Expiry status of one lot, using the item's date type. */
+  /** Status of one lot, using the item's date type. "hold" comes before anything about its date. */
   function lotStatus(item, lot, today, settings) {
+    if (lot.quantity > 0 && holdOf(item, lot.expires)) return "hold";
     return expiryStatus({ quantity: lot.quantity, expires: lot.expires, dateType: item.dateType }, today, settings);
   }
 
   /** The first lot that can be handed out, or null. */
   function nextLot(item, today) {
-    return lotsOf(item).find((l) => !lotExpired(item, l, today)) || null;
+    return lotsOf(item).find((l) => canHandOut(item, l, today)) || null;
   }
 
   /**
    * One entry per lot that needs attention, most urgent first:
-   * [{ item, lot, status, days }] with status expired / past-best-by / soon / watch.
+   * [{ item, lot, status, days }] with status hold / expired / past-best-by / soon / watch.
    */
   function dateAlerts(items, today, settings) {
-    const rank = { expired: 0, "past-best-by": 1, soon: 2, watch: 3 };
+    const rank = { hold: 0, expired: 1, "past-best-by": 2, soon: 3, watch: 4 };
     const out = [];
     for (const item of items) {
       for (const lot of lotsOf(item)) {
@@ -338,6 +433,7 @@
   function buildReport(items, today, settings) {
     const report = {
       total: items.length,
+      hold: [],
       expired: [],
       pastBestBy: [],
       soon: [],
@@ -348,6 +444,7 @@
     for (const item of sortByExpiry(items)) {
       // An item with several package dates can need attention for more than one reason.
       const seen = new Set(lotsOf(item).map((l) => lotStatus(item, l, today, settings)));
+      if (seen.has("hold")) report.hold.push(item);
       if (seen.has("expired")) report.expired.push(item);
       if (seen.has("past-best-by")) report.pastBestBy.push(item);
       if (seen.has("soon")) report.soon.push(item);
@@ -457,7 +554,7 @@
         .slice()
         .sort((a, b) => b.short - a.short)
         .slice(0, o.maxItemsPerCategory)
-        .map((i) => (o.amounts ? `${i.name} (about ${Math.ceil(i.short).toLocaleString()} ${i.unit})` : i.name))
+        .map((i) => (o.amounts ? `${i.name} (about ${Math.ceil(i.short).toLocaleString()} ${unitFor(Math.ceil(i.short), i.unit)})` : i.name))
         .join(", ");
       const flag = need.priority === "high" ? " (urgent)" : "";
       lines.push(`- ${need.category}${flag}: ${top}`);
@@ -491,7 +588,7 @@
       .map(
         (n) =>
           `- ${n.category} [${n.priority}]: ` +
-          n.items.map((i) => `${i.name} (have ${i.have}, target ${i.par} ${i.unit})`).join("; ")
+          n.items.map((i) => `${i.name} (have ${i.have}, target ${i.par} ${unitFor(i.par, i.unit)})`).join("; ")
       )
       .join("\n");
     return [
@@ -550,6 +647,15 @@
 
   const itemKey = (i) => `${i.name.trim().toLowerCase()}|${i.unit.trim().toLowerCase()}`;
 
+  /** The hold in a spreadsheet row. Any word puts the food on hold except a plain no, so a typing mistake lets nothing through. */
+  function holdFromCSV({ onHold, expires }) {
+    const words = String(onHold ?? "").trim();
+    if (/^(no|n|none|false|0|-)?$/i.test(words)) return [];
+    const [first, ...more] = words.split(":");
+    const why = HOLD_REASONS.find((r) => r.toLowerCase() === first.trim().toLowerCase());
+    return [{ expires, why, note: why ? more.join(":") : /^(yes|y|x|true|1)$/i.test(words) ? "" : words }];
+  }
+
   /**
    * Turn CSV text into items. Header names are matched case-insensitively.
    * Rows with the same id (or, without ids, the same name and unit) are the
@@ -571,13 +677,14 @@
     rows.slice(1).forEach((r, n) => {
       const raw = {};
       for (const col of CSV_COLUMNS) if (idx[col] !== -1) raw[col] = csvPlain(r[idx[col]]);
-      const { item, errors: errs } = normalizeItem(raw);
+      const { item: read, errors: errs } = normalizeItem(raw);
       if (errs.length) return errors.push(`row ${n + 2}: ${errs.join("; ")}`);
-      const hasId = String(raw.id ?? "").trim() !== "";
+      const item = withHolds(read, holdFromCSV(raw));
+      const hasId = cleanId(String(raw.id ?? "").trim()) !== "";
       const key = hasId ? "id:" + item.id : "name:" + itemKey(item);
       const first = found.get(key);
       if (first) {
-        const merged = withLots(first.item, [...first.item.lots, ...item.lots]);
+        const merged = withHolds(withLots(first.item, [...first.item.lots, ...item.lots]), [...(first.item.holds || []), ...(item.holds || [])]);
         merged.barcodes = cleanBarcodes([...first.item.barcodes, ...item.barcodes]);
         found.set(key, { ...first, item: merged });
       } else found.set(key, { item, noId: !hasId });
@@ -600,10 +707,13 @@
   function toCSV(items) {
     const lines = [CSV_COLUMNS.join(",")];
     for (const item of items) {
-      // One row per package date, all with the same id.
+      // One row per package date, all with the same id. A date on hold is listed even if there is none left.
       const lots = lotsOf(item);
-      for (const lot of lots.length ? lots : [{ expires: "", quantity: 0 }]) {
-        const row = { ...item, ...lot, barcodes: (item.barcodes || []).join(" ") };
+      const none = (item.holds || []).filter((h) => !lots.some((l) => l.expires === h.expires)).map((h) => ({ expires: h.expires, quantity: 0 }));
+      const rows = [...lots, ...none];
+      for (const lot of rows.length ? rows : [{ expires: "", quantity: 0 }]) {
+        const hold = holdOf(item, lot.expires);
+        const row = { ...item, ...lot, barcodes: (item.barcodes || []).join(" "), onHold: hold ? [hold.why, hold.note].filter(Boolean).join(": ") : "" };
         lines.push(CSV_COLUMNS.map((c) => csvEscape(row[c])).join(","));
       }
     }
@@ -618,6 +728,14 @@
     withLots,
     takeFromLots,
     lotExpired,
+    HOLD_REASONS,
+    MAX_HOLD_NOTE,
+    withHolds,
+    holdOf,
+    holdReason,
+    canHandOut,
+    heldBack,
+    whyFewer,
     lotStatus,
     usableQuantity,
     nextLot,
@@ -625,8 +743,11 @@
     cleanBarcode,
     cleanBarcodes,
     itemKey,
+    unitFor,
+    isFood,
     toNumber,
     makeId,
+    cleanId,
     csvEscape,
     CATEGORIES,
     CSV_COLUMNS,

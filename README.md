@@ -8,9 +8,9 @@ There's nothing to install, and it never asks who a pantry serves. One person ca
 
 **Try it:** https://foodpantrytracker.web.app/ (tap **Try it with a made-up pantry**)
 
-![Home screen: a list of things to do this week with a button for each, and figures for food on hand, food that could go to waste and households](docs/screenshot-home.png)
+![Home screen: a list of things to do this week with a button for each, and figures for food on hand, food that could go to waste and visits](docs/screenshot-home.png)
 
-> **Status:** v4.0 (December 2026). No pantry has used it yet, so every number in these pictures is made up. The next step is a pilot with a local pantry in Norfolk, VA, so that the features follow what volunteers actually need. See [docs/pilot-plan.md](docs/pilot-plan.md) and [PROJECT_REPORT.md](PROJECT_REPORT.md).
+> **Status:** v4.1 (December 2026). No pantry has used it yet, so every number in these pictures is made up. The next step is a pilot with a local pantry in Norfolk, VA, so that the features follow what volunteers actually need. See [docs/pilot-plan.md](docs/pilot-plan.md) and [PROJECT_REPORT.md](PROJECT_REPORT.md).
 
 ## Why
 
@@ -30,7 +30,7 @@ Many small pantries track stock on paper, in a spreadsheet, or by eye. A 2025 lo
 | How much should we ask for? | **Plan** | Expected use for the weeks you choose, plus a margin for busy weeks, less what's on the shelf and will still be good. |
 | What won't be used in time? | **Plan** | Each package date is checked against how fast the item goes. |
 | What goes in the bags? | **Plan** | Balanced bags for the households you expect, using food close to its date first, then healthier food. |
-| How did we do? | **Reports** | Meals, pounds, households, sources and waste for any period, in sentences a board or funder can read. |
+| How did we do? | **Reports** | Meals, pounds, visits, sources and waste for any period, in sentences a board or funder can read. |
 
 ![Plan screen: a table of items with how many are on hand, how many go out a week, how long they last and how many to ask for](docs/screenshot-plan.png)
 
@@ -38,7 +38,7 @@ Many small pantries track stock on paper, in a spreadsheet, or by eye. A 2025 lo
 
 ## How it's protected
 
-A pantry's records show what is on the shelf, who volunteers and how busy it is. Version 4 was about protecting them.
+A pantry's records show what is on the shelf, who volunteers and how busy it is. Version 4 is about protecting them.
 
 ![Four phone screens: signing in, a newcomer's 12-digit code, a coordinator typing that code to let them in, and the record of who was given access and when](docs/screenshot-security.png)
 
@@ -49,10 +49,11 @@ A pantry's records show what is on the shelf, who volunteers and how busy it is.
 - **Removing someone changes the lock,** and they never get the new key.
 - **Breaking into someone's email isn't enough to read the pantry.** It gets a thief the account, but not the key. A coordinator would have to let them in.
 - **The history shows who did what,** including who undid an entry, and nobody on the team can edit the log of who was given access.
-- **Two-step sign-in** for coordinators, passwords of 15 characters or more checked against leaked ones, and sign-ins that run out.
+- **Two-step sign-in for coordinators.** Without a code from their phone, Google refuses to let anyone start a pantry, let people in or remove them. Passwords have 15 characters or more and are checked against leaked ones, and sign-ins run out.
+- **Backups can be locked too,** with a password of their own.
 - **A page that is hard to attack.** No scripts from other sites, no cookies or tracking, a browser policy that refuses whatever isn't on a short list, and an offline copy that is checked file by file.
 
-**How that was tested.** The attack tests run against Google's own emulators, including tests where the attacker controls the whole database. To check the tests themselves, a script takes each of the 232 conditions out of the access rules, one at a time, and sees whether a test notices. At first 126 of 234 went unnoticed. Now none do. GitHub's own code scanner raised nothing about the site's scripts. Two more copies of Claude, which hadn't seen the reasoning, then tried to break it. They found no way in for a stranger, but [five real problems](docs/SECURITY_DESIGN.md#what-the-reviews-found), which are fixed. Every day, GitHub also checks that the files of the live site are byte for byte the code you see here.
+**How that was tested.** The attack tests run against Google's own emulators, including tests where the attacker controls the whole database. To check the tests themselves, a script takes each of the 229 conditions out of the access rules, one at a time, and sees whether a test notices. At first 126 of 234 went unnoticed. Now none do. GitHub's own code scanner raised nothing about the site's scripts. Two more copies of Claude, which hadn't seen the reasoning, then tried to break it. They found no way in for a stranger, but [five real problems](docs/SECURITY_DESIGN.md#what-the-reviews-found), which are fixed. ChatGPT then reviewed the published version, and version 4.1 is the answer to that. Every day, GitHub also checks that the files of the live site are byte for byte the code you see here.
 
 **What it can't do.** No security professional has reviewed it, and no app can protect an unlocked phone or take back what someone already saw. The [security design](docs/SECURITY_DESIGN.md) has the full threat model and an honest list of limits.
 
@@ -87,6 +88,7 @@ The last row is a real weakness: when demand keeps climbing, the forecast runs b
 - **Type, paste or say a list.** "40 cans green beans, 12 peanut butter exp Mar 2028, 2 cases of 24 corn" becomes a list to check before anything is saved. To say it, use the microphone on the phone's keyboard.
 - **Scan barcodes** with the phone's camera or a USB scanner. The first time a barcode is seen, the app asks what it is. After that it just counts.
 - **Standard bags.** Save what usually goes in a bag and put it on a visit with one tap, or repeat the last visit.
+- **Recalls.** Put a package date on hold, and nobody can hand it out by tapping, typing, scanning or packing a bag. The screen says how much of it already went out, and when.
 - **Undo** right after saving, or later from the history. An unfinished list is still there after the page closes.
 
 **Setup questions.** Six short steps ask what a pantry carries, what goes in a usual bag, how many households come in a week and how much to keep on hand. The answers become the item list, the targets and a standard bag. A pantry can also send a copy of its answers to whoever is helping it. Link straight to it: https://foodpantrytracker.web.app/#setup
@@ -99,7 +101,7 @@ The last row is a real weakness: when demand keeps climbing, the forecast runs b
 - The inventory is locked on the device before it's sent (end-to-end encryption), so neither Google, which stores it, nor whoever runs the site can read it.
 - To turn it on for your own copy, see [docs/SHARING_SETUP.md](docs/SHARING_SETUP.md).
 
-**Ask Claude (optional).** With their own Claude API key, a coordinator can ask questions in plain words ("Are we serving more households than last month?"), turn a photo or an emailed list of a delivery into lines to check, and have a donation letter rewritten. Claude can only read the inventory. It has no way to change it, and everything it writes is a draft for a person to check. The rest of the tracker works the same without it.
+**Ask Claude (optional).** With their own Claude API key, a coordinator can ask questions in plain words ("Did we have more visits than last month?"), turn a photo or an emailed list of a delivery into lines to check, and have a donation letter rewritten. Claude can only read the inventory. It has no way to change it, and everything it writes is a draft for a person to check. The rest of the tracker works the same without it.
 
 **Everything else**
 
@@ -108,13 +110,13 @@ The last row is a real weakness: when demand keeps climbing, the forecast runs b
 | **Inventory** | Search, filter and sort. Each item can hold several package dates, each with its own quantity, plus category, target amount, weight, shelf, barcodes and nutrition. Prints a count sheet for the clipboard. |
 | **Reports** | Compares a period with the one before it, with charts by week, source, category and nutrition. Full history with undo. Export as CSV, or print. |
 | **Ask for donations** | A ready-to-send draft for four audiences, built from what the plan says is running short, with or without amounts. |
-| **Settings** | Pantry details, backup and restore, spreadsheet (CSV) import and export, sample data, delete all. |
+| **Settings** | Pantry details, backups (with or without a password), spreadsheet (CSV) import and export, sample data, delete all. |
 
-**Safe defaults.** Hand-outs use the oldest in-date packages first and never take food past a use-by date. Past best-by is flagged to check, not treated as waste. It can't hand out more than is on the shelf.
+**Safe defaults.** Hand-outs use the oldest in-date packages first and never take food that is on hold or past a use-by date. Past best-by is flagged to check, not treated as waste. It can't hand out more than is on the shelf.
 
 **Works offline** after the first visit, and can be added to a phone's home screen.
 
-![Reports screen: 1,322 meals' worth of food handed out, with a summary in sentences, figures and a weekly chart](docs/screenshot-reports.png)
+![Reports screen: 1,408 meals' worth of food handed out, with a summary in sentences, figures and a weekly chart](docs/screenshot-reports.png)
 
 ## Try it
 
@@ -136,15 +138,16 @@ No framework and no build step. Two libraries are bundled, and each loads only w
 npm ci --ignore-scripts             # install dev tools
 npx playwright install chromium     # once, for end-to-end tests
 npm run lint                        # ESLint (includes rules that ban innerHTML)
-npm test                            # 212 unit tests (Node's built-in runner)
-npm run test:e2e                    # 33 browser tests in headless Chromium
+npm test                            # 265 unit tests (Node's built-in runner)
+npm run test:e2e                    # 40 browser tests in headless Chromium
 npm run check                       # all of the above
 npm run firebase                    # once, Google's emulators for the next two (they need Java 25)
-npm run test:cloud                  # 130 sharing and attack tests in those emulators
-npm run test:mutations              # take out each access condition and see that a test notices (about 5 minutes)
+npm run test:cloud                  # 144 sharing and attack tests in those emulators
+npm run test:mutations              # take out each access condition and see that a test notices (about 6 minutes)
 npm run seal                        # after changing a file of the site: update its fingerprint in the offline copy
 npm run check:live                  # is the live site exactly this code, with its protections on?
 npm run measure                     # how good the forecasts are, on made-up demand
+npm run pictures                    # make the pictures on this page again, after a screen has changed
 npm start                           # local server on port 8000 (or PORT), with the same headers as the real site
 ```
 
@@ -162,14 +165,15 @@ nutrition.js      the choose often / sometimes / rarely ranks
 quicklog.js       reads a typed or spoken list into items, quantities and dates
 catalog.js        common pantry foods with category, unit and weight
 home-screen.js    the front page and Home;  plan-screen.js  Plan;  reports-screen.js  Reports
-log-screen.js     the Log screen
+log-screen.js     the Log screen;  hold-screen.js  putting food on hold
+backup-screen.js  saving, sending and restoring a backup, with or without a password
 charts.js         small SVG charts
 assistant.js      what Claude is told, what it may look up, and how its replies are checked
 assistant-screen.js  the Ask Claude screen; holds the key while the page is open
 setup.js          turns the setup answers into items, targets and a bag
 setup-screen.js   the setup questions
 sync.js           combines changes made on several devices
-vault.js          every key and lock used for sharing
+vault.js          every key and lock used for sharing and backups
 keychain.js       keeps someone signed in, with a key that can be used but not copied
 auth.js           signing in (Firebase Authentication)
 cloud.js          the online storage (Cloud Firestore)
@@ -185,15 +189,16 @@ sw.js             offline copy of the app, each file checked by its fingerprint 
 sample-data.js    fictional demo data built with the real ledger rules
 vendor/           the two bundled libraries, their licenses and versions;  fonts/  two open fonts
 scripts/firebase-setup.sh  publishes the site and sets up the Google project behind it
+scripts/reset-two-step.sh  lets someone back in who lost their authenticator app;  google.sh  what both share
 scripts/site.mjs  which files make up the site;  build-site.mjs, seal.mjs, serve.mjs and check-live.mjs use it
 scripts/measure-forecast.js  the forecast measurements above
 tests/            unit tests;  e2e/  browser tests;  emulator/  sharing and attack tests
 tools/firebase/   Google's publishing tool and emulators, every part fixed by its fingerprint
 docs/SECURITY_DESIGN.md  how it is protected;  SECURITY.md  how to report a problem
-TASKS.md          progress tracker;  DECISIONS.md  architecture decisions
+CHANGELOG.md      what changed in each version;  TASKS.md  progress tracker;  DECISIONS.md  architecture decisions
 ```
 
-To release a change, raise the version in `package.json`, `index.html`, `404.html`, `sw.js` and `scan.js` together, so that phones with an offline copy pick it up, and run `npm run seal`. A unit test fails if any of that is forgotten. Then merge it and run the line in [docs/SHARING_SETUP.md](docs/SHARING_SETUP.md) again. Only the owner of the Google project can publish, so nothing on GitHub can change the live site by itself.
+To release a change, raise the version in `package.json`, `package-lock.json`, `index.html`, `404.html` and `sw.js` together, so that phones with an offline copy pick it up, and run `npm run seal`. A unit test fails if any of that is forgotten. Say what changed at the top of [CHANGELOG.md](CHANGELOG.md), where the bottom of the page leads. Then merge it, and run the line in [docs/SHARING_SETUP.md](docs/SHARING_SETUP.md) again. Only the owner of the Google project can publish, so nothing on GitHub can change the live site by itself.
 
 ### Data formats
 
@@ -205,13 +210,13 @@ s3,Peanut butter (16 oz),Canned protein,14,jars,40,2027-04-23,best-by,Shelf B2,T
 s3,Peanut butter (16 oz),Canned protein,12,jars,40,2027-10-20,best-by,Shelf B2,Top request,1,
 ```
 
-An item with several package dates has one row per date. Rows are matched to the inventory by `id`, or by name and unit.
+An item with several package dates has one row per date. Rows are matched to the inventory by `id`, or by name and unit. An `onHold` column holds the reason if that date is on hold. When a file with that column is imported, any words there except "no" put it on hold. A file can't take food off hold.
 
 A sample is in [sample-data/sample-inventory.csv](sample-data/sample-inventory.csv). Rows with problems are skipped and listed. Imports ask for confirmation, never empty the inventory because of a bad file, and record quantity changes in the history.
 
 Nutrition label numbers aren't in the spreadsheet, and importing one leaves them as they were.
 
-The JSON backup holds `items`, `transactions`, `bags` and `settings` with a `schemaVersion`. Everything in a backup is re-validated on restore. Data and backups from every earlier version still load.
+The JSON backup holds `items`, `transactions`, `bags` and `settings` with a `schemaVersion`. With a password, all of that is locked in one `box`, and [the security design](docs/SECURITY_DESIGN.md#keys) says exactly how, so that it can be opened without this app. Everything in a backup is re-validated on restore. Data and backups from every earlier version still load.
 
 ## Security and privacy
 
@@ -223,7 +228,7 @@ The short version is [near the top](#how-its-protected), and the whole design, w
 - **The assistant is off until someone adds their own Claude API key.** The key is kept in the page's memory until it's closed or reloaded. It is never saved, shared with the team or put in a backup (a browser test looks for it everywhere the page can store things). Claude gets four look-up tools and none that change anything, so text hidden on a delivery slip can at worst spoil a draft. It isn't sent notes, contact details or volunteers' names when it answers questions. What it is sent goes to Anthropic, which keeps prompts and answers for up to 30 days for the model used here.
 - **Untrusted files are validated.** CSV imports and backups go through the same checks as the forms: types, ranges, lengths, dates, allowed values and sizes. Exported cells get a quote mark before anything that could start a formula, so spreadsheet programs show it as text. Importing takes it off again.
 - **Mistakes can be taken back.** Every stock change is an entry in a history. Restores and replace-imports need a second click, and unreadable saved data is set aside rather than overwritten.
-- **Keep a backup file.** Clearing browser data deletes that device's copy, and if everyone on a team forgets their password and no signed-in device is left, nobody can open the shared one. Backups aren't encrypted, so keep them somewhere private.
+- **Keep a backup file.** Clearing browser data deletes that device's copy, and if everyone on a team forgets their password and no signed-in device is left, nobody can open the shared one. Lock it with a password, write that down, and keep it apart from the file.
 
 ## How I used AI
 
@@ -239,6 +244,7 @@ Claude (Anthropic) wrote this tool from my briefs, and the tool itself uses AI o
 - For v2.2, I decided that a pantry shouldn't be tied to one device, and chose separate sign-ins plus locked data over a simple shared link. Claude proposed the options, then designed, built and tested the sharing.
 - For v3.0, I showed the tracker to a professor, who found it too basic, and asked for it to be much better. Claude decided what was missing: it recorded what happened but didn't help anyone decide what to do. It then designed, built and tested the forecasting, the plan, the bag builder, the nutrition ranks, the new look and the assistant. A separate Claude review of that work found ten problems, such as a pantry that never logs hand-outs losing its shortage list. Each was fixed, with a test that fails without the fix.
 - For v4.0, I asked for the tracker to be made as secure as possible, and to have its own web address. Claude listed twelve weaknesses in v3.0, then designed and built the fixes and wrote attacks to test them. Writing the threat model turned up two more, such as a leaked-password check that let a password through when the list couldn't be reached. Two fresh copies of Claude then attacked it and found five more, such as a removed volunteer getting back in through a teammate's email. Each one became a test that failed, and was then fixed. I set the goal, chose the address, own the Google project, and publish each version myself.
+- For v4.1, I had ChatGPT review the live site and passed its report on. Claude checked its 12 points against the code. Most were right, such as recalled food that anyone could still hand out and backup files that anyone could read. Claude designed, built and tested what changed: food on hold, two-step sign-in that coordinators can't skip, and locked backups. The testing for this version turned up more, such as reports that counted soap and diapers as meals. What only a person can settle, an independent security review and a real pantry's feedback, is still to come.
 - Claude also proposed treating use-by and best-by dates differently. Treating every passed date as "throw it out" would waste good food.
 
 **In the tool**

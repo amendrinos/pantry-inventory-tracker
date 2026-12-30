@@ -13,7 +13,6 @@ const MIN = 60;
 const DAY = 86400;
 const text = (v) => ({ stringValue: v });
 const num = (v) => ({ integerValue: String(v) });
-const flag = (v) => ({ booleanValue: v });
 const time = (ms) => ({ timestampValue: new Date(ms).toISOString() });
 const blob = (...b) => ({ bytesValue: Buffer.from(b).toString("base64") });
 const long = (n) => ({ bytesValue: Buffer.alloc(n).toString("base64") });
@@ -64,12 +63,12 @@ const PUB = blob(...new Uint8Array(65).fill(4));
 
 describe("one thing wrong at a time", { concurrency: 4 }, () => {
   test("starting a pantry", async () => {
-    const a = await person("lead", { approved: true });
+    const a = await person("lead", { approved: true, second: true });
     const { uid } = a.me;
     const begin = (space) => {
       const id = Vault.newId();
       return {
-        pantry: { path: `/pantries/${space}`, fields: { owner: text(uid), epoch: num(1), two: flag(false), closing: text("") } },
+        pantry: { path: `/pantries/${space}`, fields: { owner: text(uid), epoch: num(1), closing: text("") } },
         member: record(space, a, { role: text("lead"), name: blob(1), k: num(1), log: text(id) }),
         key: { path: `/pantries/${space}/epochs/1`, fields: { prev: blob(), boxes: map({ [uid]: blob(1) }) } },
         entry: entry(space, id, uid, "start"),
@@ -94,7 +93,8 @@ describe("one thing wrong at a time", { concurrency: 4 }, () => {
       ["an invite in the wrong form", (s) => void (s.member.fields.invite = blob(1))],
       ["a sign-in from last month", null, a.aged(31 * DAY)],
       ["an unconfirmed email", null, a.as((t) => void (t.email_verified = false))],
-      ...missing("pantry", ["owner", "epoch", "two", "closing"]),
+      ["a password without the second step", null, a.withoutSecond()],
+      ...missing("pantry", ["owner", "epoch", "closing"]),
       ...missing("member", FIELDS),
       ...missing("key", ["prev", "boxes"]),
     ]);
@@ -261,12 +261,10 @@ describe("one thing wrong at a time", { concurrency: 4 }, () => {
     const at = `/pantries/${p.space}`;
     const lead = p.lead.me.uid;
     const put = (fields) => ({ pantry: { path: at, fields, only: Object.keys(fields) } });
-    await exactly(p.lead.withSecond(), () => put({ two: flag(true) }), [
-      ["two-step sign-in required by a volunteer who uses it", null, m.withSecond()],
-      ["two-step sign-in required by someone who doesn't use it", null, p.lead],
-      ["and a new owner with it", () => replaced(put({ two: flag(true), owner: text(m.me.uid) }))],
-    ]);
-    await exactly(p.lead.withSecond(), () => put({ closing: text(lead) }), [
+    await exactly(p.lead, () => put({ closing: text(lead) }), [
+      ["closing by a volunteer", () => replaced(put({ closing: text(m.me.uid) })), m],
+      ["closing without the second step", null, p.lead.withoutSecond()],
+      ["closing without typing the password", null, p.lead.aged(16 * MIN)],
       ["closing in someone else's name", () => replaced(put({ closing: text(m.me.uid) }))],
       ["closing, and a new owner with it", () => replaced(put({ closing: text(lead), owner: text(m.me.uid) }))],
     ]);
@@ -376,10 +374,10 @@ describe("one thing wrong at a time", { concurrency: 4 }, () => {
   test("saving a change to the inventory", async () => {
     const p = await pantry();
     const m = await member(p);
-    const one = (id = Vault.newId()) => ({ change: { path: `/pantries/${p.space}/changes/${id}`, fields: { v: num(2), k: num(1), by: text(m.me.uid), c: blob(1) }, stamp: true } });
+    const one = (id = Vault.newId()) => ({ change: { path: `/pantries/${p.space}/changes/${id}`, fields: { v: num(3), k: num(1), by: text(m.me.uid), c: blob(1) }, stamp: true } });
     await exactly(m, one, [
       ["under a made-up name", () => replaced(one("short"))],
-      ["in an old format", (s) => void (s.change.fields.v = num(1))],
+      ["in an old format", (s) => void (s.change.fields.v = num(2))],
       ["that isn't locked bytes", (s) => void (s.change.fields.c = text("rice: 20"))],
       ["with something extra", (s) => void (s.change.fields.note = text("x"))],
       ["with a key that isn't the current one", (s) => void (s.change.fields.k = num(2))],

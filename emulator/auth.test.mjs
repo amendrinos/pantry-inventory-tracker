@@ -1,7 +1,7 @@
 // Signing up, signing in and resetting a password.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Auth, CONFIG, PASSWORD, auth, emailed, freshEmail } from "./helpers.mjs";
+import { AUTH, Auth, CONFIG, PASSWORD, auth, emailed, freshEmail, resetTwoStep } from "./helpers.mjs";
 import { standIn } from "./stand-in.mjs";
 
 const fails = (p, kind, why = /./) => assert.rejects(p, (e) => (assert.equal(e.kind, kind, `${e.code} ${e.message}`), assert.match(e.message, why), true));
@@ -81,4 +81,19 @@ test("a dead session asks for a new sign-in, and no connection says offline", as
   await fails(auth.refresh("nonsense"), "signed-out");
   const nowhere = Auth.connect({ apiKey: "x", accountsHost: "http://127.0.0.1:1", tokensHost: "http://127.0.0.1:1" });
   await fails(nowhere.signIn("a@example.org", PASSWORD), "offline");
+});
+
+test("the script for a lost phone turns off two-step sign-in, as Google's own emulator understands it", async () => {
+  const email = freshEmail("fay");
+  const { uid } = Auth.claims((await auth.signUp(email, PASSWORD)).idToken);
+  // The emulator only knows two-step sign-in by text message. The script treats every kind the same.
+  const r = await fetch(`${AUTH}/identitytoolkit.googleapis.com/v1/projects/demo-pantry/accounts:update`, {
+    method: "POST",
+    headers: { authorization: "Bearer owner", "content-type": "application/json" },
+    body: JSON.stringify({ localId: uid, emailVerified: true, mfa: { enrollments: [{ mfaEnrollmentId: "phone-1", phoneInfo: "+15555550100", enrolledAt: new Date().toISOString() }] } }),
+  });
+  assert.equal(r.status, 200);
+  assert.ok((await auth.signIn(email, PASSWORD)).pending, "the password alone isn't enough");
+  assert.match(await resetTwoStep(email), /✓ Two-step sign-in is off/);
+  assert.equal(Auth.claims((await auth.signIn(email, PASSWORD)).idToken).uid, uid);
 });

@@ -15,7 +15,6 @@
   const LBS_PER_MEAL = 1.2; // Feeding America's conversion
   const HORIZON_WEEKS = 8; // how far ahead dates are checked against use
   const OLD_COUNT_DAYS = 45;
-  const FOOD_ONLY = (i) => i.category !== "Hygiene & household";
 
   const addDays = (today, n) => L.formatDate(new Date(today.getFullYear(), today.getMonth(), today.getDate() + n));
   const meals = (lbs) => Math.round(lbs / LBS_PER_MEAL);
@@ -48,7 +47,7 @@
     const out = [];
     let day = 0; // how many days of hand-outs are already spoken for
     for (const lot of L.lotsOf(item)) {
-      if (L.lotExpired(item, lot, today)) continue;
+      if (!L.canHandOut(item, lot, today)) continue;
       const days = lot.expires ? L.daysUntil(lot.expires, today) : null;
       let used = lot.quantity;
       if (days !== null && days >= 0) used = Math.min(lot.quantity, Math.max(0, days + 1 - day) * perDay);
@@ -115,8 +114,8 @@
     const rows = items.map((i) => planItem(i, index, today, weeks, lives.get(i.id)));
     const visits = F.forecast(F.weeklyVisits(index));
 
-    const stockLbs = rows.reduce((n, r) => n + (FOOD_ONLY(r.item) ? r.usable * r.item.lbsPerUnit : 0), 0);
-    const useLbs = rows.reduce((n, r) => n + (FOOD_ONLY(r.item) ? r.forecast.perWeek * r.item.lbsPerUnit : 0), 0);
+    const stockLbs = rows.reduce((n, r) => n + (L.isFood(r.item) ? r.usable * r.item.lbsPerUnit : 0), 0);
+    const useLbs = rows.reduce((n, r) => n + (L.isFood(r.item) ? r.forecast.perWeek * r.item.lbsPerUnit : 0), 0);
     const atRisk = rows.reduce((n, r) => n + r.atRisk, 0);
     const atRiskLbs = rows.reduce((n, r) => n + r.atRiskLbs, 0);
 
@@ -139,7 +138,7 @@
       learning: visits.weeks < 3 && rows.every((r) => r.forecast.weeks < 3),
       accuracy: F.accuracy(rows.map((r) => r.forecast)),
       stock: { lbs: L.round2(stockLbs), meals: meals(stockLbs), days: useLbs > 0 ? Math.round((stockLbs / useLbs) * 7) : null, lbsPerWeek: L.round2(useLbs) },
-      atRisk: { units: L.round2(atRisk), lbs: L.round2(atRiskLbs), meals: meals(atRiskLbs) },
+      atRisk: { units: L.round2(atRisk), lbs: L.round2(atRiskLbs), meals: meals(rows.reduce((n, r) => n + (L.isFood(r.item) ? r.atRiskLbs : 0), 0)) },
       outlook,
       order: rows.filter((r) => r.order >= 1).sort((a, b) => a.days - b.days || b.order - a.order),
     };
@@ -167,6 +166,7 @@
 
   /**
    * [{ kind, score, item, lot, ... }], where kind is:
+   *   "hold"    on hold, so someone has to decide what happens to it
    *   "remove"  past a use-by date, so it must come off the shelf
    *   "check"   past a best-by date: look at it, then hand it out or bin it
    *   "push"    more than will be used by its date
@@ -185,7 +185,8 @@
       for (const lot of L.lotsOf(item)) {
         const status = L.lotStatus(item, lot, today, settings);
         const days = L.daysUntil(lot.expires, today);
-        if (status === "expired") out.push({ kind: "remove", score: 1000 - days, row: r, item, lot, days });
+        if (status === "hold") out.push({ kind: "hold", score: 2000 + (item.lbsPerUnit || 1), row: r, item, lot, days, hold: L.holdOf(item, lot.expires) });
+        else if (status === "expired") out.push({ kind: "remove", score: 1000 - days, row: r, item, lot, days });
         else if (status === "past-best-by") out.push({ kind: "check", score: 500 - days, row: r, item, lot, days });
         else if (status === "soon" && !(next && next.expires === lot.expires)) out.push({ kind: "use", score: (r.forecast.weeks ? 200 : 400) - days * 5, row: r, item, lot, days });
       }

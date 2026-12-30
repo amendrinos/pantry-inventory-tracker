@@ -9,11 +9,13 @@
   const L = root.PantryLogic;
   const P = root.PantryPlan;
   const C = root.PantryCharts;
-  const { $, el, fill, icon, fmtNum, plural, fmtDate } = root.PantryUI;
+  const { $, el, fill, icon, fmtNum, plural, amount, fmtDate } = root.PantryUI;
 
   const shortDate = (d) => L.parseDate(d).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-  const count = (n, unit) => `${fmtNum(n < 10 ? Math.round(n * 10) / 10 : Math.round(n))} ${unit}`;
+  const count = (n, unit) => amount(n < 10 ? Math.round(n * 10) / 10 : Math.round(n), unit);
   const per = (n) => (n < 1 ? "less than 1" : `about ${fmtNum(Math.round(n))}`);
+
+  const small = (reason) => (reason ? `: ${reason[0].toLowerCase()}${reason.slice(1)}` : "");
 
   /** The words, icon and tone for one thing to do. Shared with the preview on the front page. */
   function describe(a, weeks) {
@@ -22,6 +24,8 @@
     const place = item.location ? ` ${item.location}.` : "";
     const rate = row.forecast.perWeek;
     switch (a.kind) {
+      case "hold":
+        return { icon: "stop", tone: "stop", title: `Decide about ${amount(a.lot.quantity, item.unit)} of ${item.name}`, why: `On hold${a.hold.since ? ` since ${fmtDate(a.hold.since)}` : ""}${small(L.holdReason(a.hold))}. Throw it out, or take it off hold if it turns out to be fine.${place}` };
       case "remove":
         return { icon: "toss", tone: "stop", title: `Take ${count(a.lot.quantity, item.unit)} of ${item.name} off the shelf`, why: `The use-by date was ${fmtDate(a.lot.expires)}, ${rel}.${place}` };
       case "check":
@@ -30,9 +34,9 @@
         return {
           icon: "out",
           tone: "warn",
-          title: `Give out ${fmtNum(Math.ceil(a.extra))} more ${item.unit} of ${item.name} by ${shortDate(a.lot.expires)}`,
+          title: `Give out ${fmtNum(Math.ceil(a.extra))} more ${L.unitFor(Math.ceil(a.extra), item.unit)} of ${item.name} by ${shortDate(a.lot.expires)}`,
           why: `Of the ${count(a.lot.quantity, item.unit)} with that date, only about ${fmtNum(Math.round(a.lot.quantity - a.extra))} will go by then. ${per(rate)[0].toUpperCase()}${per(rate).slice(1)} a week go out.`,
-          save: item.lbsPerUnit && item.category !== "Hygiene & household" ? P.meals(a.extra * item.lbsPerUnit) : 0,
+          save: item.lbsPerUnit && L.isFood(item) ? P.meals(a.extra * item.lbsPerUnit) : 0,
         };
       case "ask":
         return {
@@ -44,7 +48,7 @@
       case "use":
         return { icon: "out", tone: "warn", title: `Hand out ${item.name} first`, why: `${count(a.lot.quantity, item.unit)}, ${item.dateType === "use-by" ? "use by" : "best by"} ${fmtDate(a.lot.expires)}, ${rel}.${place}` };
       case "low":
-        return { icon: "in", tone: "low", title: row.usable > 0 ? `${item.name} is running low` : `${item.name} is out`, why: [row.usable > 0 ? `${count(row.usable, item.unit)} left` : "None left", item.par ? `target ${fmtNum(item.par)}` : ""].filter(Boolean).join(", ") + "." };
+        return { icon: "in", tone: "low", title: row.usable > 0 ? `${item.name} is running low` : `${item.name} is out`, why: [row.usable > 0 ? `${count(row.usable, item.unit)} left` : item.quantity > 0 ? "None that can be handed out" : "None left", item.par ? `target ${fmtNum(item.par)}` : ""].filter(Boolean).join(", ") + "." };
       default:
         return { icon: "count", tone: "info", title: `Count ${item.name}`, why: `${item.countedAt ? `Last counted ${shortDate(item.countedAt)}` : "Never counted"}, and ${per(rate)} a week go out, so the record may be off.` };
     }
@@ -56,7 +60,7 @@
       "li",
       { class: `todo-item t-${d.tone}`, "data-kind": a.kind },
       el("span", { class: "todo-icon" }, icon(d.icon)),
-      el("div", { class: "todo-text" }, button?.name ? el("button", { type: "button", class: "namelink", text: d.title, onclick: button.name }) : el("strong", { text: d.title }), el("p", null, d.why, d.save >= 2 ? el("span", { class: "save", text: `Worth ${fmtNum(d.save)} meals` }) : null)),
+      el("div", { class: "todo-text" }, button?.name ? el("button", { type: "button", class: "namelink", text: d.title, onclick: button.name }) : el("strong", { text: d.title }), el("p", null, d.why, d.save >= 2 ? el("span", { class: "save", text: `Worth ${plural(d.save, "meal")}` }) : null)),
       button?.act || null
     );
   }
@@ -74,7 +78,7 @@
       unit: m.unit,
       series: [{ name: "Came in", cls: "s-in" }, { name: "Handed out", cls: "s-out" }],
       slots: weeks.map((w) => ({ label: shortDate(w.from), title: `${shortDate(w.from)} to ${shortDate(w.to)}`, values: [w.in[m.key], w.out[m.key]], visits: w.visits })),
-      extra: (s) => [plural(s.visits, "household")],
+      extra: (s) => [plural(s.visits, "visit")],
     });
   }
 
@@ -109,12 +113,13 @@
       fill(
         host,
         el("ul", { class: "todo" }, ...top.map((a) => card(a, plan.weeks))),
-        el("div", { class: "tiles" }, tile({ label: "Food on hand", value: fmtNum(plan.stock.days), unit: "days" }), tile({ label: "Could go to waste", value: fmtNum(plan.atRisk.meals), unit: "meals" }), tile({ label: "Households a week", value: fmtNum(Math.round(plan.visits.perWeek)) })),
+        el("div", { class: "tiles" }, tile({ label: "Food on hand", value: fmtNum(plan.stock.days), unit: plan.stock.days === 1 ? "day" : "days" }), tile({ label: "Could go to waste", value: fmtNum(plan.atRisk.meals), unit: L.unitFor(plan.atRisk.meals, "meals") }), tile({ label: "Visits a week", value: fmtNum(Math.round(plan.visits.perWeek)) })),
         flowChart(weeks, measure(weeks))
       );
     }
 
     const actions = {
+      hold: (a) => ["Decide", () => ctx.openItem(a.item.id)],
       remove: (a) => ["Throw out", () => ctx.throwOutLot(a.item, a.lot), "danger"],
       check: (a) => ["Hand out", () => ctx.goLogItem("handout", a.item)],
       push: () => ["Put in bags", () => ctx.go("plan", "#bags-box-plan")],
@@ -137,7 +142,7 @@
 
       $("#today-date").textContent = now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
       // What can't wait a week. The rest is on the list, but it isn't news.
-      const urgent = list.filter((a) => ["remove", "check"].includes(a.kind) || (["push", "ask", "use"].includes(a.kind) && a.days <= 7) || (a.kind === "low" && a.row.usable <= 0)).length;
+      const urgent = list.filter((a) => ["hold", "remove", "check"].includes(a.kind) || (["push", "ask", "use"].includes(a.kind) && a.days <= 7) || (a.kind === "low" && a.row.usable <= 0)).length;
       $("#home-h").textContent = urgent ? `${plural(urgent, "thing")} to do this week` : list.length ? "Nothing urgent this week" : "Everything is in good shape";
 
       fill(
@@ -173,10 +178,10 @@
       fill(
         $("#figures"),
         history && plan.stock.days !== null
-          ? tile({ label: "Food on hand lasts", value: fmtNum(plan.stock.days), unit: plan.stock.days === 1 ? "day" : "days", note: `${fmtNum(Math.round(plan.stock.lbs))} lbs, about ${fmtNum(plan.stock.meals)} meals` })
-          : tile({ label: "In stock", value: `${fmtNum(stocked)} of ${fmtNum(data.items.length)}`, unit: "kinds", note: plan.stock.lbs ? `${fmtNum(Math.round(plan.stock.lbs))} lbs, about ${fmtNum(plan.stock.meals)} meals` : "" }),
-        history ? tile({ label: "Could go to waste", value: fmtNum(plan.atRisk.meals || Math.round(plan.atRisk.units)), unit: plan.atRisk.meals ? "meals" : "items", note: `${fmtNum(Math.round(plan.atRisk.units))} items in the next ${P.HORIZON_WEEKS} weeks`, tone: plan.atRisk.units >= 1 ? "t-warn" : "" }) : null,
-        history ? tile({ label: "Households a week", value: fmtNum(Math.round(plan.visits.perWeek)), note: `${fmtNum(weeks[11].visits)} in the last 7 days`, spark: weeks.map((w) => w.visits) }) : null,
+          ? tile({ label: "Food on hand lasts", value: fmtNum(plan.stock.days), unit: plan.stock.days === 1 ? "day" : "days", note: `${amount(Math.round(plan.stock.lbs), "lbs")}, about ${plural(plan.stock.meals, "meal")}` })
+          : tile({ label: "In stock", value: `${fmtNum(stocked)} of ${fmtNum(data.items.length)}`, unit: "kinds", note: plan.stock.lbs ? `${amount(Math.round(plan.stock.lbs), "lbs")}, about ${plural(plan.stock.meals, "meal")}` : "" }),
+        history ? tile({ label: "Could go to waste", value: fmtNum(plan.atRisk.meals || Math.round(plan.atRisk.units)), unit: L.unitFor(plan.atRisk.meals || Math.round(plan.atRisk.units), plan.atRisk.meals ? "meals" : "items"), note: `${plural(Math.round(plan.atRisk.units), "item")} in the next ${P.HORIZON_WEEKS} weeks`, tone: plan.atRisk.units >= 1 ? "t-warn" : "" }) : null,
+        history ? tile({ label: "Visits a week", value: fmtNum(Math.round(plan.visits.perWeek)), note: `${fmtNum(weeks[11].visits)} in the last 7 days`, spark: weeks.map((w) => w.visits) }) : null,
         history && waste !== null ? tile({ label: "Thrown out, last 4 weeks", value: pct(waste), unit: `of ${m.unit}`, note: before === null ? "" : `${pct(before)} in the 4 weeks before` }) : null,
         history ? null : el("p", { class: "hint", text: "Log hand-outs for three weeks and this page starts telling you what will run out and what won't be used in time." })
       );

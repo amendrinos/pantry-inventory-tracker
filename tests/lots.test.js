@@ -57,7 +57,7 @@ test("hand-outs use the oldest food still in date and never expired lots", () =>
   assert.deepEqual(r.errors, []);
   assert.deepEqual(lots(r.items), ["4@2027-01-05", "8@2027-06-01"]);
   check(r.items);
-  assert.match(G.recordVisit([milk()], { lines: [{ itemId: "milk", quantity: 17 }] }, NOW).errors[0], /only 16 cartons on hand that are in date/);
+  assert.match(G.recordVisit([milk()], { lines: [{ itemId: "milk", quantity: 17 }] }, NOW).errors[0], /only 16 cartons can be handed out\. 4 more are past their use-by date\./);
   const back = G.undoVisit(r.items, r.transactions, r.transactions[0].visitId);
   assert.deepEqual(lots(back.items), lots([milk()]), "undo returns each carton to its own date");
 });
@@ -227,7 +227,7 @@ test("version 2 data is upgraded with nothing lost", () => {
   assert.equal(data.settings.pantryName, "P");
   assert.deepEqual(data.bags, []);
   store.save(data);
-  assert.equal(JSON.parse(m.get(S.KEY)).schemaVersion, 3);
+  assert.equal(JSON.parse(m.get(S.KEY)).schemaVersion, S.SCHEMA_VERSION);
   assert.deepEqual(store.load().data, data, "saving and loading again changes nothing");
 });
 

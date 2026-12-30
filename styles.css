@@ -202,6 +202,8 @@ textarea { margin-top: .2rem; resize: vertical; }
 .status[data-tone="error"] { color: var(--red); font-weight: 600; }
 
 .badge { display: inline-block; padding: .08rem .5rem; border-radius: 999px; font-size: .8rem; font-weight: 600; white-space: nowrap; background: var(--soft); color: var(--muted); }
+.badge + .badge { margin-left: .3rem; }
+.badge.hold { background: var(--red); color: var(--card); }
 .badge.expired, .badge.out { background: var(--red-bg); color: var(--red); }
 .badge.past-best-by, .badge.soon, .badge.low { background: var(--amber-bg); color: var(--amber); }
 .badge.watch { background: var(--blue-bg); color: var(--blue); }
@@ -453,6 +455,8 @@ details summary { cursor: pointer; color: var(--brand); padding: .5rem 0; font-w
 .row-note { margin: .2rem 0 0; font-size: .92rem; color: var(--m); }
 .row-note:empty { display: none; }
 .row-note[data-tone="error"] { color: var(--red); font-weight: 600; }
+.row-leave { margin-top: .15rem; color: var(--red); font-size: .93rem; font-weight: 600; }
+.row-leave .icon { width: 1.05rem; height: 1.05rem; margin-right: .3rem; vertical-align: -.17em; }
 .row-extra:not(:empty) { margin-top: .5rem; }
 .extra-line { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; margin-bottom: .4rem; }
 .datefield, .lbsfield { width: 11rem; }
@@ -491,6 +495,9 @@ details summary { cursor: pointer; color: var(--brand); padding: .5rem 0; font-w
 .setup-group dl { margin: 0 0 .5rem; }
 .setup-group dt { color: var(--muted); font-size: .92rem; }
 .setup-group dd { margin: 0 0 .5rem; overflow-wrap: anywhere; }
+.defs dl { margin: .6rem 0 0; }
+.defs dt { font-weight: 650; }
+.defs dd { margin: 0 0 .6rem; color: var(--muted); max-width: 70ch; }
 #setup-send { margin: .8rem 0 0; }
 #setup-bar { max-width: 720px; margin-inline: auto; }
 #setup-next { flex: 1; min-height: 50px; }
@@ -515,7 +522,10 @@ details summary { cursor: pointer; color: var(--brand); padding: .5rem 0; font-w
 .check span { flex: 1; }
 .account input[readonly] { background: var(--soft); }
 .switch { margin: .4rem 0 0; }
-#team p > button.link { min-height: 0; padding: 0; }
+#team p > button.link, #backup-body p > button.link { min-height: 0; padding: 0; }
+#team-begin h3 { margin: 1.5rem 0 .3rem; }
+#team-begin > h3:first-child { margin-top: 0; }
+#team-begin + .switch { margin-top: 1.1rem; }
 .teamnow[data-tone="error"] { color: var(--red); font-weight: 600; }
 .teamnow[data-tone="warn"] { color: var(--amber); font-weight: 600; }
 #team-people li { flex-wrap: wrap; }
@@ -572,6 +582,11 @@ dialog::backdrop { background: rgba(8, 20, 14, .55); }
 .sheet-actions { position: sticky; bottom: -1.1rem; background: var(--card); padding: .8rem 0 1rem; margin-bottom: -1.1rem; }
 .onhand b { font-size: 2rem; }
 .lotlist li { display: flex; align-items: center; gap: .4rem; padding: .3rem 0; flex-wrap: wrap; }
+.lotlist .held { border-left: 3px solid var(--red); padding-left: .7rem; margin: .3rem 0; }
+.lotlist .held p { flex-basis: 100%; margin: 0; }
+.holdform { border: 1px solid var(--line); border-radius: 14px; padding: 1rem; margin: .8rem 0; }
+.holdform h3 { margin-top: 0; }
+.holdform > label { margin-bottom: .8rem; }
 .itemactions { display: grid; grid-template-columns: repeat(4, 1fr); gap: .5rem; margin: .8rem 0; }
 .itemactions button { background: var(--m-bg); color: var(--m); border-color: transparent; flex-direction: column; gap: .15rem; font-size: .92rem; font-weight: 600; padding: .6rem .2rem; }
 .facts { margin: .6rem 0; }

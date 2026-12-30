@@ -68,6 +68,16 @@ async function addItem(page, fields) {
   await page.click("#save-btn");
 }
 
+/** Save a backup file: locked if there is a password, and otherwise with the two presses that takes. */
+async function saveBackup(page, password, from = "#export-backup") {
+  await page.click(from);
+  if (password) await page.fill("#backup-form [name=password]", password);
+  else await page.click("#backup-plain");
+  const [file] = await Promise.all([page.waitForEvent("download"), page.click(password ? "#backup-form button[type=submit]" : "#backup-plain")]);
+  return file;
+}
+const BACKUP_PASSWORD = "beans rice corn peas";
+
 const row = (page, name) => page.locator("#log-rows .row", { has: page.locator(".row-text", { hasText: name }) });
 const qty = (page, name) => row(page, name).locator(".row-controls input");
 const toastText = (page) => page.textContent("#toast");
@@ -218,7 +228,7 @@ describe("app", { concurrency: 3 }, () => {
     await page.fill("#log-people", "4");
     await page.click("#log-save");
     assert.match(await toastText(page), /Visit saved: 2 items/);
-    assert.match(await page.textContent("#log-tally"), /Today: 1 household, 5 items/);
+    assert.match(await page.textContent("#log-tally"), /Today: 1 visit, 5 items/);
     assert.equal(await qty(page, "Tuna").inputValue(), "", "ready for the next household");
     assert.equal(await page.inputValue("#log-people"), "");
 
@@ -240,7 +250,7 @@ describe("app", { concurrency: 3 }, () => {
     // Report.
     await open(page, "reports");
     const cards = await page.locator("#report-cards .card").allTextContents();
-    for (const want of [/^Household visits1 ?4 people/, /^Items handed out5 ?\d lbs/, /^Items received17/, /^Items thrown out1 ?2 lbs/]) {
+    for (const want of [/^Visits1 ?4 people/, /^Items handed out5 ?\d lbs/, /^Items received17/, /^Items thrown out1 ?2 lbs/]) {
       assert.ok(cards.some((c) => want.test(c)), `${want} in ${cards.join("|")}`);
     }
     assert.match(await page.textContent("#by-source"), /Food drive/);
@@ -555,7 +565,7 @@ describe("app", { concurrency: 3 }, () => {
     await page.waitForSelector("#moved:not([hidden])");
     assert.equal(await page.isVisible("#team-chip"), false, "nobody signs in at the old address");
     assert.equal(await page.getAttribute("#moved-link", "href"), now);
-    const [file] = await Promise.all([page.waitForEvent("download"), page.click("#moved-backup")]);
+    const file = await saveBackup(page, "", "#moved-backup");
     assert.match(await readFile(await file.path(), "utf8"), /"Rice"/);
     assert.deepEqual(problems, []);
     await context.close();
@@ -636,7 +646,8 @@ describe("app", { concurrency: 3 }, () => {
     await page.click("#gs-sample");
     await open(page, "settings");
     const before = await saved(page);
-    const [dl] = await Promise.all([page.waitForEvent("download"), page.click("#export-backup")]);
+    const dl = await saveBackup(page);
+    assert.match(dl.suggestedFilename(), /^pantry-backup-\d{4}-\d{2}-\d{2}\.json$/);
     const backupPath = await dl.path();
     assert.match(await page.textContent("#last-backup"), /Last backup saved/);
 
@@ -658,6 +669,104 @@ describe("app", { concurrency: 3 }, () => {
     await page.setInputFiles("#import-backup", bad);
     await page.waitForFunction(() => /isn't a backup/.test(document.querySelector("#backup-status").textContent));
     assert.deepEqual(problems, []);
+    await context.close();
+  });
+
+  test("a locked backup opens on another device with its password, and shows nothing without it", async () => {
+    const { page, context, problems } = await freshPage();
+    await page.click("#gs-sample");
+    const before = await saved(page);
+    await open(page, "settings");
+    await page.click("#export-backup");
+    await page.fill("#backup-form [name=password]", "too short");
+    await page.click("#backup-form button[type=submit]");
+    await page.waitForFunction(() => /at least 15 characters/.test(document.querySelector("#backup-form .status").textContent));
+    await page.keyboard.press("Escape");
+    assert.match(await page.textContent("#last-backup"), /No backup saved/);
+    const file = await saveBackup(page, BACKUP_PASSWORD);
+    assert.match(file.suggestedFilename(), /^pantry-backup-\d{4}-\d{2}-\d{2}-locked\.json$/);
+    await page.waitForFunction(() => /locked with your password/.test(document.querySelector("#backup-status").textContent));
+    assert.match(await page.textContent("#last-backup"), /Last backup saved/);
+    assert.equal(await page.isVisible("#backup-dialog"), false);
+    const text = await readFile(await file.path(), "utf8");
+    for (const i of before.items) assert.ok(!text.includes(i.name), i.name);
+
+    const other = await freshPage(PHONE);
+    await open(other.page, "settings");
+    const load = () => other.page.setInputFiles("#import-backup", { name: file.suggestedFilename(), mimeType: "application/json", buffer: Buffer.from(text) });
+    const opens = async (password) => {
+      await other.page.fill("#backup-form [name=password]", password);
+      await other.page.click("#backup-form button[type=submit]");
+    };
+    await load();
+    await other.page.waitForSelector("#backup-dialog[open]");
+    assert.match(await other.page.textContent("#backup-dialog"), /Open a locked backup.*-locked\.json.*was saved on /s);
+    await opens("beans rice corn pea");
+    await other.page.waitForFunction(() => /doesn't open this file/.test(document.querySelector("#backup-form .status").textContent));
+    await other.page.keyboard.press("Escape");
+    assert.equal(await other.page.locator("#confirm-restore").count(), 0);
+    await load();
+    await opens(BACKUP_PASSWORD);
+    await other.page.waitForSelector("#confirm-restore");
+    assert.equal(await other.page.isVisible("#backup-dialog"), false);
+    assert.match(await other.page.textContent("#backup-status"), new RegExp(`has ${SAMPLE} items.*Restoring replaces everything`));
+    assert.equal((await saved(other.page))?.items.length || 0, 0, "nothing is replaced before the second press");
+    await other.page.click("#confirm-restore");
+    const now = await saved(other.page);
+    for (const k of ["items", "transactions", "bags"]) assert.deepEqual(now[k], before[k], k);
+    assert.deepEqual([...problems, ...other.problems], []);
+    await context.close();
+    await other.context.close();
+  });
+
+  test("a backup's password can be made up for you, and leaving it out takes a second press", async () => {
+    const { page, context, problems } = await freshPage(PHONE);
+    await page.click("#gs-sample");
+    await open(page, "settings");
+    let files = 0;
+    page.on("download", () => files++);
+    await page.click("#export-backup");
+    assert.equal(await page.evaluate(() => document.activeElement.name), "password");
+    await page.click("#backup-suggest");
+    const field = page.locator("#backup-form [name=password]");
+    const made = await field.inputValue();
+    assert.match(made, /^([a-z2-9]{4}-){4}[a-z2-9]{4}$/);
+    assert.equal(await field.getAttribute("type"), "text", "it can be read, to write it down");
+    await page.click("#backup-plain");
+    assert.match(await page.textContent("#backup-plain"), /anyone with the file can read it/);
+    assert.equal(files, 0);
+    const [file] = await Promise.all([page.waitForEvent("download"), page.click("#backup-form button[type=submit]")]);
+    assert.ok(!(await readFile(await file.path(), "utf8")).includes(made));
+    assert.deepEqual(problems, []);
+    await context.close();
+  });
+
+  test("sending a backup from a phone sends the locked file, even if the phone wants another press first", async () => {
+    const context = await browser.newContext(PHONE);
+    context.setDefaultTimeout(10000);
+    await context.addInitScript(() => {
+      window.sent = [];
+      let fussy = 1; // Safari forgets a press if the file takes too long to lock
+      navigator.canShare = () => true;
+      navigator.share = async ({ files }) => {
+        if (fussy-- > 0) throw new DOMException("no press", "NotAllowedError");
+        window.sent.push([files[0].name, await files[0].text()]);
+      };
+    });
+    const page = await context.newPage();
+    await page.goto(base);
+    await page.click("#gs-sample");
+    await open(page, "settings");
+    await page.click("#share-backup");
+    await page.fill("#backup-form [name=password]", BACKUP_PASSWORD);
+    await page.click("#backup-form button[type=submit]");
+    await page.click("#backup-send");
+    await page.waitForFunction(() => window.sent.length === 1);
+    const [[name, text]] = await page.evaluate(() => window.sent);
+    assert.match(name, /-locked\.json$/);
+    assert.equal(JSON.parse(text).locked, 1);
+    assert.ok(!text.includes("Rice"));
+    await page.waitForFunction(() => /Backup sent/.test(document.querySelector("#backup-status").textContent));
     await context.close();
   });
 
@@ -738,7 +847,10 @@ describe("app", { concurrency: 3 }, () => {
         page.evaluate(() => {
           const root = document.querySelector("dialog[open]") || document;
           const seen = (n) => n.getClientRects().length && getComputedStyle(n).visibility !== "hidden";
+          const words = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
           return {
+            // People who talk to their phone say what they read on a button.
+            unsaid: [...root.querySelectorAll("button[aria-label], a[aria-label]")].filter((b) => seen(b) && !words(b.getAttribute("aria-label")).includes(words(b.textContent))).map((b) => b.outerHTML.slice(0, 110)),
             overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
             clipped: [...root.querySelectorAll(".box, .row, .items, .savebar, table")].filter((b) => seen(b) && b.scrollWidth > b.clientWidth + 1).map((b) => b.className || b.id),
             small: [...root.querySelectorAll("button:not(.namelink), a.button, a.big, a.mode, a.tab, select, input:not([type=checkbox]):not([type=radio]):not([type=file]), #setup-body .ticks label")]
@@ -746,7 +858,7 @@ describe("app", { concurrency: 3 }, () => {
               .map((b) => b.outerHTML.slice(0, 90)),
           };
         });
-      const clean = { overflow: false, clipped: [], small: [] };
+      const clean = { unsaid: [], overflow: false, clipped: [], small: [] };
       await page.waitForSelector("#preview-body svg");
       assert.deepEqual(await audit(), clean, "front page");
       await page.click("#gs-sample");
@@ -1023,11 +1135,11 @@ describe("app", { concurrency: 3 }, () => {
     assert.ok(quarter > month * 2, `${quarter} meals in 90 days, ${month} in 30`);
     await page.click("#metric [data-metric=visits]");
     await page.locator("#weekly-chart .slot").last().focus();
-    assert.match(await page.textContent("#weekly-chart .viz-tip"), /to .*\d+ household visits/);
+    assert.match(await page.textContent("#weekly-chart .viz-tip"), /to .*\d+ visits?/);
     // The chart adds up to the same total as the figures above it, even when the period isn't whole weeks.
     await page.selectOption("#report-preset", "last-30");
     await page.waitForSelector("#weekly-chart .slot"); // charts are drawn with the browser's next frame
-    const visits = (await page.locator("#weekly-chart .slot").evaluateAll((all) => all.map((g) => Number(g.getAttribute("aria-label").match(/: (\d+) household/)[1])))).reduce((n, v) => n + v, 0);
+    const visits = (await page.locator("#weekly-chart .slot").evaluateAll((all) => all.map((g) => Number(g.getAttribute("aria-label").match(/: (\d+) visit/)[1])))).reduce((n, v) => n + v, 0);
     assert.equal(visits, Number((await page.locator("#report-cards .num").first().textContent()).replace(/,/g, "")));
     await page.selectOption("#report-preset", "custom");
     await page.fill("#report-form [name=from]", "2001-01-01");
@@ -1142,6 +1254,207 @@ describe("app", { concurrency: 3 }, () => {
     await page.click("#ai-forget");
     assert.equal(await page.isVisible("#ai-connect"), true);
     assert.deepEqual(problems.filter((x) => !/401/.test(x)), []);
+    await context.close();
+  });
+
+  /** A page whose pantry has ten jars of peanut butter: four dated in 50 days, six in 140. Nine more were handed out before. */
+  async function withButter(opts) {
+    const p = await freshPage(opts);
+    const { page } = p;
+    const [soon, late, before] = [await day(page, 50), await day(page, 140), await day(page, -3)];
+    await page.evaluate(
+      ({ soon, late, before }) => {
+        const base = { recordedAt: `${before}T15:00:00.000Z`, date: before, itemId: "pb", itemName: "Peanut butter", unit: "jars", category: "Canned protein", lbs: 0 };
+        const transactions = [
+          { ...base, id: "t1", type: "receive", source: "Food drive", delta: 13, lots: [{ expires: soon, delta: 13 }] },
+          { ...base, id: "t2", type: "distribute", visitId: "v1", delta: -5, lots: [{ expires: soon, delta: -5 }] },
+          { ...base, id: "t3", type: "distribute", visitId: "v2", delta: -4, lots: [{ expires: soon, delta: -4 }] },
+        ];
+        const items = [
+          { id: "pb", name: "Peanut butter", unit: "jars", category: "Canned protein", location: "Shelf B2", barcodes: ["51500255162"], lots: [{ expires: soon, quantity: 4 }, { expires: late, quantity: 6 }] },
+          { id: "rice", name: "Rice", unit: "bags", category: "Grains & pasta", quantity: 20 },
+        ];
+        localStorage.setItem("pantry.data.v2", JSON.stringify({ schemaVersion: 4, items, transactions, settings: {}, bags: [] }));
+      },
+      { soon, late, before }
+    );
+    await page.reload();
+    return { ...p, soon, late, words: (d) => page.evaluate((x) => new Date(x + "T12:00").toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }), d) };
+  }
+  async function openItem(page, name) {
+    await open(page, "inventory");
+    await page.locator(".itemrow", { hasText: name }).click();
+    await page.waitForSelector("#item-dialog[open]");
+  }
+  const item = (page) => page.locator("#item-view");
+
+  test("recalled food goes on hold: nobody can hand it out, everyone sees why, and it can come off hold", async () => {
+    const { page, context, problems, soon, words } = await withButter(PHONE);
+    await openItem(page, "Peanut butter");
+    await item(page).getByRole("button", { name: "Put on hold" }).click();
+    const form = page.locator("#hold-form");
+    const boxes = form.getByRole("checkbox");
+    assert.deepEqual([await boxes.count(), await boxes.nth(0).isChecked(), await boxes.nth(1).isChecked()], [2, true, true]);
+    await boxes.nth(1).uncheck();
+    assert.match(await form.textContent(), /9 jars with that date were handed out in 2 visits/);
+    await form.getByLabel("Note").fill("FDA notice, lot 4412");
+    await form.getByRole("button", { name: "Put on hold" }).click();
+    assert.match(await toastText(page), /Put 4 jars of Peanut butter on hold/);
+    const line = item(page).locator(".lotlist li").first();
+    assert.match(await line.textContent(), /On hold.*Recalled.*FDA notice, lot 4412/s);
+    assert.match(await item(page).locator(".lotlist").textContent(), /6 best by/);
+    await page.keyboard.press("Escape");
+
+    await page.locator("#filters .chip", { hasText: "On hold 1" }).click();
+    assert.equal(await page.locator(".itemrow").count(), 1);
+    assert.match(await page.locator(".itemrow").textContent(), /On hold/);
+
+    await open(page, "home");
+    const todo = page.locator("#todo-list .todo-item").first();
+    assert.match(await todo.textContent(), /Decide about 4 jars of Peanut butter.*On hold since .*: recalled, FDA notice, lot 4412\./);
+
+    await open(page, "handout");
+    assert.match(await row(page, "Peanut butter").textContent(), /6 jars on hand/);
+    assert.match(await row(page, "Peanut butter").textContent(), new RegExp(`Leave the ones dated ${await words(soon)}\\. They're on hold`));
+    await qty(page, "Peanut butter").fill("7");
+    assert.match(await row(page, "Peanut butter").textContent(), /Only 6 jars can be handed out\. 4 more are on hold\./);
+    await page.click("#log-save");
+    assert.match(await page.textContent("#log-status"), /Not saved.*only 6 jars/);
+    assert.equal(await qty(page, "Peanut butter").evaluate((n) => n === document.activeElement), true, "the box to correct is ready to type in");
+    await qty(page, "Peanut butter").fill("6");
+    await page.click("#log-save");
+    assert.match(await toastText(page), /Visit saved/);
+    assert.deepEqual(await lotsOf(page, "Peanut butter"), [`4@${soon}`]);
+
+    await open(page, "reports");
+    await page.selectOption("#history-type", "hold");
+    const entry = page.locator("#history-list > li");
+    assert.equal(await entry.count(), 1);
+    assert.match(await entry.textContent(), /Put on hold.*Peanut butter, 4 jars.*Recalled.*FDA notice, lot 4412/s);
+    assert.equal(await entry.getByRole("button", { name: /Undo/ }).count(), 0);
+
+    await openItem(page, "Peanut butter");
+    await item(page).getByRole("button", { name: "Take off hold" }).click();
+    await form.getByLabel("Note").fill("Ours has another lot number");
+    await form.getByRole("button", { name: "Take off hold" }).click();
+    assert.match(await toastText(page), /Took 4 jars of Peanut butter off hold/);
+    assert.doesNotMatch(await item(page).locator(".lotlist").textContent(), /On hold/);
+    await page.click("#toast button");
+    assert.match(await item(page).locator(".lotlist").textContent(), /On hold/, "undo puts it on hold again");
+    assert.deepEqual(problems, []);
+    await context.close();
+  });
+
+  test("searching for or scanning food that is on hold says not to hand it out", async () => {
+    const { page, context, problems } = await withButter(PHONE);
+    await open(page, "handout");
+    await qty(page, "Peanut butter").fill("2");
+    await qty(page, "Rice").fill("1");
+    // A coordinator puts all of it on hold in another window while this visit is being packed.
+    const other = await context.newPage();
+    await other.goto(base);
+    await openItem(other, "Peanut butter");
+    await item(other).getByRole("button", { name: "Put on hold" }).click();
+    await other.locator("#hold-form").getByRole("button", { name: "Put on hold" }).click();
+    await page.waitForSelector("#log-notes:not([hidden])");
+    assert.match(await page.textContent("#log-notes"), /Peanut butter is on hold, so it was taken off this list\. Take it out of the bag/);
+    assert.equal(await qty(page, "Rice").inputValue(), "1");
+
+    await page.fill("#log-search", "peanut");
+    const found = row(page, "Peanut butter");
+    assert.match(await found.textContent(), /On hold.*Don't hand it out/s);
+    assert.equal(await found.locator("input").count(), 0);
+    await page.fill("#log-search", "051500255162");
+    await page.press("#log-search", "Enter");
+    assert.match(await toastText(page), /Peanut butter is on hold\. Don't hand it out\./);
+    await page.click("#log-type");
+    await page.fill("#log-text", "2 peanut butter");
+    await page.click("#log-read");
+    assert.match(await page.textContent("#log-notes"), /Peanut butter is on hold/);
+    assert.deepEqual((await saved(page)).items[0].holds.map((h) => h.why), ["Recalled", "Recalled"]);
+    assert.deepEqual(problems, []);
+    await context.close();
+  });
+
+  test("a hold survives edits, deliveries and spreadsheets, and ends with the food thrown out as recalled", async () => {
+    const { page, context, problems, soon } = await withButter();
+    await openItem(page, "Peanut butter");
+    await item(page).getByRole("button", { name: "Put on hold" }).click();
+    await page.locator("#hold-form").getByRole("checkbox").nth(1).uncheck();
+    await page.locator("#hold-form").getByRole("button", { name: "Put on hold" }).click();
+
+    await page.click("#edit-item");
+    assert.deepEqual(await page.locator("#lot-rows .lot-date").evaluateAll((all) => all.map((i) => i.disabled)), [true, false]);
+    await page.fill("#item-form [name=name]", "Peanut butter, creamy");
+    await page.click("#save-btn");
+    const holds = async () => ((await saved(page)).items.find((i) => i.id === "pb").holds || []).map((h) => h.expires);
+    assert.deepEqual(await holds(), [soon]);
+
+    await open(page, "receive");
+    await qty(page, "Peanut butter").fill("3");
+    await row(page, "Peanut butter").locator("input[type=date]").first().fill(soon);
+    assert.match(await row(page, "Peanut butter").textContent(), /That date is on hold, so this will be on hold too/);
+    await page.click("#log-save");
+    assert.equal(await page.evaluate(() => window.PantryLogic.usableQuantity(JSON.parse(localStorage.getItem("pantry.data.v2")).items[0], new Date())), 6);
+
+    // A file without the column changes the stock and not the hold.
+    await open(page, "settings");
+    await page.setInputFiles("#import-csv", { name: "stock.csv", mimeType: "text/csv", buffer: Buffer.from(`name,unit,quantity,expires\n"Peanut butter, creamy",jars,9,${soon}\n`) });
+    await page.click("#confirm-import");
+    assert.deepEqual([await lotsOf(page, "Peanut butter, creamy"), await holds()], [[`9@${soon}`], [soon]]);
+
+    await openItem(page, "Peanut butter");
+    await item(page).locator(".lotlist").getByRole("button", { name: "Throw out" }).click();
+    assert.match(await toastText(page), /Threw out 9 jars/);
+    const last = (await saved(page)).transactions.at(-1);
+    assert.deepEqual([last.type, last.reason, last.delta], ["discard", "Recalled", -9]);
+    assert.match(await item(page).locator(".lotlist").textContent(), /None left.*still on hold/s);
+    await item(page).getByRole("button", { name: "Take off hold" }).click();
+    await page.locator("#hold-form").getByRole("button", { name: "Take off hold" }).click();
+    assert.deepEqual(await holds(), []);
+    assert.deepEqual(problems, []);
+    await context.close();
+  });
+
+  test("one of something is written as one, and visits are called visits", async () => {
+    const { page, context, problems } = await freshPage();
+    await page.evaluate((date) => {
+      const items = [
+        { id: "corn", name: "Corn", unit: "cans", category: "Canned vegetables", par: 12, quantity: 1, expires: date },
+        { id: "milk", name: "Milk", unit: "cartons", category: "Dairy & eggs", dateType: "use-by", quantity: 1, expires: "2020-01-01" },
+        { id: "rice", name: "Rice", unit: "bags", category: "Grains & pasta", par: 2, quantity: 1, holds: [{ expires: "", why: "Recalled" }] },
+      ];
+      const t = { recordedAt: new Date().toISOString(), date: window.PantryLogic.formatDate(new Date()), itemId: "corn", itemName: "Corn", unit: "cans", category: "Canned vegetables", lbs: 1 };
+      const transactions = [{ ...t, id: "a", type: "receive", delta: 3 }, { ...t, id: "b", type: "distribute", visitId: "v1", delta: -1 }, { ...t, id: "c", type: "distribute", visitId: "v2", delta: -1 }];
+      localStorage.setItem("pantry.data.v2", JSON.stringify({ schemaVersion: 4, items, transactions, settings: {}, bags: [] }));
+    }, await day(page, 3));
+    await page.reload();
+    const wrong = /.{0,30}(?<![\d.,])1 (cans|cartons|bags|units|items|lbs|meals|people|visits|households)\b.{0,20}/;
+    for (const name of ["home", "plan", "receive", "handout", "count", "discard", "inventory", "reports", "donations"]) {
+      await open(page, name);
+      const text = await page.locator("main").innerText();
+      assert.equal(text.match(wrong)?.[0], undefined, name);
+      if (!["home", "handout", "reports"].includes(name)) continue;
+      // Someone who comes twice is two visits, and the tracker can't know that they are one household.
+      assert.doesNotMatch(text.replace(/this household is taking|people in household|household goods/gi, ""), /household/i, name);
+      if (name !== "home") assert.match(text, name === "handout" ? /Today: 2 visits/ : /visits/i);
+    }
+    await open(page, "reports");
+    await page.click("#definitions summary");
+    assert.match(await page.innerText("#definitions"), /a household that comes twice is two visits/);
+    for (const metric of ["lbs", "units", "visits"]) {
+      await page.click(`#metric [data-metric=${metric}]`);
+      await page.locator("#weekly-chart .slot").last().focus();
+      assert.match(await page.innerText("#weekly-chart .viz-tip"), /2 (lbs|items|visits)/);
+      assert.deepEqual((await page.locator("#weekly-chart .slot").evaluateAll((all) => all.map((g) => g.getAttribute("aria-label")))).filter((t) => wrong.test(t)), []);
+    }
+    for (const name of ["Corn", "Milk", "Rice"]) {
+      await openItem(page, name);
+      await page.locator("#item-view details summary").first().click().catch(() => {});
+      assert.equal((await item(page).innerText()).match(wrong)?.[0], undefined, name);
+      await page.keyboard.press("Escape");
+    }
+    assert.deepEqual(problems, []);
     await context.close();
   });
 

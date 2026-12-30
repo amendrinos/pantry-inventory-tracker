@@ -23,7 +23,7 @@
   const ERASE = 18;
   const NOTHING = new Uint8Array(0);
   // The version of the changes this app sends. The access rules refuse any other, so nobody can pretend that everyone needs an update.
-  const VERSION = 2;
+  const VERSION = 3;
 
   function encode(bytes) {
     let s = "";
@@ -34,7 +34,6 @@
   const text = (v) => ({ stringValue: v });
   const num = (v) => ({ integerValue: String(v) });
   const blob = (v) => ({ bytesValue: encode(v) });
-  const flag = (v) => ({ booleanValue: v });
   const when = (ms) => ({ timestampValue: new Date(ms).toISOString() });
   const map = (o) => ({ mapValue: { fields: Object.fromEntries(Object.entries(o).map(([k, v]) => [k, blob(v)])) } });
   const readBlob = (f) => decode(f?.bytesValue || "");
@@ -141,10 +140,12 @@
       dropPerson: (uid) => commit([wipe(person(uid))]),
 
       // ----- starting and joining -----
+      /** Did the person who runs this site approve this address for starting a pantry? Google only answers someone about their own. */
+      approved: async (email) => !!(await get(`/approved/${encodeURIComponent(email)}`)),
       /** Start sharing, with `me` { uid, email } as the first coordinator. */
       startPantry: (space, me, { pub, name, sealed, home, log }) =>
         commit([
-          make(pantry(space), { owner: text(me.uid), epoch: num(1), two: flag(false), closing: text("") }),
+          make(pantry(space), { owner: text(me.uid), epoch: num(1), closing: text("") }),
           make(epoch(space, 1), { prev: blob(NOTHING), boxes: map({ [me.uid]: sealed }) }),
           make(member(space, me.uid), memberFields(me, { role: "lead", pub, name, k: 1, log })),
           note(space, log, me.uid, "start"),
@@ -175,10 +176,10 @@
       leave: (space, uid, log) => commit([...(log ? [note(space, log, uid, "leave")] : []), wipe(member(space, uid))]),
 
       // ----- the pantry and its keys -----
-      /** { epoch, two, closing }, or null if it's gone. */
+      /** { epoch, closing }, or null if it's gone. */
       async pantry(space) {
         const d = await get(`/pantries/${space}`);
-        return d && { epoch: Number(d.f.epoch?.integerValue || 0), two: d.f.two?.booleanValue === true, closing: d.f.closing?.stringValue || "" };
+        return d && { epoch: Number(d.f.epoch?.integerValue || 0), closing: d.f.closing?.stringValue || "" };
       },
       /** { prev, boxes: { uid: bytes }, at } for one of the pantry's keys. */
       async epoch(space, n) {
@@ -215,7 +216,6 @@
       },
       /** Replace the open invite, or close it if there is no `i`. */
       setInvite: (space, i, { by, log }) => commit([{ update: { name: invite(space), fields: inviteFields(i || closed) } }, note(space, log, by, i ? "invite" : "cancel")]),
-      requireTwo: (space, { by, log }) => commit([edit(pantry(space), { two: flag(true) }), note(space, log, by, "two")]),
       /** The newest entries in the access log: [{ t, by, act, who }]. */
       async log(space) {
         const rows = await list(space, "log", LOG, { orderBy: [{ field: { fieldPath: "t" }, direction: "DESCENDING" }] });

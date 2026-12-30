@@ -10,7 +10,7 @@
   const N = root.PantryNutrition;
   const C = root.PantryCharts;
   const H = root.PantryHomeScreen;
-  const { $, el, fill, fmtNum, plural, fmtDate, download } = root.PantryUI;
+  const { $, el, fill, fmtNum, plural, amount, fmtDate, download } = root.PantryUI;
 
   const pct = (v) => (v > 0 && v < 0.01 ? "Under 1%" : `${Math.round(v * 100)}%`);
   const DAY = 86400000;
@@ -98,7 +98,7 @@
       const change = (a, b) => (b > 0 ? (a - b) / b : null);
       if (prev && r.distributed.visits) {
         const c = change(r.distributed.visits, prev.distributed.visits);
-        if (c !== null) out.push(Math.abs(c) < 0.03 ? `About as many households came as in the ${prev.days} days before.` : `${pct(Math.abs(c))} ${c > 0 ? "more" : "fewer"} households came than in the ${prev.days} days before.`);
+        if (c !== null) out.push(Math.abs(c) < 0.03 ? `About as many visits as in the ${prev.days} days before.` : `${pct(Math.abs(c))} ${c > 0 ? "more" : "fewer"} visits than in the ${prev.days} days before.`);
       }
       const src = r.received.bySource;
       const got = src.reduce((n, s) => n + val(s), 0);
@@ -139,7 +139,7 @@
       fill(
         $("#weekly-chart"),
         metric === "visits"
-          ? C.columns({ label: "Household visits each week", series: [{ name: "Household visits", cls: "s-out" }], slots: weeks.map((w) => slot(w, [w.visits])) })
+          ? C.columns({ label: "Visits each week", series: [{ name: "Visits", cls: "s-out" }], slots: weeks.map((w) => slot(w, [w.visits])) })
           : C.columns({
               label: `Food in, handed out and thrown out each week, in ${metric === "lbs" ? "pounds" : "items"}`,
               unit: metric === "lbs" ? "lbs" : "items",
@@ -158,11 +158,12 @@
     function barList(host, rows, cls, emptyText) {
       const lbs = rows.some((x) => x.lbs);
       const val = (x) => (lbs ? x.lbs : x.quantity);
+      const text = (v) => (lbs ? amount(Math.round(v), "lbs") : fmtNum(Math.round(v)));
       const list = [...rows].sort((a, b) => val(b) - val(a)).filter((x) => val(x) > 0);
       const top = list.length <= 11 ? 11 : 10;
-      const shown = list.slice(0, top).map((x) => ({ name: x.key, value: val(x), text: `${fmtNum(Math.round(val(x)))}${lbs ? " lbs" : ""}`, cls }));
+      const shown = list.slice(0, top).map((x) => ({ name: x.key, value: val(x), text: text(val(x)), cls }));
       const rest = list.slice(top).reduce((n, x) => n + val(x), 0);
-      if (rest) shown.push({ name: "Everything else", value: rest, text: `${fmtNum(Math.round(rest))}${lbs ? " lbs" : ""}`, cls: "s-quiet" });
+      if (rest) shown.push({ name: "Everything else", value: rest, text: text(rest), cls: "s-quiet" });
       fill(host, shown.length ? C.bars(shown) : el("p", { class: "hint", text: emptyText }));
     }
 
@@ -189,15 +190,16 @@
         if (isFood.get(t.itemId) !== false) ranks[byId.get(t.itemId) || "none"] += Math.abs(t.delta);
       }
 
-      const lbs = r.distributed.lbs;
-      $("#hero-num").textContent = fmtNum(lbs ? P.meals(lbs) : r.distributed.quantity);
-      $("#hero-what").textContent = lbs ? "meals' worth of food handed out" : "items handed out";
+      const lbs = r.distributed.foodLbs;
+      const hero = lbs ? P.meals(lbs) : r.distributed.quantity;
+      $("#hero-num").textContent = fmtNum(hero);
+      $("#hero-what").textContent = lbs ? `${hero === 1 ? "meal's" : "meals'"} worth of food handed out` : `${L.unitFor(hero, "items")} handed out`;
       fill($("#hero-say"), takeaways(r, prev, ranks).map((t) => el("li", { text: t })));
       const card = (num, label, note) => el("div", { class: "card tile" }, el("div", { class: "lbl tile-label", text: label }), el("div", { class: "num tile-value" }, el("b", { text: num })), ...note.filter(Boolean).map((t) => el("div", { class: "tile-note", text: t })));
-      const weight = (x) => (x.lbs ? `${fmtNum(Math.round(x.lbs))} lbs` : "");
+      const weight = (x) => (x.lbs ? amount(Math.round(x.lbs), "lbs") : "");
       fill(
         $("#report-cards"),
-        card(fmtNum(r.distributed.visits), "Household visits", [r.distributed.people ? `${r.distributed.visitsWithSize < r.distributed.visits ? "At least " : ""}${fmtNum(r.distributed.people)} people` : "", delta(r.distributed.visits, prev?.distributed.visits)]),
+        card(fmtNum(r.distributed.visits), "Visits", [r.distributed.people ? `${r.distributed.visitsWithSize < r.distributed.visits ? "At least " : ""}${plural(r.distributed.people, "person", "people")}` : "", delta(r.distributed.visits, prev?.distributed.visits)]),
         card(fmtNum(r.distributed.quantity), "Items handed out", [weight(r.distributed), delta(r.distributed.quantity, prev?.distributed.quantity)]),
         card(fmtNum(r.received.quantity), "Items received", [weight(r.received), delta(r.received.quantity, prev?.received.quantity)]),
         card(fmtNum(r.discarded.quantity), "Items thrown out", [weight(r.discarded), delta(r.discarded.quantity, prev?.discarded.quantity)])

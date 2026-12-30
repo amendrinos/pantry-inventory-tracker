@@ -2,6 +2,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const L = require("../logic.js");
+const G = require("../ledger.js");
 
 const TODAY = new Date(2027, 0, 10); // Jan 10, 2027
 
@@ -67,6 +68,19 @@ test("normalizeItem validates and sanitizes input", () => {
   assert.equal(ok.item.dateType, "use-by");
   assert.equal(ok.item.unit, "units");
   assert.ok(ok.item.id);
+});
+
+test("an id can't be a name that every JavaScript object already has", () => {
+  for (const id of ["__proto__", "constructor", "toString"]) {
+    assert.match(item({ id }).id, /^i[a-z0-9]{6,}$/, id);
+    const t = G.normalizeTransaction({ id, type: "receive", date: "2027-01-05", itemId: id, delta: 2 });
+    assert.match(t.id, /^t[a-z0-9]{6,}$/, id);
+    assert.equal(t.itemId, "", id);
+  }
+  assert.equal(item({ id: " corn " }).id, "corn");
+  // Such rows are matched by name instead, like rows without an id.
+  const { items } = L.itemsFromCSV("id,name,quantity,unit,expires\nconstructor,Corn,3,cans,2027-02-01\nconstructor,Corn,4,cans,2027-03-01\n");
+  assert.deepEqual(items.map((i) => [i.name, i.quantity]), [["Corn", 7]]);
 });
 
 test("buildReport sorts flags first-expiring-first", () => {
@@ -176,4 +190,17 @@ test("itemsFromCSV reports bad rows instead of failing", () => {
   assert.match(errors[0], /^row 3: name is required/);
   assert.match(errors[1], /^row 4: quantity/);
   assert.deepEqual(L.itemsFromCSV("foo,bar\n1,2").errors, ['header must include at least "name" and "quantity"']);
+});
+
+test("one of something is written as one", () => {
+  for (const [unit, one] of [["cans", "can"], ["boxes", "box"], ["loaves", "loaf"], ["lbs", "lb"], ["units", "unit"], ["bunches", "bunch"], ["pouches", "pouch"], ["Cans", "Can"], ["dozen", "dozen"], ["glass", "glass"], ["15 oz cans", "15 oz can"], ["gas", "gas"], ["pieces", "piece"], ["cases", "case"], ["packages", "package"]]) {
+    assert.equal(L.unitFor(1, unit), one, unit);
+    assert.equal(L.unitFor(2, unit), unit, unit);
+    assert.equal(L.unitFor(0, unit), unit, unit);
+    assert.equal(L.unitFor(0.5, unit), unit, unit);
+  }
+  assert.equal(L.unitFor(1, ""), "");
+  const needs = [{ category: "Dairy & eggs", priority: "high", items: [{ name: "Eggs", unit: "cartons", short: 0.4, have: 0, par: 1 }] }];
+  assert.match(L.draftDonationRequest(needs, { amounts: true }), /Eggs \(about 1 carton\)/);
+  assert.match(L.buildClaudePrompt(needs, "", {}), /target 1 carton\)/);
 });

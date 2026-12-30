@@ -11,6 +11,8 @@
  *     before it are already part of what was seen on the shelf; later ones
  *     still apply.
  *   - For names, targets, bags and settings, the latest change wins.
+ *   - So it does for food on hold, separately for each package date. Two
+ *     people who put different dates on hold both get their way.
  *
  * It also keeps track of who did what. Every entry says whose account sent it, an
  * undone entry stays on record with who undid it, and stock that changes without
@@ -26,8 +28,9 @@
   "use strict";
 
   // 2: items can carry nutrition label numbers, and settings the weeks to plan for (app version 3.0.0).
-  // A phone that only knows an older version asks for a reload, so nothing is quietly dropped.
-  const PATCH_VERSION = 2;
+  // 3: food can be on hold (4.1.0).
+  // A phone that only knows an older version asks for a reload, so nothing is quietly dropped or handed out.
+  const PATCH_VERSION = 3;
   const FIELDS = ["name", "category", "unit", "par", "dateType", "location", "notes", "lbsPerUnit", "barcodes", "countedAt", "uncounted", "nutrition"];
   // lastBackupAt stays on each device: a backup saved on one phone isn't on the others.
   const SHARED_SETTINGS = ["pantryName", "contactName", "contactInfo", "soonDays", "watchDays", "lowStockRatio", "coverWeeks"];
@@ -36,6 +39,7 @@
   const isStamp = (s) => typeof s === "string" && STAMP.test(s) && parseInt(s.slice(0, 9), 36) <= LAST_MS;
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  const isId = (id) => typeof id === "string" && id !== "" && L.cleanId(id) === id;
   const DAY = 86400000;
   const LATE = 10 * 60000; // how far clocks may differ
   const KEPT = 500; // of the undone entries, and of the changes without an entry, that stay on each device
@@ -78,11 +82,13 @@
   // ---------- the shared record ----------
 
   /**
-   * items: id -> { add, del, v: values, f: field stamps, count: { at, lots }, deltas: { stamp: lots } }
+   * items: id -> { add, del, v: values, f: field stamps, h: { package date: { at, v: hold or null } },
+   *   count: { at, lots }, deltas: { stamp: lots } }
    * bags and settings: key -> { at, v }.   people: account id -> { at, v: name }
    * gone: id -> { del, back, by, tx } for undone history entries. `by` undid it, `tx` is what it said, and
    *   `back` is set when the undo was itself undone. `copy` means tx came from whoever brought it back.
-   * odd: stamp -> { by, items } for stock changes that no entry explains: see leftOver().
+   * odd: stamp -> { by, items } for stock changes that no entry explains: see leftOver(). `freed` in it is
+   *   item id -> package dates that were taken off hold without an entry.
    */
   const emptyDoc = () => ({ items: {}, bags: {}, settings: {}, gone: {}, people: {}, odd: {}, last: "" });
 
@@ -102,15 +108,17 @@
     let short = 0;
     for (const q of sum.values()) if (q < 0) short = L.round2(short - q);
     const lots = L.cleanLots([...sum].map(([expires, quantity]) => ({ expires, quantity })));
-    return short ? L.takeFromLots(lots, short).rest : lots;
+    // What is on hold has been set aside, so it can't be what was handed out twice.
+    return short ? L.takeFromLots(lots, short, (l) => !entry.h[l.expires]?.v).rest : lots;
   }
+  const holdsOf = (entry) => Object.entries(entry.h).filter(([, x]) => x.v).map(([expires, x]) => ({ ...x.v, expires }));
 
   /** The app's data as this record describes it. */
   function toData(doc, transactions, local) {
     const items = Object.entries(doc.items)
       .filter(([, e]) => e.add > e.del)
       .sort(([a, x], [b, y]) => (x.add < y.add ? -1 : x.add > y.add ? 1 : a < b ? -1 : 1))
-      .map(([id, e]) => L.normalizeItem({ ...e.v, id, quantity: 0, lots: shelfLots(e) }))
+      .map(([id, e]) => L.normalizeItem({ ...e.v, id, quantity: 0, lots: shelfLots(e), holds: holdsOf(e) }))
       .filter((r) => !r.errors.length)
       .map((r) => r.item);
     const bags = Object.entries(doc.bags)
@@ -123,6 +131,9 @@
   }
 
   // ---------- patches ----------
+
+  /** An item's holds by package date, without repeating the date. */
+  const holdsByDate = (item) => new Map((item.holds || []).map(({ expires, ...hold }) => [expires, hold]));
 
   /**
    * What changed between two versions of the data. Returns null if nothing did.
@@ -147,10 +158,14 @@
         e.set = {};
         for (const f of FIELDS) if (item[f] !== undefined) e.set[f] = item[f];
         e.count = pairs(L.lotsOf(item));
+        if (item.holds) e.hold = Object.fromEntries(holdsByDate(item));
       } else if (was !== item) {
         const set = {};
         for (const f of FIELDS) if (!same(was[f], item[f])) set[f] = item[f] ?? null; // null clears it on the other devices too
         if (Object.keys(set).length) e.set = set;
+        const [holds, wasHolds] = [holdsByDate(item), holdsByDate(was)];
+        const hold = [...new Set([...wasHolds.keys(), ...holds.keys()])].filter((d) => !same(holds.get(d), wasHolds.get(d)));
+        if (hold.length) e.hold = Object.fromEntries(hold.map((d) => [d, holds.get(d) || null]));
         const lots = new Map(pairs(L.lotsOf(item)));
         const wasLots = new Map(pairs(L.lotsOf(was)));
         if (counted.has(id) || (has(set, "countedAt") && item.countedAt)) e.count = [...lots];
@@ -206,6 +221,17 @@
   const flat = (o) => Object.fromEntries(Object.entries(isObject(o) ? o : {}).filter(([, v]) => simple(v)));
   const flatList = (list) => (Array.isArray(list) ? list.slice(0, 400).filter(isObject).map(flat) : []);
 
+  /** What a patch says about holds: package date -> the hold, or null to end it. */
+  function cleanHold(raw) {
+    const out = {};
+    for (const [expires, h] of Object.entries(raw).slice(0, 400)) {
+      if (expires && !L.parseDate(expires)) continue;
+      if (h === null) out[expires] = null;
+      else if (isObject(h)) for (const [d, hold] of holdsByDate(L.withHolds({}, [{ ...flat(h), expires }]))) out[d] = hold;
+    }
+    return out;
+  }
+
   /**
    * A patch from another device, with anything malformed dropped. Null if it can't be used at all.
    * `by` is the account the storage service says it came from, never what the patch claims, and `t`
@@ -228,13 +254,13 @@
   function readPatch(raw, by, t) {
     if (!isObject(raw) || !Number.isInteger(raw.v) || raw.v < 1 || raw.v > PATCH_VERSION || !isStamp(raw.at)) return null;
     if (t !== undefined && timeOf(raw.at) > t + LATE) return null;
-    const entries = (o) => Object.entries(isObject(o) ? o : {}).filter(([k, v]) => k.length <= 40 && k !== "__proto__" && v !== undefined);
+    const entries = (o) => Object.entries(isObject(o) ? o : {}).filter(([k, v]) => isId(k) && v !== undefined);
     const p = { v: PATCH_VERSION, at: raw.at, items: {}, tx: [], txDel: [], txBack: [], bags: {}, settings: {}, by: String(by || "") };
     if (t) p.t = t;
     if (raw.start) p.start = 1;
     if (typeof raw.who === "string" && cleanName(raw.who)) p.who = cleanName(raw.who);
     for (const [id, e] of entries(raw.items)) {
-      if (!id || !e || typeof e !== "object") continue;
+      if (!e || typeof e !== "object") continue;
       const out = {};
       if (e.add) out.add = 1;
       if (e.del) out.del = 1;
@@ -250,14 +276,15 @@
       }
       if (Array.isArray(e.count) || e.add) out.count = cleanPairs(e.count, false);
       if (e.delta) out.delta = cleanPairs(e.delta, true);
+      if (isObject(e.hold)) out.hold = cleanHold(e.hold);
       p.items[id] = out;
     }
     p.tx = (Array.isArray(raw.tx) ? raw.tx : [])
-      .filter((x) => isObject(x) && typeof x.id === "string" && x.id)
+      .filter((x) => isObject(x) && isId(x.id) && (!x.itemId || isId(x.itemId)))
       .map((x) => G.normalizeTransaction({ ...flat(x), lots: flatList(x.lots) }))
       .filter(Boolean);
-    for (const k of ["txDel", "txBack"]) p[k] = (Array.isArray(raw[k]) ? raw[k] : []).filter((id) => typeof id === "string" && id && id.length <= 40);
-    for (const [id, b] of entries(raw.bags)) if (id) p.bags[id] = isObject(b) ? { name: simple(b.name) ? b.name : "", lines: flatList(b.lines) } : null;
+    for (const k of ["txDel", "txBack"]) p[k] = (Array.isArray(raw[k]) ? raw[k] : []).filter(isId);
+    for (const [id, b] of entries(raw.bags)) p.bags[id] = isObject(b) ? { name: simple(b.name) ? b.name : "", lines: flatList(b.lines) } : null;
     for (const [k, v] of entries(raw.settings)) if (SHARED_SETTINGS.includes(k) && simple(v)) p.settings[k] = v;
     return p;
   }
@@ -322,17 +349,25 @@
       const said = new Map();
       const say = (id, q) => said.set(id, L.round2((said.get(id) || 0) + q));
       const again = new Set(p.txBack);
-      for (const t of p.tx) say(t.itemId, ((again.has(t.id) && all.get(t.id)) || t).delta);
+      const freed = new Map(); // item id -> dates that were taken off hold, less those that an entry explains
+      if (!p.start) for (const [id, c] of Object.entries(p.items)) if (c.hold) freed.set(id, new Set(Object.keys(c.hold).filter((d) => !c.hold[d])));
+      const explain = (t) => t.lots.forEach((l) => freed.get(t.itemId)?.delete(l.expires));
+      for (const t of p.tx) {
+        if (t.type === "release") explain(t);
+        if (!G.isHold(t)) say(t.itemId, ((again.has(t.id) && all.get(t.id)) || t).delta);
+      }
       const notYet = []; // undone here, but this device hasn't seen the entry itself
       for (const id of p.txDel) {
-        if (all.has(id)) say(all.get(id).itemId, -all.get(id).delta);
-        else notYet.push(id);
+        const t = all.get(id);
+        if (!t) notYet.push(id);
+        else if (t.type === "hold") explain(t);
+        else if (!G.isHold(t)) say(t.itemId, -t.delta);
       }
       const odd = {};
       for (const [id, c] of Object.entries(p.items)) {
         if (!copied.has(id)) {
-          const e = next.items[id] || { add: "", del: "", v: {}, f: {}, count: null, deltas: {} };
-          next.items[id] = { ...e, v: { ...e.v }, f: { ...e.f }, deltas: { ...e.deltas } };
+          const e = next.items[id] || { add: "", del: "", v: {}, f: {}, h: {}, count: null, deltas: {} };
+          next.items[id] = { ...e, v: { ...e.v }, f: { ...e.f }, h: { ...e.h }, deltas: { ...e.deltas } };
           copied.add(id);
         }
         const e = next.items[id];
@@ -344,6 +379,7 @@
             e.f[f] = at;
           }
         }
+        for (const [d, v] of Object.entries(c.hold || {})) if (at > (e.h[d]?.at || "")) e.h[d] = { at, v };
         if (c.count && (!e.count || at > e.count.at)) {
           e.count = { at, lots: c.count };
           for (const d of Object.keys(e.deltas)) if (d <= at) delete e.deltas[d];
@@ -354,8 +390,10 @@
       }
       if (!p.start) for (const [id, q] of said) if (q && !p.items[id]) odd[id] = { change: -q };
       const sent = p.t - timeOf(at) > DAY ? { sent: p.t } : {};
-      if (Object.keys(odd).length || notYet.length) {
-        next.odd[at] = { by: p.by || "", ...(p.start ? { start: 1 } : {}), ...(notYet.length ? { undo: notYet } : {}), ...sent, items: { ...next.odd[at]?.items, ...odd } };
+      const free = Object.fromEntries([...freed].filter(([, dates]) => dates.size).map(([id, dates]) => [id, [...dates]]));
+      if (Object.keys(odd).length || notYet.length || Object.keys(free).length) {
+        const o = next.odd[at];
+        next.odd[at] = { by: p.by || "", ...(p.start ? { start: 1 } : {}), ...(notYet.length ? { undo: notYet } : {}), ...sent, items: { ...o?.items, ...odd }, ...withFreed({ ...o?.freed, ...free }) };
       }
       for (const id of p.txDel) {
         const g = next.gone[id] || { del: "", back: "" };
@@ -388,14 +426,20 @@
     for (const [at, o] of Object.entries(next.odd)) {
       if (!o.undo?.some((id) => all.has(id))) continue;
       const items = { ...o.items };
+      const freed = { ...o.freed };
       const undo = o.undo.filter((id) => {
         const t = all.get(id);
         if (!t) return true;
+        if (G.isHold(t)) {
+          if (t.type === "hold" && has(freed, t.itemId)) freed[t.itemId] = freed[t.itemId].filter((d) => d !== t.lots[0].expires);
+          return false;
+        }
         const { change } = items[t.itemId] || { change: 0 };
         if (change !== undefined) items[t.itemId] = { change: L.round2(change + t.delta) };
         return false;
       });
-      next.odd[at] = { ...o, items, undo };
+      const { freed: was, ...rest } = o;
+      next.odd[at] = { ...rest, items, undo, ...(was ? withFreed(freed) : {}) };
       if (!undo.length) delete next.odd[at].undo;
     }
     const live = [...all.values()].filter((t) => !undone(next.gone[t.id]));
@@ -403,12 +447,18 @@
     return { doc: trim(next), transactions: live };
   }
 
+  /** What was taken off hold without an entry, as part of a record in `odd`: nothing if there is none. */
+  function withFreed(freed) {
+    const left = Object.entries(freed).filter(([, dates]) => dates.length);
+    return left.length ? { freed: Object.fromEntries(left) } : {};
+  }
+
   /** Drop what turned out to be explained, and the oldest of what is only kept for looking back. */
   function trim(doc) {
     for (const [at, o] of Object.entries(doc.odd)) {
       if (o.undo) continue;
       const items = Object.fromEntries(Object.entries(o.items).filter(([, x]) => x.change !== 0 && !x.fine));
-      if (!Object.keys(items).length) delete doc.odd[at];
+      if (!Object.keys(items).length && !o.freed) delete doc.odd[at];
       else doc.odd[at] = { ...o, items };
     }
     for (const at of Object.keys(doc.odd).sort().slice(0, -KEPT)) delete doc.odd[at];
@@ -421,6 +471,7 @@
   /**
    * What the history shows besides its entries, newest first:
    * undone: [{ entry, by, at, sent }] and other: [{ by, at, sent, start, items: [{ id, name, unit, kind, quantity }] }]
+   * An item that was taken off hold without an entry has kind "release", and `dates`.
    */
   function trail(doc) {
     const latest = (a, b) => (a.key < b.key ? 1 : a.key > b.key ? -1 : 0);
@@ -430,20 +481,22 @@
       .map(([id, g]) => ({ key: g.del + id, entry: g.tx, by: g.by || "", at: timeOf(g.del), sent: g.sent }));
     // Stock of an item that had been removed by then doesn't matter to anyone.
     const removed = (e, at) => !!e && !!e.del && e.del < at && !(e.add > e.del && e.add < at);
+    const about = (id) => ({ id, name: String(doc.items[id]?.v.name || "An item"), unit: String(doc.items[id]?.v.unit || "") });
     const others = Object.entries(doc.odd).map(([at, o]) => ({
       key: at,
       by: o.by,
       at: timeOf(at),
       sent: o.sent,
       start: !!o.start,
-      items: Object.entries(o.items)
-        .filter(([id, x]) => x.change !== 0 && !x.fine && !(x.change && removed(doc.items[id], at)))
-        .map(([id, x]) => {
-          const [kind] = Object.keys(x);
-          const { name, unit } = doc.items[id]?.v || {};
-          return { id, name: String(name || "An item"), unit: String(unit || ""), kind, quantity: kind === "remove" ? undefined : x[kind] };
-        })
-        .sort((a, b) => (a.id < b.id ? -1 : 1)),
+      items: [
+        ...Object.entries(o.items)
+          .filter(([id, x]) => x.change !== 0 && !x.fine && !(x.change && removed(doc.items[id], at)))
+          .map(([id, x]) => {
+            const [kind] = Object.keys(x);
+            return { ...about(id), kind, quantity: kind === "remove" ? undefined : x[kind] };
+          }),
+        ...Object.entries(o.freed || {}).map(([id, dates]) => ({ ...about(id), kind: "release", quantity: undefined, dates })),
+      ].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
     }));
     return { undone: undoneOnes.sort(latest).map(plain), other: others.filter((o) => o.items.length).sort(latest).map(plain) };
   }
@@ -503,7 +556,8 @@
     const out = emptyDoc();
     if (!raw || typeof raw !== "object") return out;
     const obj = (o) => (o && typeof o === "object" && !Array.isArray(o) ? o : {});
-    for (const [id, e] of Object.entries(obj(raw.items))) {
+    const byId = (o) => Object.entries(obj(o)).filter(([id]) => isId(id));
+    for (const [id, e] of byId(raw.items)) {
       if (!e || typeof e !== "object") continue;
       const deltas = {};
       for (const [at, lots] of Object.entries(obj(e.deltas))) if (isStamp(at)) deltas[at] = cleanPairs(lots, true);
@@ -512,15 +566,20 @@
         del: isStamp(e.del) ? e.del : "",
         v: obj(e.v),
         f: obj(e.f),
+        h: Object.fromEntries(
+          Object.entries(obj(e.h))
+            .filter(([d, x]) => (!d || L.parseDate(d)) && isObject(x) && isStamp(x.at) && (x.v === null || isObject(x.v)))
+            .map(([d, x]) => [d, { at: x.at, v: x.v && cleanHold({ [d]: x.v })[d] }])
+        ),
         count: e.count && isStamp(e.count.at) ? { at: e.count.at, lots: cleanPairs(e.count.lots, false) } : null,
         deltas,
       };
     }
-    for (const k of ["bags", "settings"]) for (const [id, x] of Object.entries(obj(raw[k]))) if (x && isStamp(x.at)) out[k][id] = { at: x.at, v: x.v ?? null };
+    for (const k of ["bags", "settings"]) for (const [id, x] of byId(raw[k])) if (x && isStamp(x.at)) out[k][id] = { at: x.at, v: x.v ?? null };
     for (const [id, x] of Object.entries(obj(raw.people))) if (x && isStamp(x.at) && cleanName(x.v)) out.people[id] = { at: x.at, v: cleanName(x.v) };
     const sent = (x) => (Number.isFinite(x.sent) ? { sent: x.sent } : {});
     const ids = (list) => (Array.isArray(list) ? list.filter((id) => typeof id === "string") : []);
-    for (const [id, g] of Object.entries(obj(raw.gone))) {
+    for (const [id, g] of byId(raw.gone)) {
       if (!isObject(g)) continue;
       const tx = g.tx ? G.normalizeTransaction(g.tx) : null;
       out.gone[id] = { del: isStamp(g.del) ? g.del : "", back: isStamp(g.back) ? g.back : "", ...(typeof g.by === "string" ? { by: g.by } : {}), ...sent(g), ...(g.copy ? { copy: 1 } : {}), ...(tx ? { tx } : {}) };
@@ -528,12 +587,13 @@
     for (const [at, o] of Object.entries(obj(raw.odd))) {
       if (!isStamp(at) || !isObject(o)) continue;
       const items = {};
-      for (const [id, x] of Object.entries(obj(o.items))) {
+      for (const [id, x] of byId(o.items)) {
         const kind = ["count", "change", "add", "remove", "fine"].find((k) => Number.isFinite(x?.[k]));
         if (kind) items[id] = { [kind]: x[kind] };
       }
       const undo = ids(o.undo);
-      out.odd[at] = { by: String(o.by || ""), ...(o.start ? { start: 1 } : {}), ...(undo.length ? { undo } : {}), ...sent(o), items };
+      const freed = Object.fromEntries(byId(o.freed).map(([id, dates]) => [id, ids(dates).filter((d) => !d || L.parseDate(d))]));
+      out.odd[at] = { by: String(o.by || ""), ...(o.start ? { start: 1 } : {}), ...(undo.length ? { undo } : {}), ...sent(o), items, ...withFreed(freed) };
     }
     out.last = isStamp(raw.last) ? raw.last : "";
     return out;
