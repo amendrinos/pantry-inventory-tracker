@@ -23,7 +23,7 @@ test("empty storage loads empty data", () => {
   const { data, warnings, migrated } = S.createStore(fakeBackend()).load();
   assert.deepEqual(data.items, []);
   assert.deepEqual(data.transactions, []);
-  assert.equal(data.schemaVersion, 3);
+  assert.equal(data.schemaVersion, S.SCHEMA_VERSION);
   assert.deepEqual(warnings, []);
   assert.equal(migrated, false);
 });

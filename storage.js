@@ -18,7 +18,8 @@
   const APP_ID = "pantry-inventory-tracker";
   // Version 3 lets an item hold several package dates and adds standard bags.
   // Version 2 data is upgraded as it is read. The storage key keeps its name.
-  const SCHEMA_VERSION = 3;
+  // Version 4 lets food be on hold. An app that doesn't know that would hand it out, so it must refuse the data.
+  const SCHEMA_VERSION = 4;
   const KEY = "pantry.data.v2";
   const DRAFT_KEY = "pantry.draft.v1"; // an unfinished list on the Log screen
   const SETUP_KEY = "pantry.setup.v1"; // answers to the setup questionnaire

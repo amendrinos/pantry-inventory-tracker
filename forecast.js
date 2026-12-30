@@ -38,10 +38,19 @@
     const byItem = new Map();
     const openDays = new Set(); // days when anything was handed out
     const visitDay = new Map();
+    const holds = new Map(); // item id -> [{ expires, from, to }] in days ago, for holds that have ended
+    const since = new Map();
     let first = -1;
     for (const t of transactions) {
       const d = Math.max(0, ago(t.date));
       if (!Number.isFinite(d)) continue;
+      if (t.type === "hold" || t.type === "release") {
+        const [{ expires }] = t.lots;
+        const key = `${t.itemId}|${expires}`;
+        if (t.type === "hold") since.set(key, d);
+        else if (since.has(key)) holds.set(t.itemId, [...(holds.get(t.itemId) || []), { expires, from: since.get(key), to: d }]);
+        continue;
+      }
       if (d > first) first = d;
       if (!byItem.has(t.itemId)) byItem.set(t.itemId, []);
       byItem.get(t.itemId).push({ ago: d, type: t.type, delta: t.delta, lots: t.lots || [] });
@@ -52,7 +61,7 @@
     }
     const open = Array.from({ length: MAX_WEEKS }, () => []);
     for (const d of openDays) if (d < MAX_WEEKS * 7) open[Math.floor(d / 7)].push(d);
-    return { byItem, open, visitDay, first, ago, handsOut: openDays.size > 0 };
+    return { byItem, open, visitDay, holds, first, ago, handsOut: openDays.size > 0 };
   }
 
   /** Whole weeks available when the first record is `first` days old. */
@@ -72,16 +81,19 @@
     const net = new Array(days).fill(0);
     const came = new Array(days).fill(false);
     const out = new Array(days).fill(0);
-    // Food past a use-by date can't be handed out, so on those days it doesn't count as there.
+    // Food that is on hold or past a use-by date can't be handed out, so on those days it doesn't count as there.
     const strict = item.dateType === "use-by";
-    const dated = new Map(strict ? L.lotsOf(item).map((l) => [l.expires, l.quantity]) : []);
-    const moves = Array.from({ length: strict ? days : 0 }, () => []);
+    const held = [...(item.holds || []).map((h) => ({ expires: h.expires, from: h.since ? index.ago(h.since) : 0, to: -1 })), ...(index.holds.get(item.id) || [])];
+    const byDate = strict || held.length > 0;
+    const blocked = (expires, d) => (strict && expires && index.ago(expires) > d) || held.some((h) => h.expires === expires && d <= h.from && d > h.to);
+    const dated = new Map(byDate ? L.lotsOf(item).map((l) => [l.expires, l.quantity]) : []);
+    const moves = Array.from({ length: byDate ? days : 0 }, () => []);
     for (const e of events) {
       if (e.ago >= days) continue;
       net[e.ago] += e.delta;
       if (e.delta > 0) came[e.ago] = true;
       if (e.type === "distribute") out[e.ago] -= e.delta;
-      if (strict) moves[e.ago].push(...e.lots);
+      if (byDate) moves[e.ago].push(...e.lots);
     }
     // Walk back from what is on the shelf now to know which days it was there.
     const there = new Array(days);
@@ -90,7 +102,7 @@
       const start = stock - net[d];
       let past = 0;
       for (const m of moves[d] || []) dated.set(m.expires, (dated.get(m.expires) || 0) - m.delta);
-      for (const [expires, q] of dated) if (expires && index.ago(expires) > d) past += Math.max(0, q);
+      for (const [expires, q] of dated) if (blocked(expires, d)) past += Math.max(0, q);
       there[d] = start - past > 0.001 || came[d] || out[d] > 0;
       stock = start;
     }

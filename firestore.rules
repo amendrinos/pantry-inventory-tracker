@@ -107,7 +107,7 @@ service cloud.firestore {
         allow create: if isActive(space)
           && change.matches('^[A-Za-z0-9_-]{20}$')
           && after().keys().hasOnly(['v', 'k', 'c', 't', 'by'])
-          && after().v == 2
+          && after().v == 3
           && after().c is bytes
           && after().c.size() <= 131072
           && after().t == request.time

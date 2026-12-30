@@ -13,7 +13,7 @@
  */
 // ---------- Written by `npm run seal`. Run that after changing any file ----------
 const VERSION = "4.0.1";
-const CACHE = "pantry-app-4.0.1-8e2f95a927e7";
+const CACHE = "pantry-app-4.0.1-ed02e271d2a1";
 const FILES = {
   "index.html": "37da4c0ca15a075ac3e3ff17fbfabc6b4ebd0b7256e6f66bc2b85b39f35dc179",
   "manifest.webmanifest": "8049f56219cd57bc0c9e0dfce2399546ba1dd4f139ea959b19659141d78ffc86",
@@ -21,20 +21,20 @@ const FILES = {
   "icons/icon-180.png": "8f9f45d9d5ea5f38f6d382f19614557432a95ff1395bb6c511006def119abe1d",
   "styles.css": "9faa3861b776b503f2b788895d87e34420da20f804850d1f2c0e73c0f1d6fda1",
   "nutrition.js": "d78f6f256127fa366c2753a1be7e31158634fe8405e3e520285daa8a764ad3ce",
-  "logic.js": "3bd575866897b7ff7078ced787009e987f0d7dbc327dc7fe7d9586d7a2a44084",
-  "ledger.js": "47d8edf5bab14ea38b97765aa612d5b6150f3be857319bf7b8ad5e9e0711142b",
-  "forecast.js": "227b7d274cd9783928f77d24399cc94e330ed21a1552172b34f280db1c036abe",
-  "plan.js": "6b80a8a909ec39127907ee7b037f9a07f93cfe7e42d199e7cd0820f104998d6a",
-  "storage.js": "eca2b06984c78e8dd1620099c880f7c162fe41216ff5cd07815fc87c871d903b",
+  "logic.js": "b046850214ddb949c6776d594a4895b5ec40488f7a8c1aa9e728f96dc0b3df28",
+  "ledger.js": "fb4fc2a262a9f93e9dfa0a09968f9fd05e8c1f5c7b5000e4e6513e47350c4538",
+  "forecast.js": "e11ca4f9fbcd33228fa0610ea9dd20177f1b7cba9e099ec064fd9e74828c07c4",
+  "plan.js": "53b2508f9e81899be24f9d6188a4637449b8bcee20ffc0fc5a38dab7cc96b35c",
+  "storage.js": "90a896d404fd59478aa829e4ad6cd2bed41d01ba99398fb34ef9587350dea91c",
   "catalog.js": "cf07c86ea5849307b857747f08423df60690398419bf3436acb5d66ccfbe1a9e",
   "quicklog.js": "bf35704c29eb9bf994b47eae99f1298712c252ecf64ef90f902939dd2dee8c53",
   "sample-data.js": "22c40a957a3a3bfae7ffbf0a70a65bfb31cf7401412a6ba8b7b7650676012597",
   "setup.js": "789205d218eac848304edcabdfe4f37d80b333fb8bbb087f6e218781eff92ce8",
-  "sync.js": "610f515ab9f1350f3813b053046fe7b4aaa330c3501d9d3f42e1d75143d8c110",
+  "sync.js": "fc97b2a4afee7f210693687550bc80045b666ca76b562d71ce8f8ae5cc9b3da0",
   "vault.js": "c7d4e9f76bc7e39559a4d14aa407c744440bbeed86201efbf1aede6125623106",
   "keychain.js": "39a749ffd4732062086879156bb3a9f301d84ba83b622d477a37994747a04b03",
   "auth.js": "eaae58b5ca2d87a2865ec5ab0229ee53e27774455e282aedd9c1b33250ba9bb1",
-  "cloud.js": "904371884e5e9cc4e5cca3301de358ae54f9939dd1b7ed988777e5e40481df5d",
+  "cloud.js": "3bda1b710ef8e40effd93f1fcb76bc1ea24fc0e51f16fa6a5b108ea4a0d4621f",
   "team-config.js": "af93928396496249a9261919179baefd38b61afedd1aa231e80a8a689efaa5a7",
   "team.js": "a1d164cadeab3676a5167b7d8d7b70316ca0468a2471b8a18e970e5dc1669595",
   "ui.js": "3fd417e2671dbf03570131563b90f5e1e53d24c43eee4a89e0d37d8d918d60a6",

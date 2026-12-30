@@ -23,7 +23,7 @@
   const ERASE = 18;
   const NOTHING = new Uint8Array(0);
   // The version of the changes this app sends. The access rules refuse any other, so nobody can pretend that everyone needs an update.
-  const VERSION = 2;
+  const VERSION = 3;
 
   function encode(bytes) {
     let s = "";
