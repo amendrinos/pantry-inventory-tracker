@@ -36,10 +36,10 @@ Living tracker so any session can pick up the work. Update it as tasks move. Dec
 | M11 | v2.2: team sharing (sign-in, encryption, sync, roles, offline), connected to Firebase | done |
 | M12 | v3.0: forecasting and planning, new look and front page, nutrition ranks, reports with comparisons, optional assistant | done |
 | M13 | v4.0: security release. Own address, personal keys, approvals with a check code, key changes, two-step sign-in, access log, page policy and headers, a checked offline copy, tests that attack, code scanning, daily check of the live site. Attacked by two fresh reviewers, and what they found is fixed (D31) | done, live since 2026-12-29 |
-| M14 | v4.0.1: a forgotten password is replaced after signing in with an emailed link, because Google refuses the setting that the first way needed (D35). The key's limits are set in a way that Google accepts | done |
+| M14 | v4.0.1: a forgotten password is replaced after signing in with an emailed link, because Google refuses the setting that the first way needed (D35). The key's limits are set in a way that Google accepts | done, live since 2026-12-30 |
 
 ## Outstanding tasks (priority order)
-- P1 Publish v4.0.1 (human): the steps are in docs/SHARING_SETUP.md. Then `npm run check:live`, and try "Forgot your password?" with a real mailbox, because its link leads through a page of Google's that the tests can't use
+- P1 Try "Forgot your password?" on the live site with a real mailbox, because its link leads through a page of Google's that the tests can't use (human)
 - P1 Try team sharing on two real phones on the live site: create the coordinator's account, confirm the email, start sharing, ask to join from the second phone, read out the code and type it in, turn on two-step sign-in (human)
 - P1 Review by a security professional, a professor or a class before a pantry relies on sharing
 - P1 Pilot with a real pantry (ODU Monarch Pantry emailed 2026-12-23, no reply yet)

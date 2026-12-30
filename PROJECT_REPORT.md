@@ -31,7 +31,7 @@ Found while writing it up, and fixed: the check for leaked passwords let a passw
 
 Found by the two reviewers, and fixed: a removed person who got into a teammate's email was handed the new key, deleting single lines from the access log was possible for a coordinator, an old invite link could be misused by whoever controls the storage, the history hid who undid an entry or changed stock without one, and one change dated far ahead made everyone's counts wrong. [The full list](docs/SECURITY_DESIGN.md#what-the-reviews-found) says how each works now. Their smaller finds were fixed too. The biggest: every saved file is now checked before it is used, so bad code can't stay in the offline copy.
 
-**Version 4.0.1, the same day.** Publishing 4.0.0 on Google's real service showed two things that the tests, with their pretend Google, had taken for granted. Google refused to let the project's emails open the site directly, so a forgotten password couldn't have been replaced. And its command-line tool now refuses to limit a key that was used in the last 7 days. A forgotten password is now replaced after signing in with an emailed link, which needs neither setting (DECISIONS.md D35), and the setup line asks for the key's limits in a way that Google accepts. The setup line also shows Google's own reason beside anything it refuses.
+**Version 4.0.1, the same day.** Publishing 4.0.0 on Google's real service showed two things that the tests, with their pretend Google, had taken for granted. Google refused to let the project's emails open the site directly, so a forgotten password couldn't have been replaced. And its command-line tool now refuses to limit a key that was used in the last 7 days. A forgotten password is now replaced after signing in with an emailed link, which needs neither setting (DECISIONS.md D35), and the setup line asks for the key's limits in a way that Google accepts. The setup line also shows Google's own reason beside anything it refuses. This version went live on 30 December.
 
 ## Status of functionality
 
@@ -44,7 +44,7 @@ Found by the two reviewers, and fixed: a removed person who got into a teammate'
 | Access rules | Completed, every condition shown to matter | `emulator/rules.test.mjs`, `rules-exact.test.mjs`, `mutate-rules.mjs` |
 | Page policy, headers, framing | Completed, verified in Chromium | `e2e/app.e2e.mjs` |
 | An offline copy that can't be tampered with | Completed, verified in Chromium | `tests/sw.test.js`, `e2e/app.e2e.mjs` |
-| Publishing at foodpantrytracker.web.app | Script completed, verified against a pretend Google. **Runs for real when Alexandros pastes the line** | `tests/setup-script.test.js`, `tests/check-live.test.js` |
+| Publishing at foodpantrytracker.web.app | Completed. Alexandros published 4.0.0 on 29 December 2026 and 4.0.1 on 30 December. Every day GitHub compares the live site with this code, and asks Google for things that a stranger must not get | `scripts/check-live.mjs`, `tests/setup-script.test.js`, `tests/check-live.test.js` |
 | Log screen (four jobs, list saved as one event, undo, unfinished list kept) | Completed, verified | unit + e2e |
 | Typed, pasted and spoken lists | Completed, verified. Speech comes from the phone keyboard's microphone, so what is tested is the text | `tests/quicklog.test.js`, e2e |
 | Barcode scanning by camera or USB scanner | Completed, verified with a made-up camera video and simulated typing | e2e |
