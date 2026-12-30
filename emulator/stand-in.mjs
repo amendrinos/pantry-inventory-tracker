@@ -24,8 +24,13 @@ export function codeFor(secret, at = Date.now()) {
 }
 
 /**
- * { config, close(), off, spent }: `config` is for the app. Set `off` to act like a project without two-step sign-in,
- * and add an email to `spent` to act as if the day's sign-in links were used up when that address asks for one.
+ * { config, close(), off, spent, terse, keeps }: `config` is for the app. Set `off` to act like a project without
+ * two-step sign-in, and add an email to `spent` to act as if the day's sign-in links were used up when that address
+ * asks for one.
+ *
+ * Google's documentation leaves some answers open, so the app has to manage with either. Set `terse` for the least
+ * it allows: turning two-step sign-in on gives a sign-in that doesn't mention it, and turning it off ends the
+ * sign-in. Set `keeps` for a sign-in that still mentions the second step after a new password.
  */
 export async function standIn() {
   const factors = new Map(); // account → { id, secret }
@@ -33,13 +38,14 @@ export async function standIn() {
   const half = new Map(); // pending credential → { uid, tokens }
   const behind = new Map(); // refresh token we made up → the emulator's
   const latest = new Map(); // account → the emulator's newest refresh token
-  const me = { off: false, spent: new Set() };
+  const dead = new Set(); // refresh tokens that were cancelled
+  const me = { off: false, spent: new Set(), terse: false, keeps: false };
   const uidOf = (idToken) => JSON.parse(Buffer.from(idToken.split(".")[1], "base64url")).user_id;
   const good = (secret, code) => [-30000, 0, 30000].some((d) => codeFor(secret, Date.now() + d) === code);
   const strong = (idToken, id) => altered(idToken, (t) => void Object.assign(t.firebase, { sign_in_second_factor: "totp", second_factor_identifier: id }));
   const issue = (uid, idToken) => {
     const refreshToken = "second-" + randomBytes(12).toString("hex");
-    behind.set(refreshToken, { real: latest.get(uid), id: factors.get(uid).id });
+    behind.set(refreshToken, { uid, real: latest.get(uid), id: factors.get(uid).id });
     return { idToken: strong(idToken, factors.get(uid).id), refreshToken };
   };
   const no = (message) => ({ status: 400, body: { error: { code: 400, message } } });
@@ -68,6 +74,7 @@ export async function standIn() {
           const token = JSON.parse(Buffer.from(json.idToken.split(".")[1], "base64url"));
           if (!token.email_verified) return no("UNVERIFIED_EMAIL : Need to verify email first before enrolling second factors.");
           if (Date.now() / 1000 - token.auth_time > 300) return no("CREDENTIAL_TOO_OLD_LOGIN_AGAIN");
+          if (factors.has(token.user_id)) return no("SECOND_FACTOR_EXISTS");
           const session = randomBytes(12).toString("hex");
           starting.set(session, { uid: token.user_id, secret: toBase32(randomBytes(20)) });
           return { status: 200, body: { totpSessionInfo: { sharedSecretKey: starting.get(session).secret, verificationCodeLength: 6, hashingAlgorithm: "SHA1", periodSec: 30, sessionInfo: session, finalizeEnrollmentTime: new Date(Date.now() + 300000).toISOString() } } };
@@ -77,12 +84,17 @@ export async function standIn() {
           if (!s || s.uid !== uidOf(json.idToken)) return no("INVALID_SESSION_INFO");
           if (!good(s.secret, json.totpVerificationInfo.verificationCode)) return no("INVALID_CODE");
           factors.set(s.uid, { id: randomBytes(8).toString("hex"), secret: s.secret });
-          return { status: 200, body: { ...issue(s.uid, json.idToken), totpAuthInfo: {} } };
+          return { status: 200, body: { ...(me.terse ? { idToken: json.idToken, refreshToken: latest.get(s.uid) } : issue(s.uid, json.idToken)), totpAuthInfo: {} } };
         }
         case "mfaEnrollment:withdraw": {
           const uid = uidOf(json.idToken);
           if (factors.get(uid)?.id !== json.mfaEnrollmentId) return no("MFA_ENROLLMENT_NOT_FOUND");
           factors.delete(uid);
+          if (me.terse) {
+            for (const [token, b] of behind) if (b.uid === uid) dead.add(token);
+            dead.add(latest.get(uid));
+            return { status: 200, body: {} };
+          }
           const idToken = altered(json.idToken, (t) => void (delete t.firebase.sign_in_second_factor, delete t.firebase.second_factor_identifier));
           return { status: 200, body: { idToken, refreshToken: latest.get(uid) } };
         }
@@ -105,11 +117,18 @@ export async function standIn() {
           if (r.status !== 200) return r;
           const uid = r.body.localId;
           latest.set(uid, r.body.refreshToken);
+          dead.delete(r.body.refreshToken); // the emulator uses the same one again for the same person
           const f = factors.get(uid);
           if (!f || does === "accounts:signUp") return r;
           const pending = randomBytes(12).toString("hex");
           half.set(pending, { uid, idToken: r.body.idToken });
           return { status: 200, body: { localId: uid, email: r.body.email, mfaPendingCredential: pending, mfaInfo: [{ mfaEnrollmentId: f.id, displayName: "Authenticator app", enrolledAt: new Date().toISOString(), totpInfo: {} }] } };
+        }
+        case "accounts:update": {
+          const r = await pass();
+          if (!me.keeps || r.status !== 200 || !json.idToken || !factors.has(r.body.localId)) return r;
+          latest.set(r.body.localId, r.body.refreshToken);
+          return { status: 200, body: { ...r.body, ...issue(r.body.localId, r.body.idToken) } };
         }
         case "accounts:lookup": {
           const r = await pass();
@@ -118,9 +137,10 @@ export async function standIn() {
         }
         case "token": {
           const form = new URLSearchParams(raw);
-          const b = behind.get(form.get("refresh_token"));
-          if (!b) return pass();
           const mine = form.get("refresh_token");
+          if (dead.has(mine)) return no("TOKEN_EXPIRED");
+          const b = behind.get(mine);
+          if (!b) return pass();
           form.set("refresh_token", b.real);
           const r = await pass(form.toString());
           if (r.status === 200) Object.assign(r.body, { id_token: strong(r.body.id_token, b.id), refresh_token: mine });

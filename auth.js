@@ -119,6 +119,7 @@
     const account = (what, body) => json(`v1/accounts:${what}`, body);
     const factor = (what, body) => json(`v2/accounts/${what}`, body);
     const session = (a) => ({ idToken: a.idToken || a.id_token, refreshToken: a.refreshToken || a.refresh_token });
+    const factorsOf = async (idToken) => (await account("lookup", { idToken })).users?.[0]?.mfaInfo || [];
     /** { idToken, refreshToken }, or { pending, factor } when a code from an authenticator app is needed too. */
     function signedIn(a) {
       if (!a.mfaPendingCredential) return session(a);
@@ -150,11 +151,13 @@
       },
       finishSecond: async (idToken, info, code) =>
         session(await factor("mfaEnrollment:finalize", { idToken, displayName: "Authenticator app", totpVerificationInfo: { sessionInfo: info, verificationCode: code } })),
+      /** Is it on for this account? The sign-in here may be from before that. */
+      hasSecond: async (idToken) => (await factorsOf(idToken)).length > 0,
+      /** Turn it off. Returns the new sign-in, or null if Google gave none: then it may have ended the one there was. */
       async dropSecond(idToken) {
-        const user = (await account("lookup", { idToken })).users?.[0];
         let s = null;
-        for (const f of user?.mfaInfo || []) s = session(await factor("mfaEnrollment:withdraw", { idToken: s?.idToken || idToken, mfaEnrollmentId: f.mfaEnrollmentId }));
-        return s;
+        for (const f of await factorsOf(idToken)) s = session(await factor("mfaEnrollment:withdraw", { idToken: s?.idToken || idToken, mfaEnrollmentId: f.mfaEnrollmentId }));
+        return s?.idToken ? s : null;
       },
 
       // ----- links in emails -----

@@ -25,6 +25,8 @@
   const ROLES = ["lead", "member", "waiting"];
   const NO_KEY = "The pantry's lock was changed, and no copy of the new key was made for you. To get back in, ask a coordinator for a new invite link.";
   const NO_NAME = "Enter your name, so the team can see who logged what.";
+  const NO_CONFIRM = "Open the link in the confirmation email first, then try again.";
+  const NO_SECOND = "Coordinators need two-step sign-in for this. Set it up on this screen first.";
 
   const { cleanName } = Sync;
   const wrong = (message) => new CloudError("wrong", message);
@@ -40,6 +42,7 @@
       uid: str(raw.uid, 128),
       email: str(raw.email, 320),
       confirmed: raw.confirmed === true,
+      second: raw.second === true, // signed in with a code from an authenticator app too
       name: cleanName(raw.name),
       device: /^[0-9a-z]{6}$/.test(raw.device) ? raw.device : newDevice(),
       space,
@@ -90,7 +93,6 @@
     let idToken = "";
     let tokenUntil = 0;
     let typedAt = 0; // when the password was last typed, by this device's clock
-    let second = false; // signed in with a second step
     let wrapNow = null; // unlocks this person's key online, for a while after the password is typed
     let half = null; // a sign-in waiting for its code
 
@@ -129,7 +131,7 @@
       host.changed();
     }
     function keep(changes) {
-      team = { ...(team || { v: 2, uid: "", email: "", confirmed: false, name: "", device: newDevice(), space: "", role: "", n: 0, link: null, over: false, borrowed: false, used: 0 }), ...changes };
+      team = { ...(team || { v: 2, uid: "", email: "", confirmed: false, second: false, name: "", device: newDevice(), space: "", role: "", n: 0, link: null, over: false, borrowed: false, used: 0 }), ...changes };
       store.saveTeam(team);
     }
     function forgetPantry() {
@@ -151,7 +153,6 @@
       mine = own = wrapNow = half = shown = null;
       idToken = "";
       tokenUntil = typedAt = 0;
-      second = false;
     }
     /** Sign out here. Keys and sign-in are deleted from this device. */
     async function signedOut() {
@@ -177,14 +178,15 @@
       idToken = s.idToken;
       tokenUntil = now() + c.lasts - TOKEN_SPARE_MS;
       typedAt = now() - c.age;
-      second = c.second;
       if (mine?.uid !== c.uid) mine = await keychain.get();
       if (mine?.uid !== c.uid) mine = { uid: c.uid };
       if (mine.refreshToken !== s.refreshToken) {
         mine = { ...mine, refreshToken: s.refreshToken };
         await keychain.set(mine);
       }
-      if (!team || team.uid !== c.uid || team.confirmed !== c.confirmed || team.email !== c.email) keep({ uid: c.uid, email: c.email, confirmed: c.confirmed });
+      // A coordinator's device has more to check from here on.
+      if (c.second && !team?.second) checked = false;
+      if (["uid", "email", "confirmed", "second"].some((k) => team?.[k] !== c[k])) keep({ uid: c.uid, email: c.email, confirmed: c.confirmed, second: c.second });
       return c;
     }
     /** Another tab of this browser may have signed in again or changed the password. True if it left newer keys. */
@@ -459,6 +461,7 @@
         if (e.kind !== "offline") throw e;
         throw new CloudError("offline", `The connection was cut, so your password may or may not have changed. ${next}`);
       });
+    /** Returns "code" when two-step sign-in has to be confirmed once more: see enterCode(). The inventory stays open meanwhile. */
     async function changePassword(password) {
       needProof();
       await checkNew(password, team.email);
@@ -466,14 +469,16 @@
       const s = await setLogin(await token(), p.login, "Try again in a moment. If you're asked to sign in and the old one doesn't work, use the new one.");
       // From here on only the new password works. What is stored online is still behind the old one, and this device can fix that.
       try {
-        const again = await auth.signIn(team.email, p.login).catch(() => s);
-        await arrive(again.pending ? s : again, p.wrap);
+        const next = await auth.signIn(team.email, p.login).catch(() => s);
+        await arrive(next.pending ? s : next, p.wrap);
+        if (next.pending && !team.second) half = { ...next, wrap: p.wrap, borrowed: team.borrowed, until: now() + 4 * MINUTE };
       } catch (e) {
         const message = "Your password was changed, but the connection was cut before your key could follow. Sign in again here, with the new password, before you use another device.";
         if (on()) set("signed-out", message);
         throw new CloudError(e.kind || "problem", message);
       }
       host.changed();
+      return half ? "code" : "";
     }
 
     async function resendConfirmation() {
@@ -528,9 +533,22 @@
       });
 
     // ---------- two-step sign-in ----------
+    /*
+     * Coordinators can't do without it. Someone who signed in with a password alone can only do what a volunteer
+     * can, whatever their role: see isLead() in firestore.rules, which is where Google refuses the rest.
+     */
+    const managing = (step) => async (...args) => {
+      await token();
+      if (team.role === "lead" && !team.second) throw wrong(NO_SECOND);
+      return step(...args);
+    };
+    /** What to put in an authenticator app, { key, link, session }, or null if there is nothing left to set up. */
     async function startSecond() {
       needProof();
       if (!(await checkConfirmed())) throw wrong("Confirm your email first, then try again.");
+      if (team.second) return null;
+      // Set up on another device. Only the sign-in here is from before that.
+      if (await auth.hasSecond(idToken)) throw new CloudError("prove", "Your account already uses two-step sign-in. Type your password, and then the code from your app.", "SECOND_FACTOR_EXISTS");
       try {
         const s = await auth.startSecond(idToken);
         const label = encodeURIComponent(`Pantry Tracker:${team.email}`);
@@ -540,18 +558,17 @@
         throw e;
       }
     }
+    /** False if Google's new sign-in doesn't show the second step yet. Then the person has to sign in once more. */
     async function finishSecond(session, code) {
       await useSession(await auth.finishSecond(await token(), session, String(code).replace(/\D/g, "")));
-      if (on() && team.role === "lead" && second && !ring?.two) {
-        await cloud.requireTwo(team.space, { by: team.uid, log: Vault.newId() });
-        if (ring) ring.two = true;
-      }
       host.changed();
+      return team.second;
     }
     async function dropSecond() {
       needProof();
       const s = await auth.dropSecond(await token());
       if (s) await useSession(s);
+      else await token(true); // did Google end this sign-in along with it? That shows here
       host.changed();
     }
 
@@ -574,7 +591,6 @@
       const r = {
         root: rootKey,
         n: 0,
-        two: false,
         async learn(n, key, prev) {
           known.set(n, { key, prev, vault: await Vault.openPantry(space, n, key) });
         },
@@ -587,7 +603,6 @@
           if (!p || p.closing) throw new CloudError("ended", "Sharing was turned off for this pantry.");
           // Numbers only go up. An older one would mean someone put back a key that was replaced for a reason.
           if (p.epoch < Math.max(r.n, team.n)) throw new CloudError("problem", "This pantry's key went back to an older one, which should never happen. Nothing was sent. Tell the person who runs this site.");
-          r.two = p.two;
           if (p.epoch === r.n) return;
           const e = await cloud.epoch(space, p.epoch);
           const box = e?.boxes[team.uid];
@@ -662,10 +677,16 @@
       if (name !== team.name) keep({ name });
     }
 
+    /** Has the person who runs this site approved this person's email? */
+    async function mayStart() {
+      if (!team.confirmed && !(await checkConfirmed())) throw wrong(NO_CONFIRM);
+      return cloud.approved(team.email);
+    }
     /** Share this device's inventory. This person becomes the coordinator. */
     async function start(data, name) {
       needName(name);
-      if (!(await checkConfirmed())) throw wrong("Open the link in the confirmation email first, then try again.");
+      if (!(await checkConfirmed())) throw wrong(NO_CONFIRM);
+      if (!team.second) throw wrong("Set up two-step sign-in first. A coordinator decides who sees the inventory, so a password alone isn't enough.");
       const { pub } = await me();
       const space = Vault.newSpace();
       const r = makeRing(space, Vault.newKey());
@@ -730,7 +751,7 @@
       const { link } = team;
       if (!link) throw wrong("Open an invite link first.");
       needName(name);
-      if (!(await checkConfirmed())) throw wrong("Open the link in the confirmation email first, then try again.");
+      if (!(await checkConfirmed())) throw wrong(NO_CONFIRM);
       // Another of this person's devices may have joined a team, or asked to, since this one last looked.
       const there = await readHome(await myLock(), (await cloud.person(team.uid))?.home);
       if (there.root && inTeam(await cloud.membership(there.space, team.uid))) {
@@ -1175,8 +1196,8 @@
     /** How many people are waiting to be let in. */
     async function countAsked() {
       if (!on() || team.role !== "lead") return 0;
-      const r = await keys();
-      if (r.two && !second) return 0;
+      await token();
+      if (!team.second) return 0;
       const n = (await cloud.people(team.space, "waiting")).length;
       countWaiting(n);
       return n;
@@ -1269,11 +1290,7 @@
      * pantry's key, so it is changed: at once if the password was typed just now, or else when it next is.
      */
     async function mend(r) {
-      if (team.role !== "lead" || (r.two && !second)) return;
-      if (second && !r.two) {
-        await cloud.requireTwo(team.space, by());
-        r.two = true;
-      }
+      if (team.role !== "lead" || !team.second) return;
       const list = await roster();
       countWaiting(list.filter((m) => m.role === "waiting").length);
       const { boxes } = await cloud.epoch(team.space, r.n);
@@ -1354,7 +1371,7 @@
         team
           ? {
               uid: team.uid, email: team.email, name: team.name, confirmed: team.confirmed, borrowed: team.borrowed,
-              role: team.role, link: !!team.link, closed: inPantry() && !on(), over: on() && team.over, second, mustSecond: !!ring?.two,
+              role: team.role, link: !!team.link, closed: inPantry() && !on(), over: on() && team.over, second: team.second,
             }
           : null,
       needsCode: () => !!half,
@@ -1369,7 +1386,7 @@
         const old = team;
         load();
         if (team?.uid !== old?.uid) forgetPerson();
-        else if (["confirmed", "space", "role"].some((k) => team?.[k] !== old?.[k])) {
+        else if (["confirmed", "second", "space", "role"].some((k) => team?.[k] !== old?.[k])) {
           // This page's keys and sign-in are from before that, so read both again when they're next needed.
           mine = own = null;
           tokenUntil = 0;
@@ -1390,9 +1407,9 @@
       resetPassword: (email) => auth.sendReset(String(email).trim()),
       readEmailLink, useEmailLink, finishReset,
       startSecond, finishSecond, dropSecond,
-      start, openLink, dropLink, ask, checkCode, takeBack, checkIn, enter, leave, stopForAll,
-      record, recordUndo, sync, release: takeIn,
-      people, countAsked, approve, turnAway, remove, setRole, changeLock, invite, newInvite, cancelInvite, rename, history,
+      mayStart, start, openLink, dropLink, ask, checkCode, takeBack, checkIn, enter, leave: managing(leave), stopForAll: managing(stopForAll),
+      record, recordUndo, sync, release: takeIn, rename, countAsked,
+      ...Object.fromEntries(Object.entries({ people, approve, turnAway, remove, setRole, changeLock, invite, newInvite, cancelInvite, history }).map(([name, step]) => [name, managing(step)])),
       touch, unused,
     };
   }

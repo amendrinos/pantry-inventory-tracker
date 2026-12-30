@@ -9,7 +9,8 @@ rules_version = '2';
 //
 //   waiting  has asked to join with an invite, and sees nothing yet
 //   member   can read and add changes
-//   lead     can also invite, approve, promote and remove people
+//   lead     can also invite, approve, promote and remove people, but only with
+//            two-step sign-in. With a password alone, a lead is a member.
 //   removed  can do nothing
 //
 // Three things hold for everyone: the email must be confirmed, nobody can speak
@@ -18,8 +19,9 @@ rules_version = '2';
 // last 15 minutes. Changing who has access leaves an entry in a log that nobody
 // can edit.
 //
-// Only a coordinator whose email is listed in `approved` can start a pantry.
-// The list is edited by hand in the Firebase console, and the app can't read it.
+// Only someone whose email is listed in `approved` can start a pantry, and they
+// need two-step sign-in too. The list is edited by hand in the Firebase console.
+// The app can only ask whether the person signed in is on it.
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -32,13 +34,18 @@ service cloud.firestore {
       allow delete: if isSelf(uid) && fresh();
     }
 
+    // ---------- who may start a pantry ----------
+    match /approved/{email} {
+      allow get: if confirmed() && request.auth.token.email == email;
+    }
+
     match /pantries/{space} {
       // Once sharing is switched off, this record is all that's left. It tells the other devices why.
       allow get: if isActive(space) || (confirmed() && before().closing != '');
-      allow create: if confirmed() && recent()
+      allow create: if confirmed() && recent() && second()
         && exists(/databases/$(database)/documents/approved/$(request.auth.token.email))
         && space.matches('^[A-Za-z0-9_-]{22}$')
-        && after() == {'owner': request.auth.uid, 'epoch': 1, 'two': false, 'closing': ''}
+        && after() == {'owner': request.auth.uid, 'epoch': 1, 'closing': ''}
         && existsAfter(member(space, request.auth.uid))
         && existsAfter(epochDoc(space, 1));
       allow update: if isLead(space) && (
@@ -46,8 +53,6 @@ service cloud.firestore {
         (onlyChanges(['epoch']) && fresh()
           && after().epoch == before().epoch + 1
           && existsAfter(epochDoc(space, after().epoch)))
-        // Coordinators must use two-step sign-in from now on. This can't be turned off again.
-        || (onlyChanges(['two']) && after().two == true && second())
         // Sharing is being switched off, and everything else is about to be deleted. There is no way back,
         // and no rule for deleting this record, so nobody can use it to tidy up the log and carry on.
         || (onlyChanges(['closing']) && after().closing == request.auth.uid && fresh()));
@@ -131,7 +136,7 @@ service cloud.firestore {
             : after().who == request.auth.uid
               && ((after().act == 'device' && isActive(space))
                 || (after().act == 'leave' && isActive(space) && !existsAfter(member(space, request.auth.uid)))
-                || (after().act in ['invite', 'cancel', 'two', 'rotate'] && isLead(space))));
+                || (after().act in ['invite', 'cancel', 'rotate'] && isLead(space))));
         allow delete: if closedByMe(space);
       }
     }
@@ -144,7 +149,7 @@ service cloud.firestore {
     function confirmed() {
       return request.auth.token.email is string && request.auth.token.email_verified == true;
     }
-    // Signed in with the password (and the code, if they use one) within the last 30 days, or 15 minutes.
+    // Signed in with the password (and the code, for two-step sign-in) within the last 30 days, or 15 minutes.
     function signedInWithin(seconds) {
       return request.auth.token.auth_time > request.time.toMillis() / 1000 - seconds;
     }
@@ -154,6 +159,7 @@ service cloud.firestore {
     function fresh() {
       return signedInWithin(900);
     }
+    // Signed in with a code from an authenticator app as well as the password. Google puts this in the sign-in.
     function second() {
       return 'sign_in_second_factor' in request.auth.token.firebase;
     }
@@ -164,8 +170,7 @@ service cloud.firestore {
       return confirmed() && recent() && role(space) in ['lead', 'member'];
     }
     function isLead(space) {
-      return confirmed() && recent() && role(space) == 'lead'
-        && (get(pantry(space)).data.two == false || second());
+      return confirmed() && recent() && role(space) == 'lead' && second();
     }
     function closedByMe(space) {
       return confirmed() && get(pantry(space)).data.closing == request.auth.uid;

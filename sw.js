@@ -13,7 +13,7 @@
  */
 // ---------- Written by `npm run seal`. Run that after changing any file ----------
 const VERSION = "4.0.1";
-const CACHE = "pantry-app-4.0.1-2b79b534d5fc";
+const CACHE = "pantry-app-4.0.1-863835d8a885";
 const FILES = {
   "index.html": "3731556c6642efd57b50bf6a796029263f2fe095c22dc3fa234ee6cb838ce8ac",
   "manifest.webmanifest": "8049f56219cd57bc0c9e0dfce2399546ba1dd4f139ea959b19659141d78ffc86",
@@ -33,23 +33,23 @@ const FILES = {
   "sync.js": "fc97b2a4afee7f210693687550bc80045b666ca76b562d71ce8f8ae5cc9b3da0",
   "vault.js": "c7d4e9f76bc7e39559a4d14aa407c744440bbeed86201efbf1aede6125623106",
   "keychain.js": "39a749ffd4732062086879156bb3a9f301d84ba83b622d477a37994747a04b03",
-  "auth.js": "eaae58b5ca2d87a2865ec5ab0229ee53e27774455e282aedd9c1b33250ba9bb1",
-  "cloud.js": "3bda1b710ef8e40effd93f1fcb76bc1ea24fc0e51f16fa6a5b108ea4a0d4621f",
+  "auth.js": "a21bc12f9f35ec188f11f6050c2818d0a3b531078e4913600ac8abeb60f30d59",
+  "cloud.js": "4d9b8ebfd4ba76dc992745c3c51a740bdde626dad5320739592ca29b86e84b77",
   "team-config.js": "af93928396496249a9261919179baefd38b61afedd1aa231e80a8a689efaa5a7",
-  "team.js": "a1d164cadeab3676a5167b7d8d7b70316ca0468a2471b8a18e970e5dc1669595",
+  "team.js": "374ad5a86837a79a3a8dff4b7d63bef38e943d92d0e47c06446e6cdb38f72d46",
   "ui.js": "e059b5661fc6ce0e3da1dee6561a9beca48eedfd6a1165e2cd6481c26becab10",
   "hold-screen.js": "94426a593cdb93ba4aeadb99c2e1e0933908daa23f3f946c64597b175b9c5c1f",
   "charts.js": "b33263b731be60fb5574630b054701b49d4a2cc0b59f50b97f89c412d6f4ae92",
   "scan.js": "2ad6ab7a80ef05b357f5f65ea50d647f515c51af16ebd5c09cafe085c28a8891",
   "log-screen.js": "5cedafa3e7d02d9353c3a8558b1107c1a324e8d9e6f10affe3c927630633da39",
   "setup-screen.js": "51c6a1459dc100bf1b08e34d9da4bb7787c29eb3e6e34a3a43f515d940b303fd",
-  "team-screen.js": "499f9bf7b2510792a8f666659dbcd396f20cd8cd6e001126edd3406afd3ccb8c",
+  "team-screen.js": "3e15b350e71fde24b30f4b2f91b7d8559b1e916355a8cdb592cb2a68093de954",
   "assistant.js": "9d290a60988d6439020975834905da344b6ee61c8d9a2ba4631bc0623b925b45",
   "assistant-screen.js": "6f0ffdc66dc52aa9c28d40637d045af2a0ffa0db467d605449065ce0235227f7",
   "home-screen.js": "f0cf0fdcc9945cb2e6dd2097a3ae9020d3b9de4a482b0c14c467a093f58f849b",
   "plan-screen.js": "2d4b9d7e82334e758329c587892ab4c26ca3e54c8c72027c53e9b95e7b01ad61",
   "reports-screen.js": "db6553178e7a9be6481be20dcfb7a8d8043db095b84c00a08dc055d054ab68ea",
-  "app.js": "e882ad116b55876368ca40aac7223d540086dc6749e02cf70f753f0847584f76",
+  "app.js": "3a799b40f77d47f2f6b0e23600025c419fac11e1d148d7d07c71e9b40245e33b",
   "icons/icon-512.png": "c190d1c5d8e4e884f86bee01aaed971903bf358aab07502977740fed1ac424ad",
   "fonts/bricolage-grotesque.woff2": "d76a8e27a4f094d9323282fab39d9a7bd73f9e25cca8ea96e7aa06a142318c73",
   "fonts/figtree.woff2": "85d7f36bea5381fb9d47b8bf214dcac04a358c7f8676cb186cf0ecbc4ca3968f",

@@ -184,8 +184,7 @@
       changed() {
         guard();
         teamScreen?.changed();
-        const { asked, stale } = team.status();
-        if (current === "home" && nudged !== `${asked} ${stale}`) renderNudges();
+        if (current === "home" && nudged !== JSON.stringify(teamNews())) renderNudges();
       },
       told: (message, tone) => showBanner(message, tone),
     },
@@ -382,6 +381,12 @@
     window.scrollTo(0, 0);
   }
 
+  /** What about the team is worth a reminder on Home. `bare` is a coordinator without two-step sign-in. */
+  function teamNews() {
+    const { asked, stale } = team.status();
+    const me = team.on() ? team.who() : {};
+    return { asked, stale, bare: me.role === "lead" && !me.second };
+  }
   let nudged = "";
   /** At most a couple of short reminders: unfinished work first, then safety. */
   function renderNudges() {
@@ -391,9 +396,10 @@
     if (Setup.hasSample(state.data)) {
       out.push(nudge("You're looking at a made-up pantry. Change anything you like.", el("button", { type: "button", id: "leave-sample", class: "primary", text: "Start my own pantry", onclick: leaveSample })));
     }
-    const { asked: asking, stale } = team.status();
-    nudged = `${asking} ${stale}`;
-    if (team.on() && asking) out.push(nudge(`${plural(asking, "person is", "people are")} asking to join your pantry.`, el("a", { class: "button primary", href: "#team", text: "See who" })));
+    const { asked, stale, bare } = teamNews();
+    nudged = JSON.stringify({ asked, stale, bare });
+    if (bare) out.push(nudge("You're a coordinator. Set up two-step sign-in, and you can invite and remove people.", el("a", { class: "button primary", href: "#team", text: "Set it up" })));
+    if (team.on() && asked) out.push(nudge(`${plural(asked, "person is", "people are")} asking to join your pantry.`, el("a", { class: "button primary", href: "#team", text: "See who" })));
     if (team.on() && stale) out.push(nudge("Someone who left your team still has a copy of the pantry's key.", el("a", { class: "button primary", href: "#team", text: "Change the lock" })));
     const part = setup.unfinished();
     if (part) out.push(nudge(`You stopped at step ${part.step} of ${part.of} of the setup questions.`, el("a", { class: "button primary", href: "#setup", text: "Continue" })));

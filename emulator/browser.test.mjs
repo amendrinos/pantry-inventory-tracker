@@ -126,6 +126,33 @@ async function signIn(page, email, password = PASSWORD, more) {
   if (more) await more();
   await page.click("#team-body button[type=submit]");
 }
+/** Sign in as someone, with the code from their authenticator app if they use one. */
+async function signInAs(page, who, password, more) {
+  await signIn(page, who.email, password, more);
+  if (who.key) await typeSecond(page, who.key);
+}
+async function typeSecond(page, key) {
+  await title(page, "Enter your code");
+  await page.fill("#team-body [name=code]", codeFor(key));
+  await page.click("#team-body button[type=submit]");
+}
+/** The box that asks whether it's really them, before anything about who has access changes. */
+async function prove(page, who, password = PASSWORD) {
+  await page.fill("#prove-dialog [name=password]", password);
+  await page.click("#prove-dialog button[type=submit]");
+  if (!who.key) return;
+  await page.fill("#prove-dialog [name=code]", codeFor(who.key));
+  await page.click("#prove-dialog button[type=submit]");
+}
+/** Set up two-step sign-in on the screen. Returns the key, which is what an authenticator app holds. */
+async function secondStep(page, where) {
+  await page.click(`${where} #team-second`);
+  const key = (await page.textContent(`${where} .setup-key`)).replace(/\s/g, "");
+  await page.fill(`${where} [name=code]`, codeFor(key));
+  await page.click(`${where} button[type=submit]`);
+  await says(page, "#team-you", /Two-step sign-in is on/);
+  return key;
+}
 /** Ana sets up a pantry on a laptop and starts sharing, all through the screen. */
 async function coordinator() {
   const ana = await person();
@@ -140,10 +167,15 @@ async function coordinator() {
   await page.click("#team-confirmed");
   await says(page, "#team-status", /Not confirmed yet/);
   await confirm(ana);
-  // The first tab moves on by itself.
-  await page.click("#team-start");
-  await says(page, "#team-status", /isn't approved/);
+  // The first tab moves on by itself, and says what is still needed.
+  await says(page, "#team-begin", /isn't approved yet/);
+  await page.click("#team-approved");
+  await says(page, "#team-begin .status", /Not yet/);
   await approve(ana.email);
+  await page.click("#team-approved");
+  await says(page, "#team-begin", /^First, set up two-step sign-in/);
+  assert.equal(await page.locator("#team-start").count(), 0);
+  ana.key = await secondStep(page, "#team-begin");
   await page.click("#team-start");
   await page.click("#team-new-invite");
   await chip(page, "Up to date");
@@ -307,14 +339,13 @@ describe("sharing in real browsers", { concurrency: 3 }, () => {
     await done(ana);
   });
 
-  test("email and password alone open the pantry on another phone, and signing out clears it", async () => {
+  test("email, password and a code open the pantry on another phone, and signing out clears it", async () => {
     const ana = await coordinator();
     const phone = await person(PHONE);
     await phone.page.click("#team-chip");
     await signIn(phone.page, ana.email, "not my password at all");
     await says(phone.page, "#team-body", /don't match/);
-    await phone.page.fill("#team-body [name=password]", PASSWORD);
-    await phone.page.click("#team-body button[type=submit]");
+    await signInAs(phone.page, ana);
     await chip(phone.page, "Up to date");
     assert.equal(await stock(phone.page, "Rice"), 20);
     assert.match(await phone.page.textContent("#team-more"), /Invite people/, "still the coordinator here");
@@ -351,8 +382,7 @@ describe("sharing in real browsers", { concurrency: 3 }, () => {
     await says(ana.page, "#team-people-status", /password/);
     assert.equal(await stock(ben.page, "Rice"), 20, "nothing happened");
     await twice(ana.page, row.locator("button.danger"));
-    await ana.page.fill("#prove-dialog [name=password]", PASSWORD);
-    await ana.page.click("#prove-dialog button[type=submit]");
+    await prove(ana.page, ana);
     await says(ana.page, "#toast", /was removed, and the pantry has a new lock/);
     await ben.page.waitForSelector("#banner:not([hidden])", { timeout: 25000 });
     assert.match(await ben.page.textContent("#banner"), /no longer on this pantry's team/);
@@ -404,19 +434,29 @@ describe("sharing in real browsers", { concurrency: 3 }, () => {
   });
 
   test("two-step sign-in is set up from the screen, and then the password alone isn't enough", async () => {
-    const ana = await coordinator();
+    const ana = await person({}, base + "#team");
     const { page } = ana;
-    await page.click("#team-second");
-    await page.waitForSelector("#team-second-box .qr");
-    const key = (await page.textContent("#team-second-box .setup-key")).replace(/\s/g, "");
-    assert.ok((await page.locator("#team-second-box .setup-key").boundingBox()).height < 60, "the key is readable, on one or two lines");
-    assert.match(await page.getAttribute("#team-second-box a", "href"), new RegExp(`^otpauth://totp/.*secret=${key}`));
-    await page.fill("#team-second-box [name=code]", "000000");
-    await page.click("#team-second-box button[type=submit]");
-    await says(page, "#team-second-box", /code isn't right/);
-    await page.fill("#team-second-box [name=code]", codeFor(key));
-    await page.click("#team-second-box button[type=submit]");
+    await page.click("#team-switch");
+    await createAccount(ana, "Ana");
+    await approve(ana.email);
+    await confirm(ana);
+    await page.click("#team-begin #team-second");
+    await page.waitForSelector("#team-begin .qr");
+    const key = (await page.textContent("#team-begin .setup-key")).replace(/\s/g, "");
+    assert.ok((await page.locator("#team-begin .setup-key").boundingBox()).height < 60, "the key is readable, on one or two lines");
+    assert.match(await page.getAttribute("#team-begin a", "href"), new RegExp(`^otpauth://totp/.*secret=${key}`));
+    await page.fill("#team-begin [name=code]", "000000");
+    await page.click("#team-begin button[type=submit]");
+    await says(page, "#team-begin", /code isn't right/);
+    await page.fill("#team-begin [name=code]", codeFor(key));
+    await page.click("#team-begin button[type=submit]");
     await says(page, "#team-you", /Two-step sign-in is on/);
+    assert.equal(await page.evaluate(() => document.activeElement.id), "team-h", "someone using a keyboard or a screen reader goes on from the top");
+    ana.key = key;
+    await page.click("#team-start");
+    await page.click("#team-new-invite");
+    await ana.context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    ana.link = await copied(page, "#team-invite-body button:has-text('Copy invite')", /http\S+#join=\S+/);
 
     const phone = await person(PHONE, base + "#team");
     await signIn(phone.page, ana.email);
@@ -425,74 +465,116 @@ describe("sharing in real browsers", { concurrency: 3 }, () => {
     await phone.page.fill("#team-body [name=code]", "123456");
     await phone.page.click("#team-body button[type=submit]");
     await says(phone.page, "#team-body", /code isn't right/);
-    await phone.page.fill("#team-body [name=code]", codeFor(key));
-    await phone.page.click("#team-body button[type=submit]");
+    await phone.page.click("summary:has-text('I don\\'t have my codes any more')");
+    await says(phone.page, "#team-body", /the person who runs this site/);
+    await typeSecond(phone.page, key);
     await chip(phone.page, "Up to date");
 
     // Confirming it's you takes both steps as well.
     const ben = await asker(ana.link, "Ben");
     await phone.page.reload();
     await typeCode(phone.page, ben);
-    await phone.page.fill("#prove-dialog [name=password]", PASSWORD);
-    await phone.page.click("#prove-dialog button[type=submit]");
-    await phone.page.fill("#prove-dialog [name=code]", codeFor(key));
-    await phone.page.click("#prove-dialog button[type=submit]");
+    await prove(phone.page, ana);
     await says(phone.page, "#toast", /is in\./);
     await chip(ben.page, "Up to date");
     await done(ana, phone, ben);
   });
 
+  test("someone made a coordinator is asked to set up two-step sign-in, and can't manage anyone before that", async () => {
+    const ana = await coordinator();
+    const ben = await volunteer(ana, "Ben");
+    await says(ana.page, "#team-people", /Ben Volunteer/);
+    await says(ana.page, "#team-only", /You're the only coordinator/);
+    await twice(ana.page, ana.page.locator("#team-people li", { hasText: ben.email }).locator("button").first()); // its words change to "Press again"
+    await says(ana.page, "#toast", /Ben is now a coordinator/);
+    await says(ana.page, "#team-people", /Ben Coordinator/);
+    assert.equal(await ana.page.isVisible("#team-only"), false);
+
+    await ben.page.goto("about:blank");
+    await ben.page.goto(base);
+    await says(ben.page, "#nudges", /two-step sign-in/);
+    await handOut(ben.page, "Rice", 1);
+    await go(ben.page, "team");
+    await says(ben.page, "#team-second-box h2", /^Coordinators need two-step sign-in$/);
+    assert.deepEqual([await ben.page.locator("#team-invite").count(), await ben.page.locator("#team-people").count(), await ben.page.locator("#team-second").count()], [0, 0, 1]);
+    // It was a while ago that he typed his password.
+    await ben.page.click("#team-second");
+    await prove(ben.page, ben);
+    await ben.page.waitForSelector("#team-second-box .setup-key");
+    const key = (await ben.page.textContent("#team-second-box .setup-key")).replace(/\s/g, "");
+    // On his laptop he has already set it up, so there he only needs to type a code.
+    const laptop = await person({}, base + "#team");
+    await signIn(laptop.page, ben.email);
+    await chip(laptop.page, "Up to date");
+    await ben.page.fill("#team-second-box [name=code]", codeFor(key));
+    await ben.page.click("#team-second-box button[type=submit]");
+    await says(ben.page, "#team-people", /Ana Coordinator/);
+    // He can do what coordinators do now: cancel Ana's invite link and make another.
+    await twice(ben.page, "#team-invite-body button.link");
+    await ben.page.click("#team-new-invite");
+    await says(ben.page, "#team-invite-body", /This link works until/);
+    await go(ben.page, "home");
+    assert.doesNotMatch(await ben.page.textContent("#nudges"), /two-step/);
+    await laptop.page.click("#team-second");
+    await says(laptop.page, "#prove-dialog", /already uses two-step sign-in/);
+    await prove(laptop.page, { key });
+    await says(laptop.page, "#team-people", /Ana Coordinator/);
+    await done(ana, ben, laptop);
+  });
+
   test("a forgotten password is reset from the email, and only a device that was signed in gets back in", async () => {
     const ana = await coordinator();
-    const next = "a new password for ana";
-    // Someone who got into Ana's email, on their own computer.
+    const ben = await volunteer(ana, "Ben");
+    const next = "a new password for ben";
+    // Someone who got into Ben's email, on their own computer.
     const thief = await person({}, base + "#team");
     await thief.page.click("text=Forgot your password?");
     await says(thief.page, "#team-body .status", /Enter your email first/);
-    await thief.page.fill("#team-body [name=email]", ana.email);
+    await thief.page.fill("#team-body [name=email]", ben.email);
     await thief.page.click("text=Forgot your password?");
     await title(thief.page, "Check your email");
     assert.equal(await thief.page.textContent("#team-chip"), "Sign in", "the button at the top keeps its label");
-    for (const part of [ana.email, "noreply@demo-pantry.firebaseapp.com"]) assert.ok((await thief.page.textContent("#team-body")).includes(part), part);
-    await thief.page.goto((await mailed(ana.email, "EMAIL_SIGNIN")).link);
+    for (const part of [ben.email, "noreply@demo-pantry.firebaseapp.com"]) assert.ok((await thief.page.textContent("#team-body")).includes(part), part);
+    await thief.page.goto((await mailed(ben.email, "EMAIL_SIGNIN")).link);
     await title(thief.page, "Set a new password");
     assert.deepEqual([thief.page.url(), await thief.page.inputValue("#team-body [name=email]")], [base + "#team", ""], "the code is out of the address bar, and the link doesn't say whose it is");
     await signIn(thief.page, "someone.else@example.org", "the thief's own password");
     await says(thief.page, "#team-body .status", /sent to a different email address/);
-    await signIn(thief.page, ana.email, "too short");
+    await signIn(thief.page, ben.email, "too short");
     await says(thief.page, "#team-body .status", /at least 15/);
-    await signIn(thief.page, ana.email, "the thief's own password");
+    await signIn(thief.page, ben.email, "the thief's own password");
     await says(thief.page, "#banner", /old key can't be opened/);
     assert.equal((await saved(thief.page))?.items.length || 0, 0);
     await title(thief.page, "Share this inventory");
-    assert.equal(await thief.page.inputValue("#team-body [name=name]"), "", "not even Ana's name is known here");
+    await says(thief.page, "#team-begin", /isn't approved yet/);
+    assert.doesNotMatch(await thief.page.textContent("#team"), /Ben/, "not even Ben's name is known here");
 
-    // Google cancels Ana's own sign-in with that. (Its emulator doesn't, so this page says it.)
-    // She keeps the tracker in a window of its own, so she pastes the link there.
+    // Google cancels Ben's own sign-in with that. (Its emulator doesn't, so this page says it.)
+    // He keeps the tracker in a window of its own, so he pastes the link there.
     const cancelled = { status: 400, headers: { "access-control-allow-origin": "*" }, json: { error: { code: 400, message: "TOKEN_EXPIRED" } } };
-    await ana.page.route("**/v1/token?*", (route) => route.fulfill(cancelled));
-    await ana.page.goto("about:blank");
-    await ana.page.goto(base + "#team");
-    await title(ana.page, "Please sign in again");
-    await ana.page.unroute("**/v1/token?*");
-    await ana.page.click("text=Forgot your password?");
-    await title(ana.page, "Check your email");
-    await ana.page.fill("#team-body [name=link]", "see you on Tuesday");
-    await ana.page.click("#team-body button[type=submit]");
-    await says(ana.page, "#team-body .status", /isn't the link from the email/);
-    await ana.page.fill("#team-body [name=link]", (await mailed(ana.email, "EMAIL_SIGNIN")).link);
-    await ana.page.click("#team-body button[type=submit]");
-    await title(ana.page, "Set a new password");
-    assert.equal(await ana.page.inputValue("#team-body [name=email]"), ana.email);
-    await signIn(ana.page, ana.email, next);
-    await chip(ana.page, "Up to date");
-    await handOut(ana.page, "Rice", 1);
-    await chip(ana.page, "Up to date");
+    await ben.page.route("**/v1/token?*", (route) => route.fulfill(cancelled));
+    await ben.page.goto("about:blank");
+    await ben.page.goto(base + "#team");
+    await title(ben.page, "Please sign in again");
+    await ben.page.unroute("**/v1/token?*");
+    await ben.page.click("text=Forgot your password?");
+    await title(ben.page, "Check your email");
+    await ben.page.fill("#team-body [name=link]", "see you on Tuesday");
+    await ben.page.click("#team-body button[type=submit]");
+    await says(ben.page, "#team-body .status", /isn't the link from the email/);
+    await ben.page.fill("#team-body [name=link]", (await mailed(ben.email, "EMAIL_SIGNIN")).link);
+    await ben.page.click("#team-body button[type=submit]");
+    await title(ben.page, "Set a new password");
+    assert.equal(await ben.page.inputValue("#team-body [name=email]"), ben.email);
+    await signIn(ben.page, ben.email, next);
+    await chip(ben.page, "Up to date");
+    await handOut(ben.page, "Rice", 1);
+    await chip(ben.page, "Up to date");
     const phone = await person(PHONE, base + "#team");
-    await signIn(phone.page, ana.email, next);
+    await signIn(phone.page, ben.email, next);
     await chip(phone.page, "Up to date");
-    await until("what Ana handed out, on her phone", async () => (await stock(phone.page, "Rice")) === 19);
-    await done(ana, thief, phone);
+    await until("what Ben handed out, on his other phone", async () => (await stock(phone.page, "Rice")) === 19);
+    await done(ana, ben, thief, phone);
   });
 
   test("whoever resets a volunteer's password on another computer sees nothing until the coordinator says yes again", async () => {
@@ -557,12 +639,9 @@ describe("sharing in real browsers", { concurrency: 3 }, () => {
     await createAccount(eve, "Eve");
     await confirm(eve);
     await title(eve.page, "Share this inventory");
-    await eve.page.click("summary:has-text('Two-step sign-in')");
-    await eve.page.click("#team-second");
-    const key = (await eve.page.textContent("#team-you .setup-key")).replace(/\s/g, "");
-    await eve.page.fill("#team-you [name=code]", codeFor(key));
-    await eve.page.click("#team-you button:has-text('Turn it on')");
-    await says(eve.page, "#team-you", /Two-step sign-in is on/);
+    // Nobody has approved her yet, and she can set it up meanwhile.
+    const key = await secondStep(eve.page, "#team-begin");
+    await says(eve.page, "#team-begin", /isn't approved yet/);
 
     const phone = await person(PHONE, base + "#team");
     await phone.page.fill("#team-body [name=email]", eve.email);
@@ -570,10 +649,7 @@ describe("sharing in real browsers", { concurrency: 3 }, () => {
     await title(phone.page, "Check your email");
     await phone.page.goto((await mailed(eve.email, "EMAIL_SIGNIN")).link);
     await title(phone.page, "Set a new password");
-    await signIn(phone.page, eve.email, "a new password for eve");
-    await title(phone.page, "Enter your code");
-    await phone.page.fill("#team-body [name=code]", codeFor(key));
-    await phone.page.click("#team-body button[type=submit]");
+    await signInAs(phone.page, { email: eve.email, key }, "a new password for eve");
     await title(phone.page, "Share this inventory");
     await done(eve, phone);
   });
@@ -581,14 +657,17 @@ describe("sharing in real browsers", { concurrency: 3 }, () => {
   test("a phone whose sign-in was cancelled shows nothing until the new password is typed", async () => {
     const ana = await coordinator();
     const phone = await person(PHONE, base + "#team");
-    await signIn(phone.page, ana.email);
+    await signInAs(phone.page, ana);
     await chip(phone.page, "Up to date");
     const next = "a new password for ana";
     await ana.page.waitForTimeout(1100); // Google counts sign-ins by the second
     await ana.page.click("#team-you summary:has-text('Change your password')");
     await ana.page.fill("#team-password [name=password]", next);
     await ana.page.click("#team-password button[type=submit]");
-    await says(ana.page, "#team-you", /Your password was changed/);
+    await says(ana.page, "#toast", /Your password was changed/);
+    // Google's emulator gives a sign-in that doesn't count as two-step after that, so she types a code.
+    await typeSecond(ana.page, ana.key);
+    await says(ana.page, "#team-people", /Ana/);
     // The phone was in someone's pocket. Whatever screen they open, there is only the question for the password.
     await phone.page.goto("about:blank");
     await phone.page.goto(base);
@@ -604,6 +683,7 @@ describe("sharing in real browsers", { concurrency: 3 }, () => {
     await title(phone.page, "Please sign in again");
     await phone.page.fill("#team-body [name=password]", next);
     await phone.page.click("#team-body button[type=submit]");
+    await typeSecond(phone.page, ana.key);
     await chip(phone.page, "Up to date");
     await go(phone.page, "inventory");
     await says(phone.page, "#inventory", /Rice/);
@@ -621,8 +701,7 @@ describe("sharing in real browsers", { concurrency: 3 }, () => {
     await says(ana.page, "#nudges", /still has a copy/);
     await go(ana.page, "team");
     await ana.page.click("#team-lock button");
-    await ana.page.fill("#prove-dialog [name=password]", PASSWORD);
-    await ana.page.click("#prove-dialog button[type=submit]");
+    await prove(ana.page, ana);
     await ana.page.waitForSelector("#team-lock", { state: "hidden" });
     await ana.page.click("#team-record summary");
     await says(ana.page, "#team-record", /Ana changed the lock after someone left/);
@@ -670,7 +749,7 @@ describe("sharing in real browsers", { concurrency: 3 }, () => {
     await desk.page.clock.install();
     await desk.page.goto(base + "#team");
     const shared = () => desk.page.check("#team-body [name=borrowed]");
-    await signIn(desk.page, ana.email, PASSWORD, shared);
+    await signInAs(desk.page, ana, PASSWORD, shared);
     await chip(desk.page, "Up to date");
     await desk.page.clock.fastForward("20:00");
     await desk.page.mouse.click(5, 5);
@@ -685,7 +764,7 @@ describe("sharing in real browsers", { concurrency: 3 }, () => {
     assert.equal((await saved(desk.page)).items.length, 0);
 
     // Signed in again, and then the browser is closed without signing out.
-    await signIn(desk.page, ana.email, PASSWORD, shared);
+    await signInAs(desk.page, ana, PASSWORD, shared);
     await chip(desk.page, "Up to date");
     await desk.page.close();
     const later = await desk.context.newPage(); // a new window has no memory of the old one

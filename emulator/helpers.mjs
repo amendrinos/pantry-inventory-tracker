@@ -54,8 +54,12 @@ export function altered(idToken, change) {
   return `${part({ alg: "none", typ: "JWT" })}.${part(change(c) || c)}.`;
 }
 
-/** Someone signed in, with a key pair: { email, session, me, keys, cloud, as(change) }. */
-export async function person(who, { confirmed = true, approved = false } = {}) {
+const secondStep = (t) => void (t.firebase.sign_in_second_factor = "totp");
+/**
+ * Someone signed in, with a key pair: { email, session, me, keys, cloud, as(change) }. Google's emulator has no
+ * two-step sign-in with an authenticator app, so `second` puts the mark in the sign-in that Google would.
+ */
+export async function person(who, { confirmed = true, approved = false, second = false } = {}) {
   const email = freshEmail(who);
   let session = await auth.signUp(email, Vault.newKey());
   if (confirmed) {
@@ -66,19 +70,23 @@ export async function person(who, { confirmed = true, approved = false } = {}) {
   if (approved) await approve(email);
   const c = Auth.claims(session.idToken);
   const at = (idToken) => ({ idToken, cloud: Cloud.connect(CONFIG, async () => idToken) });
+  const usual = second ? altered(session.idToken, secondStep) : session.idToken;
   return {
     email,
     session,
     me: { uid: c.uid, email: c.email },
     keys: await Vault.newPerson(),
-    ...at(session.idToken),
-    /** The same person with a different sign-in: aged(20 minutes), or with a second step. */
-    as: (change) => at(altered(session.idToken, change)),
+    ...at(usual),
+    /** The same person with a different sign-in: aged(20 minutes), or with or without the second step. */
+    as: (change) => at(altered(usual, change)),
     aged(seconds) {
       return this.as((t) => void (t.auth_time = Math.floor(Date.now() / 1000) - seconds));
     },
     withSecond() {
-      return this.as((t) => void (t.firebase.sign_in_second_factor = "totp"));
+      return this.as(secondStep);
+    },
+    withoutSecond() {
+      return this.as((t) => void delete t.firebase.sign_in_second_factor);
     },
   };
 }
@@ -89,7 +97,7 @@ const NAME = bytes(1, 2, 3);
 /** A pantry with a coordinator and an open invite. The keys in it are stand-ins: these tests are about access. */
 export async function pantry() {
   const space = Vault.newSpace();
-  const lead = await person("lead", { approved: true });
+  const lead = await person("lead", { approved: true, second: true });
   await lead.cloud.startPantry(space, lead.me, { pub: lead.keys.pub, name: NAME, sealed: bytes(1), log: Vault.newId() });
   const invite = Vault.newId();
   await lead.cloud.setInvite(space, { id: invite, code: bytes(1), k: 1, until: Date.now() + 7 * 86400000 }, { by: lead.me.uid, log: Vault.newId() });
