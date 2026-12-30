@@ -173,6 +173,16 @@ test("transactionsToCSV filters by range, labels types and escapes formulas", ()
   assert.equal(G.transactionsToCSV([r.transaction], { from: "2027-01-10" }).trim().split("\n").length, 1);
 });
 
+test("a file of the history says which package dates came in or went out, so a recalled one can be followed", () => {
+  const stock = items().map((i) => (i.id === "rice" ? L.withLots(i, [{ expires: "2027-02-01", quantity: 2 }, { expires: "", quantity: 9 }]) : i));
+  const visit = G.recordVisit(stock, { lines: [{ itemId: "rice", quantity: 3 }], date: "2027-01-09" }, NOW);
+  const more = G.recordMovement(stock, { type: "receive", itemId: "rice", quantity: 6, expires: "2027-03-01", date: "2027-01-09" }, NOW);
+  const old = { ...more.transaction, id: "old", lots: [] };
+  const [head, ...rows] = L.parseCSV(G.transactionsToCSV([...visit.transactions, more.transaction, old]));
+  const dates = rows.map((r) => r[head.indexOf("packageDates")]);
+  assert.deepEqual(dates, ["2027-02-01: 2; no date: 1", "2027-03-01: 6", ""]);
+});
+
 test("normalizeTransaction rejects malformed history entries", () => {
   assert.equal(G.normalizeTransaction(null), null);
   assert.equal(G.normalizeTransaction({ type: "steal", date: "2027-01-01", delta: 1 }), null);

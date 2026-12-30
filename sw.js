@@ -12,17 +12,17 @@
  * once, it couldn't use the offline copy to stay.
  */
 // ---------- Written by `npm run seal`. Run that after changing any file ----------
-const VERSION = "4.0.1";
-const CACHE = "pantry-app-4.0.1-2e544edce557";
+const VERSION = "4.1.0";
+const CACHE = "pantry-app-4.1.0-ddab0e7000cf";
 const FILES = {
-  "index.html": "5dca69f98dbd64da8a63ba7a27bd9bf79d19ce1607bca824654922ff29f0b3e1",
+  "index.html": "90e6aebb43355d2339a178deea59e82648fc52775dce682c47814dc8e23e1f25",
   "manifest.webmanifest": "8049f56219cd57bc0c9e0dfce2399546ba1dd4f139ea959b19659141d78ffc86",
   "icons/icon-192.png": "8b40bf521b5f600393694feef1e36343d3c65005ff366db19e41234748760be5",
   "icons/icon-180.png": "8f9f45d9d5ea5f38f6d382f19614557432a95ff1395bb6c511006def119abe1d",
   "styles.css": "ea14222a799e9f1ff6ff4c63a1ba871a0c777a545c182d977c7093cae8e530ee",
   "nutrition.js": "d78f6f256127fa366c2753a1be7e31158634fe8405e3e520285daa8a764ad3ce",
   "logic.js": "824a512bf1dd2722c725ae3505714683e8bb3abb5fb9e0d7296da16ea68a9608",
-  "ledger.js": "fb9ee9498d4de9fdf878510d9a10a6b0d976988bb43a39da12e35035e47ff50a",
+  "ledger.js": "6110f30a68588badd0d27bb49ae49947d3d7f575c6e7bd6ca31e956662ea9122",
   "forecast.js": "e11ca4f9fbcd33228fa0610ea9dd20177f1b7cba9e099ec064fd9e74828c07c4",
   "plan.js": "f424a9d998a817652f58d6c84804a9e1c639cb898e091f2ed8b4a0cc8e56fed3",
   "storage.js": "cd6f42dd4e622ad0f5e4dbf79979b36e2e3ba3900e2f6faa7fbff4b9d50cf0f5",

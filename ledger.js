@@ -478,6 +478,7 @@
     "visitId",
     "householdSize",
     "note",
+    "packageDates",
     "recordedAt",
   ];
 
@@ -489,7 +490,12 @@
     const columns = rows.some((t) => t.by) ? [...TX_COLUMNS, "by"] : TX_COLUMNS;
     const lines = [columns.map((c) => (c === "by" ? "loggedBy" : c)).join(",")];
     for (const t of rows) {
-      const own = { ...t, type: TYPES[t.type]?.label || t.type, by: t.by && t.before ? `Brought in by ${t.by}` : t.by };
+      const own = {
+        ...t,
+        type: TYPES[t.type]?.label || t.type,
+        packageDates: (t.lots || []).map((l) => `${l.expires || "no date"}: ${Math.abs(l.delta) || t.held || 0}`).join("; "),
+        by: t.by && t.before ? `Brought in by ${t.by}` : t.by,
+      };
       lines.push(columns.map((c) => L.csvEscape(own[c])).join(","));
     }
     return lines.join("\r\n") + "\r\n";

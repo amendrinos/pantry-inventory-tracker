@@ -14,6 +14,15 @@ test("every file agrees on the version", () => {
   const tags = [...(read("index.html") + read("404.html")).matchAll(/(?:src|href)="([\w./-]+\.(?:js|css))(\?v=[^"]*)?"/g)];
   assert.ok(tags.length > 8);
   for (const [, file, v] of tags) assert.equal(v, `?v=${VERSION}`, file);
+  // People read it to whoever helps them, and it leads to exactly the code they are using.
+  const [, release, shown] = read("index.html").match(/<a href="https:\/\/github\.com\/[\w-]+\/[\w-]+\/releases\/tag\/v([^"]+)"[^>]*>Version ([^<]+)<\/a>/);
+  assert.deepEqual([release, shown], [VERSION, VERSION]);
+});
+
+test("links from the page to files in this repository lead somewhere", () => {
+  const files = [...read("index.html").matchAll(/https:\/\/github\.com\/[\w-]+\/[\w-]+\/blob\/main\/([^"#]+)/g)].map((m) => m[1]);
+  assert.ok(files.length > 0);
+  for (const f of files) assert.ok(existsSync(join(__dirname, "..", f)), f);
 });
 
 test("the offline copy includes every file the page uses", () => {
