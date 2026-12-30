@@ -34,8 +34,10 @@
     "Other",
   ];
 
+  // Baby food and these share a category.
+  const NOT_FOOD = /\b(diapers?|napp(y|ies)|wipes|pull-?ups)\b/i;
   /** Whether an item, or an entry about one, is something to eat. Only food counts as meals. */
-  const isFood = (x) => x.category !== "Hygiene & household";
+  const isFood = (x) => x.category !== "Hygiene & household" && !NOT_FOOD.test(x.name || x.itemName || "");
 
   // Column order for CSV import/export.
   const CSV_COLUMNS = [

@@ -76,7 +76,7 @@ Meanwhile another coordinator can look after the team. That is one reason for ev
 ## What you can see, and what you're responsible for
 - **You can see** the email address of each person with an account, who manages whom, the log of who was given access, and when each account made changes.
 - **You can't see** the inventory, the history, or people's names. They are locked with a key that only the pantry's own people have. You could only get at them by publishing a changed version of the site. That is why the code is public, and why the site's files are compared with it every day.
-- **You can't reset** someone's access. If they forget their password and have no signed-in device left, a coordinator lets them in again.
+- **You can't open the inventory** for anyone. You can turn off someone's two-step sign-in (see above). But if they forget their password and have no signed-in device left, only a coordinator can let them in again.
 - **If someone wants their account deleted,** they can do it themselves at the bottom of the Team screen, or you can under Authentication → Users.
 
 ## Limits of the free plan

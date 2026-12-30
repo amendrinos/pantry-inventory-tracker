@@ -157,6 +157,12 @@ test("buildActivityReport totals a date range", () => {
   const soap = { ...txs.find((t) => t.type === "distribute"), itemId: "soap", category: "Hygiene & household", delta: -4, lbs: 6 };
   const mixed = G.buildActivityReport([...txs, soap]).distributed;
   assert.deepEqual([mixed.lbs, mixed.foodLbs], [12.63, 6.63], "nobody eats soap, so it can't count as meals");
+  // Baby food and diapers share a category.
+  for (const [itemName, food] of [["Diapers size 4", false], ["Baby wipes", false], ["Pull-ups", false], ["Infant formula", true], ["Baby cereal", true]]) {
+    const baby = G.buildActivityReport([{ ...soap, category: "Baby & infant", itemName }]).distributed;
+    assert.equal(baby.foodLbs, food ? 6 : 0, itemName);
+    assert.equal(L.isFood({ category: "Baby & infant", name: itemName }), food, itemName);
+  }
 
   const range = G.buildActivityReport(txs, { from: "2027-01-04", to: "2027-01-08" });
   assert.equal(range.received.quantity, 8);
