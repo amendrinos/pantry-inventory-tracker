@@ -221,8 +221,8 @@ On 29 December 2026 these all passed:
 | What was tested | Tests |
 | --- | --- |
 | The access rules and Google's sign-in, attacked directly in Google's own emulators | 51 |
-| Keys, approvals, changing the lock and the history, against the same emulators, with a storage service that lies and apps that have been altered | 60 |
-| Sharing between real browsers | 17 |
+| Keys, approvals, changing the lock and the history, against the same emulators, with a storage service that lies and apps that have been altered | 61 |
+| Sharing between real browsers | 18 |
 | The rest of the app in a real browser, including its protections | 33 |
 | The parts on their own: encryption, password checks, the offline copy, the setup line, the sums | 212 |
 

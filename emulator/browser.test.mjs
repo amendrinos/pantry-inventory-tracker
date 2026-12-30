@@ -495,6 +495,34 @@ describe("sharing in real browsers", { concurrency: 3 }, () => {
     await done(ana, thief, phone);
   });
 
+  test("whoever resets a volunteer's password on another computer sees nothing until the coordinator says yes again", async () => {
+    const ana = await coordinator();
+    const ben = await volunteer(ana, "Ben");
+    await done(ben); // his phone is gone
+    const other = await person({}, base + "#team");
+    other.email = ben.email;
+    await other.page.fill("#team-body [name=email]", ben.email);
+    await other.page.click("text=Forgot your password?");
+    await title(other.page, "Check your email");
+    await other.page.goto((await mailed(ben.email, "EMAIL_SIGNIN")).link);
+    await title(other.page, "Set a new password");
+    await signIn(other.page, ben.email, "a new password for ben");
+    await says(other.page, "#banner", /ask a coordinator for a new invite link/);
+    await title(other.page, "Share this inventory");
+    assert.equal((await saved(other.page))?.items.length || 0, 0);
+    // The way back in is the same as the first time.
+    await other.page.goto("about:blank");
+    await other.page.goto(ana.link);
+    await title(other.page, "Join this pantry");
+    await other.page.fill("#team-body [name=name]", "Ben");
+    await other.page.click("#team-ask");
+    await title(other.page, "Waiting for a coordinator");
+    assert.equal((await saved(other.page))?.items.length || 0, 0);
+    await letIn(ana, other);
+    assert.equal(await stock(other.page, "Rice"), 20);
+    await done(ana, other);
+  });
+
   test("when Google has no links left for the day, the page says to copy the one it did send, and takes it", async () => {
     const dee = await person(PHONE, base + "#team");
     await dee.page.click("#team-switch");

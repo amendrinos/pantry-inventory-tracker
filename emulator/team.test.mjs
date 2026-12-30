@@ -634,6 +634,27 @@ test("getting into someone's email isn't enough to open the pantry", async () =>
   assert.deepEqual(view(ben), view(ana));
 });
 
+test("a forgotten password and no signed-in device left: a coordinator lets the person in again", async () => {
+  const ana = await coordinator();
+  const ben = await volunteer(ana, "Ben");
+  ben.log("visit", "Rice", 2);
+  await settle(ben, ana);
+  // Ben's phone is gone, and with it the only place where his old key was open.
+  const laptop = device();
+  await laptop.team.resetPassword(ben.email);
+  await laptop.team.finishReset(await resetLink(ben.email), ben.email, "a completely new password");
+  assert.deepEqual([laptop.team.on(), laptop.data.items.length], [false, 0]);
+  assert.equal(laptop.team.openLink((await ana.team.newInvite(PAGE)).link), true);
+  await laptop.team.ask("Ben");
+  await letIn(ana, laptop);
+  await laptop.team.enter();
+  assert.deepEqual(view(laptop), view(ana));
+  laptop.log("visit", "Rice", 1);
+  await settle(laptop, ana);
+  assert.equal(ana.item("Rice").quantity, 17);
+  assert.equal((await ana.team.people()).filter((p) => p.uid === laptop.saved().uid).length, 1, "still one person, not two");
+});
+
 test("changing a password keeps the pantry open here and signs out everywhere else", async () => {
   const ana = await coordinator();
   const laptop = await another(ana);

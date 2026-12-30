@@ -68,8 +68,8 @@ All of these ran on the version described here, and none failed:
 | Unit tests | 212 |
 | The app in a real browser (Chromium) | 33 |
 | Access rules and sign-in, attacked directly in Google's emulators | 51 |
-| Team sharing against the emulators, including a storage service that lies | 60 |
-| Sharing between real browsers | 17 |
+| Team sharing against the emulators, including a storage service that lies | 61 |
+| Sharing between real browsers | 18 |
 
 The code checker reports nothing. GitHub's CodeQL scanner raised nothing about the site's scripts, and one thing about a test script that is meant to be that way (docs/SECURITY_DESIGN.md). `npm audit` knows of no weakness in the two libraries built into the site, or in the tools that test it. In Google's publishing tool it lists two packages with moderate ones, in parts that this project doesn't use to publish (DECISIONS.md D34).
 
