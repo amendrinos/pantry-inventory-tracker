@@ -52,7 +52,7 @@ Living tracker so any session can pick up the work. Update it as tasks move. Dec
 
 ## Defects found
 - 2026-12-29, v4.0.0, found when it went live: Google refused to let this project's emails open the site directly, so a forgotten password couldn't be replaced; Google's command-line tool refused to limit a key that was used in the last 7 days; and the list at the end didn't say why. The tests hadn't noticed, because their pretend Google allowed all of it. Fixed in v4.0.1, with a pretend Google that refuses what the real one refuses.
-- 2026-12-29, in the tests only: one read a chart before the browser had drawn it, and two that ran side by side could read each other's copied invite link, because a browser has one clipboard. Each failed about once in 75 runs. The first now waits, and the others take turns.
+- 2026-12-29, in the tests only: one read a chart before the browser had drawn it, and two that ran side by side could read each other's copied invite link, because a browser has one clipboard. Each showed up once. The first now waits, and the others take turns.
 
 - 2026-12-17 independent review: 4 high, 3 medium, 7 low, 2 accessibility. All fixed; the main ones have regression tests, and PROJECT_REPORT.md lists the fixes that do not.
 
