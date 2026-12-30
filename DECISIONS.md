@@ -6,7 +6,7 @@ Consequential architecture decisions and assumptions, newest last. Each one is r
 **Decision:** The app is plain HTML/CSS/JavaScript with no build step and no backend. Data lives in the browser's `localStorage`.
 **Why:** The target users are small volunteer-run pantries. A static page is free to host (GitHub Pages), has nothing to install, no server to patch, and no central database that could be breached. A pantry can adopt it without an IT review.
 **Trade-off:** No shared data across devices and no logins. Clearing browser data deletes the inventory, so the app offers JSON and CSV backups and asks the browser for persistent storage.
-**Changed on 2026-12-23 by D16:** a team can now share one inventory between devices. The app still has no server of its own, and still works alone on one device with no account.
+**Changed on 2026-12-23 by D16:** a team can now share one inventory between devices. The app still has no server of its own, and still works alone on one device with no account. **Changed on 2026-12-28 by D25:** hosted on Firebase, not GitHub Pages.
 
 ## D2. No personal data about the people served — 2026-12-17
 **Decision:** The app has no fields for names, addresses, phone numbers, IDs or any other identifying information about pantry clients. A household visit records only the date, the items handed out and an optional *count* of people in the household (common in food bank reporting).
@@ -56,9 +56,9 @@ Proposed shape: Node.js + SQLite (or a managed Postgres), session-cookie auth wi
 ## D13. Barcode scanning with a bundled library, no online lookup — 2026-12-23 (changes D8)
 **Decision:** Use the browser's barcode reader where it exists, otherwise ZXing 0.21.3, copied into `vendor/` and loaded only when the scanner opens. A new barcode is named once by the volunteer.
 **Why:** Many browsers, including Safari on iPhones, have no usable built-in reader. Copying the file keeps the "no outside requests" policy (CSP `script-src 'self'`). An online product lookup would send what the pantry stocks to another company.
-**Trade-off:** One runtime library to keep an eye on. `npm audit` does not cover vendored files, so check for a new ZXing release by hand.
+**Trade-off:** One runtime library to keep an eye on. `npm audit` does not cover vendored files, so check for a new ZXing release by hand. (Since v4.0, known weaknesses are looked up every day: D34.)
 
-## D14. Offline copy with a service worker — 2026-12-23
+## D14. Offline copy with a service worker — 2026-12-23 (each file checked since D32)
 **Decision:** `sw.js` keeps a copy of the app's own files, named by version. It never stores pantry data. The page asks the network first, so an update arrives on the next online visit.
 **Why:** Pantries are often in basements and church halls with poor signal. On iPhones, a site added to the home screen is also exempt from Safari's rule that can clear a site's data after 7 days of use without a visit.
 **Trade-off:** The version number must be raised with each release (a unit test checks that the files agree).
@@ -68,7 +68,7 @@ Proposed shape: Node.js + SQLite (or a managed Postgres), session-cookie auth wi
 **Why:** A separate form (Google Forms, for example) would collect the same answers in another company's system and someone would still have to type them in. It also keeps the promise that data stays on the device.
 **Trade-off:** Whoever is helping sees the answers only if the pantry sends them.
 
-## D16. Team sharing: a sign-in for each person, and data locked end to end — 2026-12-23 (replaces D1's single device and D6)
+## D16. Team sharing: a sign-in for each person, and data locked end to end — 2026-12-23 (replaces D1's single device and D6; keys, invites and removal changed by D26 and D27)
 **Decision:** A pantry's inventory can be shared between devices. Alexandros decided that a pantry shouldn't depend on one device, and chose per-person logins together with encrypted data over a shared link alone.
 - **Storage and sign-in:** Google Cloud Firestore and Firebase Authentication (email and password), called over plain HTTPS. No SDK, no server of our own, no build step.
 - **Encryption:** each pantry has a random secret, carried after the `#` in the invite link. HKDF-SHA256 turns it into a storage address and an AES-256-GCM key. The storage sees only locked bytes, account ids, emails and times.
@@ -123,7 +123,7 @@ Proposed shape: Node.js + SQLite (or a managed Postgres), session-cookie auth wi
   ```
   and run `npx esbuild entry.js --bundle --minify --format=iife --global-name=PantryAnthropic --platform=browser --target=safari15 --legal-comments=none --outfile=out.js`. The checked-in file adds a license notice at the top. A unit test checks its SHA-256 so that it can't change unnoticed.
 **Alternatives:** *A shared key on a server* would mean hosting, a bill for whoever runs the site, and pantry data passing through it. *A shared key in the page* would be stolen.
-**Trade-offs:** Few pantry volunteers have an API key, so most will use the copy-and-paste prompt. `npm audit` doesn't cover vendored files, so check for new releases by hand.
+**Trade-offs:** Few pantry volunteers have an API key, so most will use the copy-and-paste prompt. `npm audit` doesn't cover vendored files, so check for new releases by hand. (Since v4.0, known weaknesses are looked up every day: D34.)
 
 ## D23. New look, and a front page that shows the real thing — 2026-12-28
 **Decision:** A front page for first-time visitors runs the actual planner on made-up data, not a picture. Home is a list of things to do, with reasons. Desktop gets a side menu, phones keep the bottom one. Two open fonts (Bricolage Grotesque and Figtree, SIL OFL 1.1) are kept in `fonts/`, so no font service sees who visits.
@@ -132,3 +132,86 @@ Proposed shape: Node.js + SQLite (or a managed Postgres), session-cookie auth wi
 
 ## D24. Team changes are version 2 — 2026-12-28 (adds to D16)
 **Decision:** Items can now carry nutrition numbers, and settings the weeks to plan for. A phone still running v2.2 would silently drop both, so changes are now marked version 2. An older page asks its user to reload. Version 1 changes are still read.
+
+## D25. Its own web address, on Google's free hosting — 2026-12-28 (replaces GitHub Pages in D1)
+**Decision:** The live site is https://foodpantrytracker.web.app, on Firebase Hosting. The code stays on GitHub. Alexandros asked for an address without "github" in it, for the site to look professional on LinkedIn, and chose this one.
+**Why it is also safer:**
+- Everything under `amendrinos.github.io` counts as one site to a browser. A hole in any other project there could have read the tracker's data. An address under `web.app` is kept apart from all others.
+- GitHub Pages can't send security headers. Firebase Hosting can (D29).
+- It is the company and project that sign-in already uses, so there is nobody new to trust.
+
+**Publishing:** the owner of the Google project pastes one line. GitHub holds no key that could publish, so someone who got into the repository couldn't change the live site directly. They could still get a change into the code and wait for the owner to publish it, so read what changed first.
+**The old address** sends new visitors on and has no sign-in. Someone with an inventory saved there still sees it, with a way to take it along.
+**Trade-offs:** Publishing isn't automatic after a merge. The free plan sends 360 MB a day, enough for several hundred first visits. An own domain would look better still, costs about $10 to $15 a year, and can be added later without changing anything else.
+
+## D26. The password is split, and each person has their own keys — 2026-12-28 (replaces the key in the link, D16)
+**Context:** In v2.2 the invite link carried the key to everything. Whoever saw the link could open the pantry's data, the key could never change, and a second device needed the link again.
+**Decision:** The password is stretched on the device and split into two unrelated halves: a code that Google checks, and a key that never leaves. That key opens the person's own private key, which opens their sealed copy of the pantry's key. [docs/SECURITY_DESIGN.md](docs/SECURITY_DESIGN.md) has the details.
+**Alternatives:**
+- *Google holds the key:* a forgotten password would be no trouble, but Google could read everything.
+- *A separate passphrase for the pantry:* one more secret that a team of volunteers would write on the wall.
+- *Argon2id* for stretching the password, which resists guessing with graphics cards better. Browsers don't have it built in, so it would need a WebAssembly library and a looser page policy. NIST allows PBKDF2, and 600,000 rounds is the number OWASP recommends for it.
+- *Passkeys instead of passwords:* worth looking at later.
+
+**Trade-offs:** Google can't restore access. Someone who forgets their password and has no signed-in device left needs a coordinator, and if that happens to everyone at once, the online copy can't be opened (each device's own copy and the backups still can). Sharing started in v2.2 or v3.0 isn't carried over; no pantry was known to be using it. Accounts made there need "Forgot your password?" once.
+
+## D27. An invite is permission to ask, and removing someone changes the key — 2026-12-28 (changes D16)
+**Decision:** Opening a link and signing in makes a request. A coordinator sees the person's confirmed email, hears 12 digits from them, and lets them in. Removing someone, in one step, takes their access, gives the pantry a new key they never get, closes the open invite and writes to a log nobody on the team can edit.
+**Why:** Links get forwarded and posted in group chats. And before this, someone who was removed still knew the key, so only Google's rules stood between them and new data.
+**The hard part:** with public keys kept on Google's servers, whoever controls the servers could swap in their own key and be let in instead. The code from the invite link is mixed into the first thing sealed to a new person, but links go through email, and an old one can leak. So the newcomer also reads out 12 digits worked out from their key, the idea behind Signal's safety numbers. They only match if nobody swapped it. The tests play a server that tries.
+**Trade-offs:** A step more for both, and it only works if the coordinator hears the digits from the person, not in an email or a text.
+
+## D28. What Google is told to enforce — 2026-12-28
+**Decision:** Sign-ins count for 30 days, and for 15 minutes when changing who has access. Two-step sign-in with an authenticator app, which a pantry's coordinators all need once one of them turns it on. Links in emails can lead to this site only, or to the project's own page at Google (D35). Other websites can't use the project's key, and it opens three services. (A program can pretend to be this site, so the key's limits aren't what protects the data.) Signing in and resetting a password don't show whether an email has an account. All of it is set by a script that lists what took effect.
+**Cost:** Two-step sign-in needs the project upgraded to Identity Platform. That is free up to 3,000 people a day on the plan without a card. D16 had assumed it needed a paid plan, which was wrong.
+**Left out:**
+- *Codes by text message:* they cost money, and phone numbers get hijacked.
+- *Firebase App Check:* it would make it harder to use the service without the site, but it needs Google's reCAPTCHA script in the page, and running no one else's code is worth more here (D29). The access rules, not the app, are what protect the data.
+
+## D29. The page refuses everything it doesn't need — 2026-12-28
+**Decision:** A Content Security Policy that starts from "nothing" and lists what is allowed, Trusted Types, no framing, and 23 browser features switched off. HTTPS comes with the address: browsers don't open `.app` sites without it. One file (`scripts/site.mjs`) lists what gets published, and the headers live in `firebase.json`, which the test server reads too, so the tests run under the real ones.
+**Why:** The locks run in the page. A script that got into it would be past all of them, so this is the wall that matters most.
+**Limit:** A policy like this can't stop a script from opening another page with stolen data in the address, or from making a direct connection like the ones video calls use. The work goes into not letting one in.
+
+## D30. Test the tests — 2026-12-28
+**Decision:** A script removes each condition from the access rules, one at a time, and runs the attack tests on what's left. A removal that no test notices fails the build.
+**Why:** The rules are the only thing between a stranger and the storage, and a condition nobody tests can be broken by the next edit without anyone knowing. The first run showed how much was assumed: 126 of 234 removals went unnoticed, with every test passing.
+**What it changed:** Conditions that another line already guaranteed were deleted, and a new set of tests takes a request that is allowed, spoils exactly one thing, and expects a refusal.
+**Cost:** About 4 minutes on every push.
+
+## D31. What two fresh reviewers found, and what changed — 2026-12-29 (changes D16, D26 and D27)
+**Context:** Two more copies of Claude, which hadn't seen the reasoning behind version 4, tried to break it before release. They found no way in for a stranger, and five real problems. Each one was turned into a test that failed, then fixed.
+**Decisions:**
+- *Teammates vouch for each other's keys.* When the pantry's key changes, the app hands the new one only to public keys that someone on the team has locked a record of. Before, it took the storage's word. A person who was removed and then got into a teammate's email was handed the new key.
+- *Twelve digits, read out* (D27). Before, whoever controlled the storage and had any old invite link could get the keys the next time someone was let in. Invites now also end on a day that the storage can't change.
+- *Turning sharing off can't be taken back once it has begun.* Otherwise a coordinator could begin, delete single lines from the access log, and carry on.
+- *The history shows what was undone and what changed without an entry,* with the account. Volunteers can still undo and correct, because that is how mistakes get fixed. Leaving that to coordinators would leave wrong numbers standing until one is around.
+- *Changes dated more than 10 minutes ahead of Google's clock are refused.* The latest edit wins, so one dated next year would have won for good. The app sets its own changes by Google's clock, so a phone with a wrong one still counts right.
+
+**Trade-offs:** Letting someone in takes a conversation. Someone whose public key nobody vouched for has to be let in again after the next key change.
+
+## D32. The offline copy is checked every time it's used — 2026-12-29 (changes D14)
+**Decision:** `sw.js` holds the fingerprint (SHA-256) of every file. A saved file is only used if it matches, and always with the site's own headers. `npm run seal` writes the list. A unit test and the publishing step both stop if it is out of date.
+**Why:** Browsers let any script on a page write to the saved copy. One that got in once could have replaced the app there and been back the next day, after the hole was closed.
+**Trade-off:** One more command after changing a file of the site.
+
+## D33. Publish with the tool that was tested — 2026-12-29 (changes D25)
+**Decision:** Google's publishing tool has its own folder, `tools/firebase`, with the fingerprint of each of its 580 parts. The setup line installs exactly those, and runs none of their install scripts. If that fails, it uses the copy that Google keeps in Cloud Shell.
+**Why:** The usual way, `npx`, fetches whatever version of those parts is newest, and they then run signed in as the owner of the project. Popular packages do get taken over.
+**Trade-offs:** A minute more to publish, and a second list of parts to keep up to date. Dependabot proposes updates to both every week, after a week's wait.
+
+## D34. Known weaknesses in the bundled libraries are looked up every day — 2026-12-29 (changes D13 and D22)
+**Decision:** `vendor/package.json` names the two libraries built into the site and their versions, with a lock file for the parts they were made from. Nothing is installed from it. GitHub runs `npm audit` on it on every change and once a day, and any known weakness, however small, fails the check. A test makes sure that the list matches the files.
+**Why:** These two files run in every visitor's browser, and npm can't see inside them. Until now somebody had to remember to look.
+**What it found:** Nothing, on 29 December 2026.
+**What is accepted:** In Google's publishing tool, `npm audit` lists two packages with moderate weaknesses, `glob` and `minimatch`. With a hostile file pattern they can be slowed down or match too much. The tool uses them to pack server code, which this project doesn't have, and in the test emulator for sign-in. Neither reaches the site. A weakness rated high or critical there fails the check.
+
+## D35. A forgotten password is replaced after signing in with a link — 2026-12-29 (changes D26 and D28)
+**Context:** The app never sends a password, only a code made from it. So a new password has to be chosen on this site, and not on the page of Google's that its emails lead to. The plan was to have those emails open this site directly. When version 4.0.0 was published, Google refused that setting. [Two](https://github.com/stevenfarless/rss-reader/issues/369) [other projects](https://github.com/ac-navalta/hold-high-the-shop/pull/14) report the same this year, in the console as well as through the API, and no way around it.
+**Decision:** "Forgot your password?" asks Google for its other kind of link, the one that signs someone in. Google's page passes that kind on to the site it came from. There the person types their address again, which Google requires so that nobody can be signed in to a stranger's account by a link, and chooses a new password. With two-step sign-in on, the code from the app comes first. Google's free plan sends five of these a day. When they are used up, the older kind goes out, and the page says to copy the link and paste it instead of opening it. Pasting also works for the app on an iPhone's home screen, which doesn't share its sign-in with Safari.
+**Alternatives:**
+- *Let Google's page set the new password:* it would get the real one, and nobody could sign in with it, because this site sends something else.
+- *Only pasting:* no limit of five, but "don't open this link" is an odd thing to ask, and many people will have opened it before they read it.
+- *A mail server or a function of our own:* both need a paid plan or one more account to protect.
+
+**Trade-offs:** Whoever gets into someone's inbox can now sign in without changing the password, so its owner might not notice. The pantry stays closed to them all the same, and two-step sign-in stops them completely. If Google ever allows the setting, links open this site directly, and that route still works and is still tested.

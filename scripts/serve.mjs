@@ -1,54 +1,37 @@
 // Tiny static file server for local use and end-to-end tests. No dependencies.
+// It sends the same files and headers as the real site: see site.mjs.
 // Usage: node scripts/serve.mjs [port]
 import { createServer } from "node:http";
-import { readFile } from "node:fs/promises";
-import { extname, join, normalize, resolve, sep } from "node:path";
+import { extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
+import { seal } from "./seal.mjs";
+import { FILES, ROOT, TYPES, headersFor } from "./site.mjs";
 
-const ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
-const TYPES = {
-  ".html": "text/html; charset=utf-8",
-  ".js": "text/javascript; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".png": "image/png",
-  ".woff2": "font/woff2",
-  ".csv": "text/csv; charset=utf-8",
-  ".json": "application/json",
-  ".webmanifest": "application/manifest+json",
-};
-// Only the files the app needs are served (no package.json, tests, .git).
-const ALLOWED = new Set([
-  "/index.html", "/styles.css", "/manifest.webmanifest", "/sw.js",
-  "/nutrition.js", "/logic.js", "/ledger.js", "/forecast.js", "/plan.js", "/storage.js", "/catalog.js", "/quicklog.js", "/sample-data.js",
-  "/setup.js", "/sync.js", "/vault.js", "/auth.js", "/cloud.js", "/team-config.js", "/team.js", "/ui.js", "/charts.js", "/scan.js", "/log-screen.js", "/setup-screen.js", "/team-screen.js", "/assistant.js", "/assistant-screen.js", "/home-screen.js", "/plan-screen.js", "/reports-screen.js", "/app.js", "/vendor/zxing.min.js", "/vendor/anthropic-sdk.min.js",
-  "/fonts/bricolage-grotesque.woff2", "/fonts/figtree.woff2",
-  "/icons/icon-180.png", "/icons/icon-192.png", "/icons/icon-512.png",
-  "/sample-data/sample-inventory.csv",
-]);
+const ALLOWED = new Set(FILES.map((f) => "/" + f));
 
-/** `change(path, text)` can alter a file on its way out, which the team tests use to point the app at the emulators. */
+/** `change(path, text)` can alter a file or the "csp" on its way out, which the team tests use to point the app at the emulators. */
 export function startServer(port = 0, change = null) {
-  const server = createServer(async (req, res) => {
+  const contents = (file) => {
+    const body = readFileSync(join(ROOT, file));
+    return change && [".html", ".js"].includes(extname(file)) ? Buffer.from(change(file, body.toString("utf8"))) : body;
+  };
+  const headers = (file) => {
+    const out = headersFor(file);
+    if (change) out["content-security-policy"] = change("csp", out["content-security-policy"]);
+    return out;
+  };
+  const server = createServer((req, res) => {
     try {
       let path = decodeURIComponent(new URL(req.url, "http://x").pathname);
       if (path === "/") path = "/index.html";
-      const file = normalize(join(ROOT, path));
-      if (!ALLOWED.has(path) || !file.startsWith(ROOT + sep) || req.method !== "GET") {
-        res.writeHead(404, { "content-type": "text/plain" }).end("Not found");
-        return;
-      }
-      let body = await readFile(file);
-      if (change && [".html", ".js"].includes(extname(file))) body = change(path, body.toString("utf8"));
-      res.writeHead(200, {
-        "content-type": TYPES[extname(file)] || "application/octet-stream",
-        "x-content-type-options": "nosniff",
-        "referrer-policy": "no-referrer",
-        "x-frame-options": "DENY",
-        "cache-control": "no-store",
-      });
-      res.end(body);
+      const known = ALLOWED.has(path) && req.method === "GET";
+      const file = known ? path : "/404.html";
+      // Files that were changed on the way out have other fingerprints.
+      const body = change && file === "/sw.js" ? seal((f) => contents(`/${f}`), headers("/index.html")) : contents(file);
+      res.writeHead(known ? 200 : 404, { ...headers(file), "content-type": TYPES[extname(file)] || "application/octet-stream", "cache-control": "no-store" }).end(body);
     } catch {
-      res.writeHead(404, { "content-type": "text/plain" }).end("Not found");
+      res.writeHead(400).end();
     }
   });
   return new Promise((ok) => server.listen(port, "127.0.0.1", () => ok(server)));

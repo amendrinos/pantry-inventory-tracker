@@ -1,77 +1,185 @@
 rules_version = '2';
 
-// Who may do what with shared pantries. The food data itself is locked on the
-// volunteers' own devices before it gets here, so these rules decide who can
-// fetch and add locked changes, not what they say.
+// Who may do what with shared pantries. Anything not allowed here is refused.
 //
-//   lead     can invite, remove and promote people, and delete the online copy
+// Inventory changes, names and keys are locked on people's own devices before
+// they get here, so these rules decide who can fetch and add locked data, not
+// what it says. The app hides buttons people can't use, but that is only
+// politeness: this file is what enforces it, on Google's side.
+//
+//   waiting  has asked to join with an invite, and sees nothing yet
 //   member   can read and add changes
-//   removed  can do nothing: every read and write is refused
+//   lead     can also invite, approve, promote and remove people
+//   removed  can do nothing
 //
-// Only a coordinator whose email is listed in `approved` can start sharing. The
-// list is edited by hand in the Firebase console, and the app can't read it.
+// Three things hold for everyone: the email must be confirmed, nobody can speak
+// under someone else's account, and a sign-in stops working after 30 days.
+// Changing who has access, or any copy of a key, also needs a sign-in from the
+// last 15 minutes. Changing who has access leaves an entry in a log that nobody
+// can edit.
+//
+// Only a coordinator whose email is listed in `approved` can start a pantry.
+// The list is edited by hand in the Firebase console, and the app can't read it.
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    // ---------- one person's own key, locked with their password ----------
+    match /people/{uid} {
+      allow get: if isSelf(uid);
+      allow create: if isSelf(uid) && goodPerson();
+      // `home` says which pantry to open. Everything else needs the password typed again.
+      allow update: if isSelf(uid) && goodPerson() && (onlyChanges(['home']) || fresh());
+      allow delete: if isSelf(uid) && fresh();
+    }
+
     match /pantries/{space} {
-      // Only a lead sees the current invite.
-      allow get: if isLead(space);
-      allow create: if signedIn()
-        && request.auth.token.email_verified == true
+      // Once sharing is switched off, this record is all that's left. It tells the other devices why.
+      allow get: if isActive(space) || (confirmed() && before().closing != '');
+      allow create: if confirmed() && recent()
         && exists(/databases/$(database)/documents/approved/$(request.auth.token.email))
         && space.matches('^[A-Za-z0-9_-]{22}$')
-        && goodPantry()
-        && request.resource.data.owner == request.auth.uid
-        && getAfter(member(space, request.auth.uid)).data.role == 'lead';
-      allow update: if isLead(space)
-        && goodPantry()
-        && request.resource.data.owner == resource.data.owner;
-      allow delete: if isLead(space);
+        && after() == {'owner': request.auth.uid, 'epoch': 1, 'two': false, 'closing': ''}
+        && existsAfter(member(space, request.auth.uid))
+        && existsAfter(epochDoc(space, 1));
+      allow update: if isLead(space) && (
+        // A new key: always the next number, stored in the same step.
+        (onlyChanges(['epoch']) && fresh()
+          && after().epoch == before().epoch + 1
+          && existsAfter(epochDoc(space, after().epoch)))
+        // Coordinators must use two-step sign-in from now on. This can't be turned off again.
+        || (onlyChanges(['two']) && after().two == true && second())
+        // Sharing is being switched off, and everything else is about to be deleted. There is no way back,
+        // and no rule for deleting this record, so nobody can use it to tidy up the log and carry on.
+        || (onlyChanges(['closing']) && after().closing == request.auth.uid && fresh()));
 
+      // ---------- people ----------
       match /members/{uid} {
         // Volunteers don't see each other's email addresses. Only a lead does.
-        allow get: if isSelf(uid) || isLead(space);
+        allow get: if (isSelf(uid) && confirmed()) || isLead(space);
         allow list: if isLead(space) && request.query.limit <= 200;
-        // The person starting a pantry leads it. Everyone else needs the current invite.
-        allow create: if isSelf(uid) && goodMember(uid)
-          && (startsPantry(space) || (request.resource.data.role == 'member' && hasInvite(space)));
-        allow update: if
-          // Coming back with a new invite, always as a member.
-          (isSelf(uid) && goodMember(uid) && request.resource.data.role == 'member'
-            && resource.data.role == 'removed' && hasInvite(space))
-          // Changing your own name, or having confirmed your email since joining.
-          || (isSelf(uid) && goodMember(uid) && resource.data.role != 'removed'
-            && request.resource.data.role == resource.data.role)
-          // A lead changing someone else's role, and nothing but the role. Removing
-          // someone must also cancel the open invite, or they could walk back in.
-          || (isLead(space) && request.auth.uid != uid
-            && request.resource.data.role in ['lead', 'member', 'removed']
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role'])
-            && (request.resource.data.role != 'removed' || getAfter(pantry(space)).data.invite == ''));
-        allow delete: if isSelf(uid) || isLead(space);
+        // Coordinators approve an email address, so a record always carries its owner's confirmed one.
+        allow create: if isSelf(uid) && confirmed() && recent() && goodMember(request.auth.token.email)
+          && ((after().role == 'lead' && startsPantry(space) && logged(space, uid, 'start'))
+            || (after().role == 'waiting' && hasInvite(space) && logged(space, uid, 'ask')));
+        allow update: if confirmed() && recent() && goodMember(isSelf(uid) ? request.auth.token.email : before().email) && (
+          // Asking to join, or asking again with a new key. Whatever someone was before, they wait.
+          (isSelf(uid) && after().role == 'waiting' && hasInvite(space) && logged(space, uid, 'ask'))
+          // Your own name, and tidying up after being let in.
+          || (isSelf(uid) && before().role in ['lead', 'member'] && onlyChanges(['name', 'k', 'welcome']))
+          // Your own new key, after a password reset.
+          || (isSelf(uid) && before().role in ['lead', 'member'] && fresh()
+            && onlyChanges(['pub', 'name', 'k', 'welcome', 'log']) && logged(space, uid, 'rekey'))
+          // A coordinator, about someone else.
+          || (request.auth.uid != uid && isLead(space) && fresh()
+            && (letsIn(space, uid) || changesRole(space, uid) || turnsAway(space, uid) || removes(space, uid))));
+        // Leaving, or taking back a request. The record of someone who was removed stays.
+        allow delete: if (isSelf(uid) && confirmed() && (before().role == 'waiting' || (before().role in ['lead', 'member'] && fresh())))
+          || closedByMe(space);
       }
 
+      // ---------- the invite link's other half ----------
+      match /invite/{doc} {
+        allow get: if isLead(space);
+        allow create, update: if doc == 'now' && isLead(space) && goodInvite();
+        allow delete: if closedByMe(space);
+      }
+
+      // ---------- the pantry's keys, each one sealed to each person ----------
+      match /epochs/{n} {
+        allow get: if isActive(space);
+        // A lead can only add the next one: every earlier number is taken, and the pantry's record decides which is next.
+        allow create: if goodEpoch() && (
+          (n == '1' && startsPantry(space) && request.auth.uid in after().boxes)
+          || (isLead(space) && after().prev.size() > 0 && n == string(getAfter(pantry(space)).data.epoch)));
+        // Only the current key can be sealed to more people. A volunteer can only replace their own copy.
+        allow update: if isActive(space) && fresh() && goodEpoch() && onlyChanges(['boxes'])
+          && n == string(get(pantry(space)).data.epoch)
+          && (after().boxes.diff(before().boxes).affectedKeys().hasOnly([request.auth.uid]) || isLead(space));
+        allow delete: if closedByMe(space);
+      }
+
+      // ---------- the shared inventory ----------
       match /changes/{change} {
         allow get: if isActive(space);
         allow list: if isActive(space) && request.query.limit <= 100;
         // `by` is checked here, so nobody can log a change under someone else's name.
+        // `k` must be the current key, so a device that missed a key change can't use the old one.
         allow create: if isActive(space)
           && change.matches('^[A-Za-z0-9_-]{20}$')
-          && request.resource.data.keys().hasAll(['v', 'c', 't', 'by'])
-          && request.resource.data.keys().hasOnly(['v', 'c', 't', 'by'])
-          && request.resource.data.v == 1
-          && request.resource.data.c is bytes
-          && request.resource.data.c.size() <= 131072
-          && request.resource.data.t == request.time
-          && request.resource.data.by == request.auth.uid;
-        allow delete: if isLead(space);
+          && after().keys().hasOnly(['v', 'k', 'c', 't', 'by'])
+          && after().v == 2
+          && after().c is bytes
+          && after().c.size() <= 131072
+          && after().t == request.time
+          && after().by == request.auth.uid
+          && get(pantry(space)).data.closing == ''
+          && after().k == get(pantry(space)).data.epoch;
+        allow delete: if closedByMe(space);
+      }
+
+      // ---------- who was given or lost access, and when ----------
+      match /log/{entry} {
+        allow get: if isLead(space);
+        allow list: if isLead(space) && request.query.limit <= 100;
+        // No one can change an entry, and an entry about access can't be made without the change it describes.
+        allow create: if entry.matches('^[A-Za-z0-9_-]{20}$')
+          && after().keys().hasOnly(['t', 'by', 'act', 'who'])
+          && after().t == request.time
+          && after().by == request.auth.uid
+          && (after().act in ['start', 'ask', 'approve', 'refuse', 'remove', 'lead', 'member', 'rekey']
+            ? getAfter(member(space, after().who)).data.log == entry
+            : after().who == request.auth.uid
+              && ((after().act == 'device' && isActive(space))
+                || (after().act == 'leave' && isActive(space) && !existsAfter(member(space, request.auth.uid)))
+                || (after().act in ['invite', 'cancel', 'two', 'rotate'] && isLead(space))));
+        allow delete: if closedByMe(space);
       }
     }
 
-    function signedIn() {
-      return request.auth != null && request.auth.token.email is string;
-    }
+    // ---------- who is asking ----------
+    // Without signing in there is no request.auth, and looking inside it is an error, which refuses.
     function isSelf(uid) {
-      return signedIn() && request.auth.uid == uid;
+      return request.auth.uid == uid && request.auth.token.email is string;
+    }
+    function confirmed() {
+      return request.auth.token.email is string && request.auth.token.email_verified == true;
+    }
+    // Signed in with the password (and the code, if they use one) within the last 30 days, or 15 minutes.
+    function signedInWithin(seconds) {
+      return request.auth.token.auth_time > request.time.toMillis() / 1000 - seconds;
+    }
+    function recent() {
+      return signedInWithin(30 * 86400);
+    }
+    function fresh() {
+      return signedInWithin(900);
+    }
+    function second() {
+      return 'sign_in_second_factor' in request.auth.token.firebase;
+    }
+    function role(space) {
+      return get(member(space, request.auth.uid)).data.role;
+    }
+    function isActive(space) {
+      return confirmed() && recent() && role(space) in ['lead', 'member'];
+    }
+    function isLead(space) {
+      return confirmed() && recent() && role(space) == 'lead'
+        && (get(pantry(space)).data.two == false || second());
+    }
+    function closedByMe(space) {
+      return confirmed() && get(pantry(space)).data.closing == request.auth.uid;
+    }
+
+    // ---------- what is being changed ----------
+    function before() {
+      return resource.data;
+    }
+    function after() {
+      return request.resource.data;
+    }
+    function onlyChanges(fields) {
+      return after().diff(before()).affectedKeys().hasOnly(fields);
     }
     function pantry(space) {
       return /databases/$(database)/documents/pantries/$(space);
@@ -79,44 +187,82 @@ service cloud.firestore {
     function member(space, uid) {
       return /databases/$(database)/documents/pantries/$(space)/members/$(uid);
     }
-    function role(space) {
-      return get(member(space, request.auth.uid)).data.role;
+    function epochDoc(space, n) {
+      return /databases/$(database)/documents/pantries/$(space)/epochs/$(string(n));
     }
-    function isActive(space) {
-      return signedIn() && exists(member(space, request.auth.uid)) && role(space) in ['lead', 'member'];
+    function inviteDoc(space) {
+      return /databases/$(database)/documents/pantries/$(space)/invite/now;
     }
-    function isLead(space) {
-      return signedIn() && exists(member(space, request.auth.uid)) && role(space) == 'lead';
+    // The log entry named in the member's record was made in this same step, and says this.
+    function logged(space, uid, act) {
+      let entry = getAfter(/databases/$(database)/documents/pantries/$(space)/log/$(after().log)).data;
+      return entry.t == request.time && entry.who == uid && entry.act == act;
     }
     function startsPantry(space) {
-      return request.resource.data.role == 'lead'
-        && !exists(pantry(space))
-        && existsAfter(pantry(space))
-        && getAfter(pantry(space)).data.owner == request.auth.uid;
+      return !exists(pantry(space)) && getAfter(pantry(space)).data.owner == request.auth.uid;
     }
     function hasInvite(space) {
-      return exists(pantry(space))
-        && get(pantry(space)).data.invite != ''
-        && request.resource.data.invite == get(pantry(space)).data.invite
-        && request.time < get(pantry(space)).data.until;
+      let open = get(inviteDoc(space)).data;
+      return open.id != '' && after().invite == open.id && request.time < open.until;
     }
-    function goodPantry() {
-      return request.resource.data.keys().hasAll(['owner', 'invite', 'until'])
-        && request.resource.data.keys().hasOnly(['owner', 'invite', 'until'])
-        && request.resource.data.invite is string
-        && request.resource.data.invite.matches('^([A-Za-z0-9_-]{20})?$')
-        && request.resource.data.until is timestamp
-        && request.resource.data.until <= request.time + duration.value(8, 'd');
+
+    // ---------- what a coordinator can do to someone ----------
+    // Approving hands over the current key in the same step.
+    function letsIn(space, uid) {
+      return before().role == 'waiting' && after().role == 'member'
+        && onlyChanges(['role', 'welcome', 'log'])
+        && after().welcome.size() > 0
+        && uid in getAfter(epochDoc(space, get(pantry(space)).data.epoch)).data.boxes
+        && logged(space, uid, 'approve');
     }
-    function goodMember(uid) {
-      return request.resource.data.keys().hasAll(['role', 'email', 'confirmed', 'invite', 'name'])
-        && request.resource.data.keys().hasOnly(['role', 'email', 'confirmed', 'invite', 'name'])
-        && request.resource.data.email == request.auth.token.email
-        && request.resource.data.confirmed == request.auth.token.email_verified
-        && request.resource.data.invite is string
-        && request.resource.data.invite.size() <= 20
-        && request.resource.data.name is bytes
-        && request.resource.data.name.size() <= 400;
+    function changesRole(space, uid) {
+      return before().role in ['lead', 'member'] && after().role in ['lead', 'member'] && before().role != after().role
+        && onlyChanges(['role', 'log'])
+        && logged(space, uid, after().role);
+    }
+    function turnsAway(space, uid) {
+      return before().role == 'waiting' && after().role == 'removed'
+        && onlyChanges(['role', 'log'])
+        && logged(space, uid, 'refuse');
+    }
+    // Removing someone must also give the pantry a new key they aren't given, and close the open invite.
+    function removes(space, uid) {
+      let next = getAfter(pantry(space)).data.epoch;
+      return before().role in ['lead', 'member'] && after().role == 'removed'
+        && onlyChanges(['role', 'log'])
+        && next == get(pantry(space)).data.epoch + 1
+        && !(uid in getAfter(epochDoc(space, next)).data.boxes)
+        && getAfter(inviteDoc(space)).data.id == ''
+        && logged(space, uid, 'remove');
+    }
+
+    // ---------- shapes and sizes ----------
+    // Every field is looked at here or by the rule itself, and looking at a missing one is an error, which refuses.
+    function goodPerson() {
+      return after().keys().hasOnly(['box', 'home'])
+        && after().box is bytes && after().box.size() > 0 && after().box.size() <= 1000
+        && after().home is bytes && after().home.size() <= 1000;
+    }
+    function goodMember(email) {
+      return after().keys().hasOnly(['role', 'email', 'pub', 'invite', 'name', 'k', 'welcome', 'log'])
+        && after().email == email
+        && after().pub is bytes && after().pub.size() == 65
+        && after().invite is string && after().invite.size() <= 20
+        && after().name is bytes && after().name.size() <= 400
+        && after().k is int
+        && after().welcome is bytes && after().welcome.size() <= 600;
+    }
+    function goodInvite() {
+      return after().keys().hasOnly(['id', 'until', 'code', 'k'])
+        && after().id.matches('^([A-Za-z0-9_-]{20})?$')
+        && after().until <= request.time + duration.value(8, 'd')
+        && after().code is bytes && after().code.size() <= 400
+        && after().k is int;
+    }
+    function goodEpoch() {
+      return after().keys().hasOnly(['prev', 'boxes'])
+        && after().prev is bytes && after().prev.size() <= 400
+        && after().boxes is map && after().boxes.size() <= 200;
     }
   }
 }

@@ -200,8 +200,9 @@
           )
         );
       }
-      $("#recent-box").hidden = !data.transactions.length;
-      fill($("#recent-list"), root.PantryLedger.groupHistory(data.transactions).slice(0, 2).map(ctx.historyRow));
+      const recent = ctx.activity().slice(0, 2);
+      $("#recent-box").hidden = !recent.length;
+      fill($("#recent-list"), recent.map(ctx.historyRow));
     }
     return { render };
   }

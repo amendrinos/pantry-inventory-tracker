@@ -149,6 +149,25 @@ test("CSV export neutralizes spreadsheet formula injection", () => {
   assert.doesNotMatch(L.toCSV([item({ id: "n", name: "x", notes: "-5" })]), /'-5/);
 });
 
+test("a formula can't hide behind a separator, for spreadsheets that split cells at another one", () => {
+  // Excel splits at semicolons in much of Europe, and then every piece is a cell of its own.
+  for (const by of [";", ",", "\t", "\n", "\r"]) {
+    for (const start of ["=", "+", "-", "@", "＝", "＋", "－", "＠"]) {
+      const cell = L.csvEscape(`Beans${by}${start}HYPERLINK("https://evil.example")`);
+      assert.ok(cell.startsWith('"'), "quoted");
+      for (const piece of cell.replace(/"/g, "").split(/[;,\t\r\n]/)) assert.doesNotMatch(piece, /^[=+\-@＝＋－＠]/, JSON.stringify(by + start));
+    }
+  }
+  assert.equal(L.csvEscape("Beans - low salt = best"), "Beans - low salt = best", "signs inside a text are fine");
+});
+
+test("what was put in front of a formula for the spreadsheet is taken off again on the way back", () => {
+  const items = [item({ id: "f1", name: "@home meal kit", notes: "10 in;-2 damaged\n=5 left" }), item({ id: "f2", name: "'Quoted' brand", notes: "'=5" })];
+  const back = L.itemsFromCSV(L.toCSV(items));
+  assert.deepEqual(back.errors, []);
+  assert.deepEqual(back.items, items);
+});
+
 test("itemsFromCSV reports bad rows instead of failing", () => {
   const csv = "Name,Quantity,Expires\nRice,5,2027-03-01\n,2,\nBeans,lots,\n";
   const { items, errors } = L.itemsFromCSV(csv);

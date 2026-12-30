@@ -1,0 +1,26 @@
+name: live site
+# Every day: is the live site exactly the code in this repository, with its protections on, and do strangers still get nothing?
+# And has a weakness become known in one of the two libraries built into it?
+on:
+  push:
+  schedule:
+    - cron: "41 9 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  live:
+    # Code on other branches isn't live yet, so there it only runs when the commit message asks for it.
+    if: github.ref == 'refs/heads/main' || contains(github.event.head_commit.message, '[check live]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: npm run check:live
+      - run: npm audit --prefix vendor
+        if: ${{ !cancelled() }}

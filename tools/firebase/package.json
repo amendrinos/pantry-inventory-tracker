@@ -1,0 +1,8 @@
+{
+  "name": "publishing-tool",
+  "description": "Google's Firebase tool, with every part of it fixed by its fingerprint in package-lock.json. Used to publish the site and to test sharing.",
+  "private": true,
+  "devDependencies": {
+    "firebase-tools": "16.0.1"
+  }
+}

@@ -2,7 +2,7 @@ const js = require("@eslint/js");
 const globals = require("globals");
 
 module.exports = [
-  { ignores: ["node_modules/**", "vendor/**"] },
+  { ignores: ["node_modules/**", "vendor/**", "dist/**"] },
   js.configs.recommended,
   {
     files: ["*.js", "tests/**/*.js", "scripts/**/*.js"],
@@ -17,15 +17,18 @@ module.exports = [
       "no-eval": "error",
       "no-implied-eval": "error",
       "no-new-func": "error",
+      // Text from people never becomes part of the page's code. The browser enforces this too, where it knows Trusted Types.
       "no-restricted-properties": [
         "error",
-        { property: "innerHTML", message: "Use textContent / createElement (XSS)." },
-        { property: "outerHTML", message: "Use textContent / createElement (XSS)." },
+        ...["innerHTML", "outerHTML", "insertAdjacentHTML", "setHTMLUnsafe", "parseHTMLUnsafe", "createContextualFragment", "srcdoc"].map((property) => ({ property, message: "Use textContent and createElement (XSS)." })),
+        ...["write", "writeln"].map((property) => ({ object: "document", property, message: "Use createElement (XSS)." })),
       ],
+      "no-restricted-globals": ["error", { name: "DOMParser", message: "Use createElement (XSS)." }],
       "no-restricted-syntax": [
         "error",
-        { selector: "MemberExpression[property.name='insertAdjacentHTML']", message: "Use createElement (XSS)." },
-        { selector: "CallExpression[callee.object.name='document'][callee.property.name='write']", message: "No document.write." },
+        { selector: "CallExpression[callee.property.name='setAttribute'][arguments.0.value=/^(on|srcdoc$)/i]", message: "Use addEventListener, not code in an attribute." },
+        { selector: "CallExpression[callee.property.name='setAttributeNS'][arguments.1.value=/^(on|srcdoc$)/i]", message: "Use addEventListener, not code in an attribute." },
+        { selector: "NewExpression[callee.property.name='DOMParser']", message: "Use createElement (XSS)." },
       ],
     },
   },

@@ -22,7 +22,8 @@
   const KEY = "pantry.data.v2";
   const DRAFT_KEY = "pantry.draft.v1"; // an unfinished list on the Log screen
   const SETUP_KEY = "pantry.setup.v1"; // answers to the setup questionnaire
-  const TEAM_KEY = "pantry.team.v1"; // sign-in and key for a shared inventory
+  const TEAM_KEY = "pantry.team.v2"; // who is signed in here. Keys are in keychain.js, never in this
+  const OLD_TEAM_KEY = "pantry.team.v1"; // before version 4, this held the pantry's key as text
   const LEGACY_ITEMS = "pantry.items.v1";
   const LEGACY_SETTINGS = "pantry.settings.v1";
   const MAX_ITEMS = 5000;
@@ -264,13 +265,19 @@
         return false;
       }
     }
-    /** This device's sign-in and key. Never part of a backup. */
+    /** Who is signed in on this device. Never part of a backup. */
     const loadTeam = () => parseJSON(backend.getItem(TEAM_KEY));
     function saveTeam(team) {
       if (team) backend.setItem(TEAM_KEY, JSON.stringify(team));
       else backend.removeItem(TEAM_KEY);
     }
-    return { load, save, peek, loadDraft, saveDraft, loadSetup, saveSetup, loadTeam, saveTeam, KEY };
+    /** Deletes a sign-in left by an older version. True if there was one. */
+    function dropOldTeam() {
+      const had = backend.getItem(OLD_TEAM_KEY) !== null;
+      if (had) backend.removeItem(OLD_TEAM_KEY);
+      return had;
+    }
+    return { load, save, peek, loadDraft, saveDraft, loadSetup, saveSetup, loadTeam, saveTeam, dropOldTeam, KEY };
   }
 
   function makeBackup(data, now) {

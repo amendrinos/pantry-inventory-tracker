@@ -6,8 +6,9 @@ export const Auth = require("../auth.js");
 export const Cloud = require("../cloud.js");
 export const Vault = require("../vault.js");
 
-export const PROJECT = "demo-pantry";
-const AUTH = `http://${process.env.FIREBASE_AUTH_EMULATOR_HOST || "127.0.0.1:9099"}`;
+const ACCOUNTS_PROJECT = "demo-pantry";
+export const PROJECT = process.env.PANTRY_PROJECT || ACCOUNTS_PROJECT; // see mutate-rules.mjs
+export const AUTH = `http://${process.env.FIREBASE_AUTH_EMULATOR_HOST || "127.0.0.1:9099"}`;
 const STORE = `http://${process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8080"}`;
 export const CONFIG = {
   projectId: PROJECT,
@@ -15,32 +16,48 @@ export const CONFIG = {
   accountsHost: `${AUTH}/identitytoolkit.googleapis.com`,
   tokensHost: `${AUTH}/securetoken.googleapis.com`,
   storageHost: STORE,
+  home: "https://example.org/app/",
 };
-export const PASSWORD = "correct horse battery";
+export const PASSWORD = "correct horse battery staple";
 export const auth = Auth.connect(CONFIG);
 
 let n = 0;
 export const freshEmail = (who) => `${who}-${process.pid}-${Date.now().toString(36)}-${n++}@example.org`;
 
-/** Click the link in the newest confirmation email. */
-export async function confirmEmail(email) {
-  const { oobCodes } = await (await fetch(`${AUTH}/emulator/v1/projects/${PROJECT}/oobCodes`)).json();
-  const code = oobCodes.filter((c) => c.email === email && c.requestType === "VERIFY_EMAIL").pop();
-  const r = await fetch(code.oobLink);
-  if (!r.ok) throw new Error(`confirming ${email}: ${r.status}`);
+/**
+ * The newest email of one kind: the link in it, and the code inside that. EMAIL_SIGNIN is the usual one for a
+ * forgotten password, PASSWORD_RESET the spare, and VERIFY_EMAIL confirms an address.
+ */
+export async function emailed(email, kind) {
+  const { oobCodes } = await (await fetch(`${AUTH}/emulator/v1/projects/${ACCOUNTS_PROJECT}/oobCodes`)).json();
+  const found = oobCodes.filter((c) => c.email === email && c.requestType === kind).pop();
+  if (!found) throw new Error(`no ${kind} email to ${email}`);
+  return { link: found.oobLink, code: found.oobCode };
 }
+/** Use the link in the newest confirmation email. */
+export const confirmEmail = async (email) => auth.useLink((await emailed(email, "VERIFY_EMAIL")).code);
 
+const documents = `${STORE}/v1/projects/${PROJECT}/databases/(default)/documents`;
+/** As the owner of the Google project, whom no rule stops. */
+export async function asOwner(path, body, method) {
+  const r = await fetch(documents + path, { method: method || (body ? "POST" : "GET"), headers: { authorization: "Bearer owner", "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  if (!r.ok) throw new Error(`${path}: ${r.status} ${await r.text()}`);
+  return r.json();
+}
 /** The owner of the site adding a coordinator to the approved list, as they would in the console. */
-export async function approve(email) {
-  const url = `${STORE}/v1/projects/${PROJECT}/databases/(default)/documents/approved?documentId=${encodeURIComponent(email)}`;
-  const r = await fetch(url, { method: "POST", headers: { authorization: "Bearer owner", "content-type": "application/json" }, body: "{}" });
-  if (!r.ok) throw new Error(`approving ${email}: ${r.status} ${await r.text()}`);
+export const approve = (email) => asOwner(`/approved?documentId=${encodeURIComponent(email)}`, {});
+
+const part = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+/** The same sign-in with something about it changed. Only the emulator accepts a token nobody signed. */
+export function altered(idToken, change) {
+  const c = JSON.parse(Buffer.from(idToken.split(".")[1], "base64url"));
+  return `${part({ alg: "none", typ: "JWT" })}.${part(change(c) || c)}.`;
 }
 
-/** Someone signed in: { me, cloud, session }. */
-export async function person(who, { confirmed = false, approved = false } = {}) {
+/** Someone signed in, with a key pair: { email, session, me, keys, cloud, as(change) }. */
+export async function person(who, { confirmed = true, approved = false } = {}) {
   const email = freshEmail(who);
-  let session = await auth.signUp(email, PASSWORD);
+  let session = await auth.signUp(email, Vault.newKey());
   if (confirmed) {
     await auth.sendConfirmation(session.idToken);
     await confirmEmail(email);
@@ -48,20 +65,49 @@ export async function person(who, { confirmed = false, approved = false } = {}) 
   }
   if (approved) await approve(email);
   const c = Auth.claims(session.idToken);
-  return { email, session, me: { uid: c.uid, email: c.email, confirmed: c.confirmed }, cloud: Cloud.connect(CONFIG, async () => session.idToken) };
+  const at = (idToken) => ({ idToken, cloud: Cloud.connect(CONFIG, async () => idToken) });
+  return {
+    email,
+    session,
+    me: { uid: c.uid, email: c.email },
+    keys: await Vault.newPerson(),
+    ...at(session.idToken),
+    /** The same person with a different sign-in: aged(20 minutes), or with a second step. */
+    as: (change) => at(altered(session.idToken, change)),
+    aged(seconds) {
+      return this.as((t) => void (t.auth_time = Math.floor(Date.now() / 1000) - seconds));
+    },
+    withSecond() {
+      return this.as((t) => void (t.firebase.sign_in_second_factor = "totp"));
+    },
+  };
 }
 
-/** A pantry with a coordinator and an open invite. */
+export const bytes = (...b) => Uint8Array.from(b);
+const NAME = bytes(1, 2, 3);
+
+/** A pantry with a coordinator and an open invite. The keys in it are stand-ins: these tests are about access. */
 export async function pantry() {
-  const vault = await Vault.open(Vault.newSecret());
-  const lead = await person("lead", { confirmed: true, approved: true });
-  await lead.cloud.startPantry(vault.space, lead.me, await vault.lock(`name/${lead.me.uid}`, "Lead"));
-  const { invite } = await lead.cloud.setInvite(vault.space, Vault.newId());
-  return { vault, space: vault.space, lead, invite };
+  const space = Vault.newSpace();
+  const lead = await person("lead", { approved: true });
+  await lead.cloud.startPantry(space, lead.me, { pub: lead.keys.pub, name: NAME, sealed: bytes(1), log: Vault.newId() });
+  const invite = Vault.newId();
+  await lead.cloud.setInvite(space, { id: invite, code: bytes(1), k: 1, until: Date.now() + 7 * 86400000 }, { by: lead.me.uid, log: Vault.newId() });
+  return { space, lead, invite, by: () => ({ by: lead.me.uid, log: Vault.newId() }) };
 }
-export async function member(p, who = "member") {
+/** Someone who has asked to join and is waiting. */
+export async function asker(p, who = "asker") {
   const m = await person(who);
-  await m.cloud.join(p.space, m.me, p.invite, await p.vault.lock(`name/${m.me.uid}`, who));
+  await m.cloud.askToJoin(p.space, m.me, { pub: m.keys.pub, invite: p.invite, log: Vault.newId() });
   return m;
 }
-export const bytes = (...b) => Uint8Array.from(b);
+/** What a coordinator sends to give the pantry its second key, sealed to these people. */
+export const nextKey = async (p, uids, prev = bytes(1)) => ({ at: (await p.lead.cloud.epoch(p.space, 1)).at, prev, boxes: Object.fromEntries(uids.map((uid) => [uid, bytes(1)])), ...p.by() });
+/** The record of someone who is asking, as the coordinator sees it. */
+export const asking = async (p, m) => p.lead.cloud.membership(p.space, m.me.uid);
+/** Someone a coordinator let in. */
+export async function member(p, who = "member") {
+  const m = await asker(p, who);
+  await p.lead.cloud.approve(p.space, await asking(p, m), 1, { welcome: bytes(1), sealed: bytes(2), ...p.by() });
+  return m;
+}

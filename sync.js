@@ -12,6 +12,11 @@
  *     still apply.
  *   - For names, targets, bags and settings, the latest change wins.
  *
+ * It also keeps track of who did what. Every entry says whose account sent it, an
+ * undone entry stays on record with who undid it, and stock that changes without
+ * an entry to explain it is listed too. An altered copy of the app can change the
+ * shared inventory, as anyone on the team can, but not without its name on it.
+ *
  * No page or network access here, so all of it can be tested in Node.
  */
 (function (root, factory) {
@@ -31,7 +36,28 @@
   const isStamp = (s) => typeof s === "string" && STAMP.test(s) && parseInt(s.slice(0, 9), 36) <= LAST_MS;
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  const DAY = 86400000;
+  const LATE = 10 * 60000; // how far clocks may differ
+  const KEPT = 500; // of the undone entries, and of the changes without an entry, that stay on each device
   const bare = (o) => Object.assign(Object.create(null), o);
+
+  // ---------- names ----------
+  /** A person's name, without anything that could make it look like something else, such as characters that don't show. */
+  const cleanName = (s) =>
+    String(s ?? "").replace(/[\p{Cf}\p{Co}\p{Cs}\p{Default_Ignorable_Code_Point}\u2800]/gu, "").replace(/[\s\p{Cc}]+/gu, " ").normalize("NFC").trim().slice(0, 40).trim();
+  const plainName = (s) => cleanName(s).normalize("NFKC").toLowerCase();
+  const sameName = (a, b) => plainName(a) === plainName(b);
+  /**
+   * Someone's name as the team sees it. People who share one are told apart by the start of their account's
+   * number. The app always sends a name along, but an altered one could leave it out: then it's `email` if known.
+   */
+  function nameIn(doc, id, email) {
+    if (!id) return "";
+    if (!has(doc.people, id)) return email || `Someone without a name (${id.slice(0, 4)})`;
+    const name = doc.people[id].v;
+    const twin = Object.entries(doc.people).some(([other, p]) => other !== id && sameName(p.v, name));
+    return twin ? `${name} (${id.slice(0, 4)})` : name;
+  }
 
   // ---------- time ----------
 
@@ -46,16 +72,22 @@
     return count < 46655 ? makeStamp(ms, count + 1, device) : makeStamp(ms + 1, 0, device);
   }
 
+  /** When a stamp was made, in milliseconds. */
+  const timeOf = (stamp) => parseInt(stamp.slice(0, 9), 36);
+
   // ---------- the shared record ----------
 
   /**
    * items: id -> { add, del, v: values, f: field stamps, count: { at, lots }, deltas: { stamp: lots } }
-   * bags and settings: key -> { at, v }.   gone: id -> { del, back } for undone history
-   * entries; `back` is set when the undo was itself undone.   people: account id -> { at, v: name }
+   * bags and settings: key -> { at, v }.   people: account id -> { at, v: name }
+   * gone: id -> { del, back, by, tx } for undone history entries. `by` undid it, `tx` is what it said, and
+   *   `back` is set when the undo was itself undone. `copy` means tx came from whoever brought it back.
+   * odd: stamp -> { by, items } for stock changes that no entry explains: see leftOver().
    */
-  const emptyDoc = () => ({ items: {}, bags: {}, settings: {}, gone: {}, people: {}, last: "" });
+  const emptyDoc = () => ({ items: {}, bags: {}, settings: {}, gone: {}, people: {}, odd: {}, last: "" });
 
   const pairs = (lots) => lots.map((l) => [l.expires, l.quantity]);
+  const total = (lots) => L.round2(lots.reduce((n, [, q]) => n + q, 0));
 
   /** Stock by package date before anything negative is evened out. */
   function rawLots(entry) {
@@ -165,22 +197,42 @@
 
   const cleanPairs = (raw, signed) =>
     (Array.isArray(raw) ? raw.slice(0, 400) : [])
-      .filter((x) => Array.isArray(x) && (x[0] === "" || L.parseDate(x[0])) && Number.isFinite(x[1]) && Math.abs(x[1]) <= 1e6 && (signed ? x[1] !== 0 : x[1] > 0))
+      .filter((x) => Array.isArray(x) && typeof x[0] === "string" && (x[0] === "" || L.parseDate(x[0])) && Number.isFinite(x[1]) && Math.abs(x[1]) <= 1e6 && (signed ? x[1] !== 0 : x[1] > 0))
       .map(([d, q]) => [String(d), L.round2(q)]);
 
-  /** True for a patch written by a newer version of the app than this one. */
-  const isNewer = (raw) => !!raw && typeof raw === "object" && Number(raw.v) > PATCH_VERSION;
+  const isObject = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+  /** Words, numbers, yes or no, or nothing. The app never puts anything else in a single field. */
+  const simple = (v) => v === null || typeof v === "string" || typeof v === "boolean" || Number.isFinite(v);
+  const flat = (o) => Object.fromEntries(Object.entries(isObject(o) ? o : {}).filter(([, v]) => simple(v)));
+  const flatList = (list) => (Array.isArray(list) ? list.slice(0, 400).filter(isObject).map(flat) : []);
 
   /**
    * A patch from another device, with anything malformed dropped. Null if it can't be used at all.
-   * `by` is the account the storage service says it came from, never what the patch claims.
+   * `by` is the account the storage service says it came from, never what the patch claims, and `t`
+   * is when the service received it. A change from the future is refused, because it would win over
+   * everything that others do until then. Whatever is in there, this never throws, and neither does
+   * using it: one bad change would otherwise stop everyone's app.
    */
-  function cleanPatch(raw, by) {
-    if (!raw || typeof raw !== "object" || !(raw.v >= 1 && raw.v <= PATCH_VERSION) || !isStamp(raw.at)) return null;
-    const entries = (o) => Object.entries(o && typeof o === "object" && !Array.isArray(o) ? o : {}).filter(([k, v]) => k.length <= 40 && k !== "__proto__" && v !== undefined);
+  function cleanPatch(raw, by, t) {
+    try {
+      const p = readPatch(raw, by, t);
+      if (p) {
+        const r = apply(emptyDoc(), [], [p]);
+        toData(r.doc, r.transactions, {});
+      }
+      return p;
+    } catch {
+      return null;
+    }
+  }
+  function readPatch(raw, by, t) {
+    if (!isObject(raw) || !Number.isInteger(raw.v) || raw.v < 1 || raw.v > PATCH_VERSION || !isStamp(raw.at)) return null;
+    if (t !== undefined && timeOf(raw.at) > t + LATE) return null;
+    const entries = (o) => Object.entries(isObject(o) ? o : {}).filter(([k, v]) => k.length <= 40 && k !== "__proto__" && v !== undefined);
     const p = { v: PATCH_VERSION, at: raw.at, items: {}, tx: [], txDel: [], txBack: [], bags: {}, settings: {}, by: String(by || "") };
+    if (t) p.t = t;
     if (raw.start) p.start = 1;
-    if (typeof raw.who === "string" && raw.who.trim()) p.who = raw.who.trim().slice(0, 40);
+    if (typeof raw.who === "string" && cleanName(raw.who)) p.who = cleanName(raw.who);
     for (const [id, e] of entries(raw.items)) {
       if (!id || !e || typeof e !== "object") continue;
       const out = {};
@@ -188,35 +240,95 @@
       if (e.del) out.del = 1;
       if (e.set && typeof e.set === "object") {
         out.set = {};
-        for (const f of FIELDS) if (has(e.set, f)) out.set[f] = e.set[f];
+        for (const f of FIELDS) {
+          if (!has(e.set, f)) continue;
+          const v = e.set[f];
+          if (simple(v)) out.set[f] = v;
+          else if (f === "nutrition" && isObject(v)) out.set[f] = flat(v);
+          else if (f === "barcodes" && Array.isArray(v)) out.set[f] = v.filter(simple);
+        }
       }
-      if (e.count) out.count = cleanPairs(e.count, false);
+      if (Array.isArray(e.count) || e.add) out.count = cleanPairs(e.count, false);
       if (e.delta) out.delta = cleanPairs(e.delta, true);
       p.items[id] = out;
     }
-    p.tx = (Array.isArray(raw.tx) ? raw.tx : []).filter((t) => t && t.id).map(G.normalizeTransaction).filter(Boolean);
+    p.tx = (Array.isArray(raw.tx) ? raw.tx : [])
+      .filter((x) => isObject(x) && typeof x.id === "string" && x.id)
+      .map((x) => G.normalizeTransaction({ ...flat(x), lots: flatList(x.lots) }))
+      .filter(Boolean);
     for (const k of ["txDel", "txBack"]) p[k] = (Array.isArray(raw[k]) ? raw[k] : []).filter((id) => typeof id === "string" && id && id.length <= 40);
-    for (const [id, b] of entries(raw.bags)) if (id) p.bags[id] = b && typeof b === "object" ? { name: b.name, lines: b.lines } : null;
-    for (const [k, v] of entries(raw.settings)) if (SHARED_SETTINGS.includes(k)) p.settings[k] = v;
+    for (const [id, b] of entries(raw.bags)) if (id) p.bags[id] = isObject(b) ? { name: simple(b.name) ? b.name : "", lines: flatList(b.lines) } : null;
+    for (const [k, v] of entries(raw.settings)) if (SHARED_SETTINGS.includes(k) && simple(v)) p.settings[k] = v;
     return p;
   }
 
   const undone = (g) => !!g && g.del > g.back;
+
+  /** An entry as it goes into the history. What it says about itself is kept, and what others rely on is filled in here. */
+  function enter(t, p) {
+    const made = timeOf(p.at);
+    const entry = { ...t };
+    for (const k of ["by", "before", "sent", "to"]) delete entry[k];
+    // Who logged it comes from the storage service, never from the patch itself.
+    if (p.by) entry.by = p.by;
+    // Brought in when sharing began, so `by` is who brought it. Nobody can check who wrote it.
+    if (p.start) entry.before = 1;
+    // It can't be from the future, or it would stay at the top of the history.
+    const written = Date.parse(t.recordedAt);
+    if (!(written <= made + LATE)) entry.recordedAt = new Date(made).toISOString();
+    if (t.date > new Date(made + 2 * DAY).toISOString().slice(0, 10)) entry.date = new Date(made).toISOString().slice(0, 10);
+    if (!p.start && p.t - written > DAY) entry.sent = p.t;
+    // What a shelf count came to, from the stock itself instead of the entry's word for it.
+    const { count } = p.items[t.itemId] || {};
+    if (count && t.type === "adjust" && !p.start && Math.abs(made - written) < DAY) entry.to = total(count);
+    return entry;
+  }
+
+  /**
+   * What a change did to an item's stock that the entries beside it don't account for, or null.
+   * `said` is what those entries add up to. { count } is a shelf count without an entry, usually
+   * because it matched. { change } can be honest too: when two people have handed out the same cans,
+   * the next delivery evens that out.
+   */
+  function leftOver(c, said, start) {
+    if (c.del) return { remove: 1 };
+    if (c.count) {
+      const count = total(c.count);
+      if (c.add) return start || count !== (said || 0) ? { add: count } : null;
+      return said === undefined ? { count } : null;
+    }
+    const change = L.round2(total(c.delta || []) - (said || 0));
+    return change ? { change } : null;
+  }
 
   /**
    * Add patches to a record. Applying one twice, or late, changes nothing it shouldn't.
    * Returns { doc, transactions } without touching what was passed in.
    */
   function apply(doc, transactions, patches) {
-    const next = { items: bare(doc.items), bags: bare(doc.bags), settings: bare(doc.settings), gone: bare(doc.gone), people: bare(doc.people), last: doc.last };
-    const known = new Set(transactions.map((t) => t.id));
-    const added = [];
-    let removed = false;
+    const next = { items: bare(doc.items), bags: bare(doc.bags), settings: bare(doc.settings), gone: bare(doc.gone), people: bare(doc.people), odd: bare(doc.odd), last: doc.last };
+    // Every entry there is, undone or not.
+    const all = new Map(transactions.map((t) => [t.id, t]));
+    for (const [id, g] of Object.entries(next.gone)) if (g.tx) all.set(id, g.tx);
+    let touched = false;
     const copied = new Set();
     for (const p of patches) {
       const at = p.at;
       if (at > next.last) next.last = at;
       if (p.by && p.who && at > (next.people[p.by]?.at || "")) next.people[p.by] = { at, v: p.who };
+      if (p.tx.length || p.txDel.length || p.txBack.length) touched = true;
+
+      // What the entries in this patch, and the ones it undoes, say happened to each item's stock.
+      const said = new Map();
+      const say = (id, q) => said.set(id, L.round2((said.get(id) || 0) + q));
+      const again = new Set(p.txBack);
+      for (const t of p.tx) say(t.itemId, ((again.has(t.id) && all.get(t.id)) || t).delta);
+      const notYet = []; // undone here, but this device hasn't seen the entry itself
+      for (const id of p.txDel) {
+        if (all.has(id)) say(all.get(id).itemId, -all.get(id).delta);
+        else notYet.push(id);
+      }
+      const odd = {};
       for (const [id, c] of Object.entries(p.items)) {
         if (!copied.has(id)) {
           const e = next.items[id] || { add: "", del: "", v: {}, f: {}, count: null, deltas: {} };
@@ -237,38 +349,109 @@
           for (const d of Object.keys(e.deltas)) if (d <= at) delete e.deltas[d];
         }
         if (c.delta && c.delta.length && (!e.count || at > e.count.at)) e.deltas[at] = c.delta;
+        const left = leftOver(c, said.get(id), p.start);
+        if (left || (c.count && notYet.length)) odd[id] = left || { fine: 1 };
       }
-      for (const [ids, k] of [[p.txDel, "del"], [p.txBack, "back"]]) {
-        for (const id of ids) {
-          const g = next.gone[id] || { del: "", back: "" };
-          if (at > g[k]) next.gone[id] = { ...g, [k]: at };
-          removed = true;
-        }
+      if (!p.start) for (const [id, q] of said) if (q && !p.items[id]) odd[id] = { change: -q };
+      const sent = p.t - timeOf(at) > DAY ? { sent: p.t } : {};
+      if (Object.keys(odd).length || notYet.length) {
+        next.odd[at] = { by: p.by || "", ...(p.start ? { start: 1 } : {}), ...(notYet.length ? { undo: notYet } : {}), ...sent, items: { ...next.odd[at]?.items, ...odd } };
+      }
+      for (const id of p.txDel) {
+        const g = next.gone[id] || { del: "", back: "" };
+        if (at > g.del) next.gone[id] = { del: at, back: g.back, by: p.by || "", ...sent, ...(g.copy ? { copy: 1 } : {}) };
+      }
+      for (const id of p.txBack) {
+        const g = next.gone[id] || { del: "", back: "" };
+        if (at > g.back) next.gone[id] = { ...g, back: at };
       }
       for (const t of p.tx) {
-        if (known.has(t.id) || undone(next.gone[t.id])) continue;
-        known.add(t.id);
-        // Who logged it comes from the storage service, never from the patch itself.
-        // Nobody is named on history from before sharing began.
-        const entry = { ...t };
-        delete entry.by;
-        if (p.by && !p.start) entry.by = p.by;
-        added.push(entry);
+        // The first version of an entry is the one that counts. Whoever brings an undone one back sends a
+        // copy of it, which is only used until the real one is here.
+        const g = next.gone[t.id];
+        const copy = again.has(t.id);
+        if (all.has(t.id) && (copy || !g?.copy)) continue;
+        all.set(t.id, enter(t, p));
+        if (!g) continue;
+        const { copy: was, ...rest } = g;
+        if (copy || was) next.gone[t.id] = copy ? { ...rest, copy: 1 } : rest;
       }
       for (const [id, v] of Object.entries(p.bags)) if (at > (next.bags[id]?.at || "")) next.bags[id] = { at, v };
       for (const [k, v] of Object.entries(p.settings)) if (at > (next.settings[k]?.at || "")) next.settings[k] = { at, v };
     }
-    let all = added.length ? [...transactions, ...added] : transactions;
-    if (removed || added.length) {
-      all = all.filter((t) => !undone(next.gone[t.id]));
-      all.sort((a, b) => (a.recordedAt < b.recordedAt ? -1 : a.recordedAt > b.recordedAt ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    if (!touched) return { doc: trim(next), transactions };
+    for (const [id, { tx, ...g }] of Object.entries(next.gone)) {
+      if (undone(g) && all.has(id)) next.gone[id] = { ...g, tx: all.get(id) };
+      else if (tx) next.gone[id] = g;
     }
-    return { doc: next, transactions: all };
+    // An undo can arrive before the entry it takes back. Now that there are more of them, look again.
+    for (const [at, o] of Object.entries(next.odd)) {
+      if (!o.undo?.some((id) => all.has(id))) continue;
+      const items = { ...o.items };
+      const undo = o.undo.filter((id) => {
+        const t = all.get(id);
+        if (!t) return true;
+        const { change } = items[t.itemId] || { change: 0 };
+        if (change !== undefined) items[t.itemId] = { change: L.round2(change + t.delta) };
+        return false;
+      });
+      next.odd[at] = { ...o, items, undo };
+      if (!undo.length) delete next.odd[at].undo;
+    }
+    const live = [...all.values()].filter((t) => !undone(next.gone[t.id]));
+    live.sort((a, b) => (a.recordedAt < b.recordedAt ? -1 : a.recordedAt > b.recordedAt ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    return { doc: trim(next), transactions: live };
+  }
+
+  /** Drop what turned out to be explained, and the oldest of what is only kept for looking back. */
+  function trim(doc) {
+    for (const [at, o] of Object.entries(doc.odd)) {
+      if (o.undo) continue;
+      const items = Object.fromEntries(Object.entries(o.items).filter(([, x]) => x.change !== 0 && !x.fine));
+      if (!Object.keys(items).length) delete doc.odd[at];
+      else doc.odd[at] = { ...o, items };
+    }
+    for (const at of Object.keys(doc.odd).sort().slice(0, -KEPT)) delete doc.odd[at];
+    const kept = Object.entries(doc.gone).filter(([, g]) => g.tx);
+    kept.sort(([, a], [, b]) => (a.del < b.del ? -1 : 1));
+    for (const [id, { tx, ...g }] of kept.slice(0, -KEPT)) if (tx) doc.gone[id] = g;
+    return doc;
+  }
+
+  /**
+   * What the history shows besides its entries, newest first:
+   * undone: [{ entry, by, at, sent }] and other: [{ by, at, sent, start, items: [{ id, name, unit, kind, quantity }] }]
+   */
+  function trail(doc) {
+    const latest = (a, b) => (a.key < b.key ? 1 : a.key > b.key ? -1 : 0);
+    const plain = ({ key, ...rest }) => (key ? rest : rest);
+    const undoneOnes = Object.entries(doc.gone)
+      .filter(([, g]) => g.tx)
+      .map(([id, g]) => ({ key: g.del + id, entry: g.tx, by: g.by || "", at: timeOf(g.del), sent: g.sent }));
+    // Stock of an item that had been removed by then doesn't matter to anyone.
+    const removed = (e, at) => !!e && !!e.del && e.del < at && !(e.add > e.del && e.add < at);
+    const others = Object.entries(doc.odd).map(([at, o]) => ({
+      key: at,
+      by: o.by,
+      at: timeOf(at),
+      sent: o.sent,
+      start: !!o.start,
+      items: Object.entries(o.items)
+        .filter(([id, x]) => x.change !== 0 && !x.fine && !(x.change && removed(doc.items[id], at)))
+        .map(([id, x]) => {
+          const [kind] = Object.keys(x);
+          const { name, unit } = doc.items[id]?.v || {};
+          return { id, name: String(name || "An item"), unit: String(unit || ""), kind, quantity: kind === "remove" ? undefined : x[kind] };
+        })
+        .sort((a, b) => (a.id < b.id ? -1 : 1)),
+    }));
+    return { undone: undoneOnes.sort(latest).map(plain), other: others.filter((o) => o.items.length).sort(latest).map(plain) };
   }
 
   /** Swap account ids for people's names, for files and for when sharing ends. */
   function withNames(transactions, doc) {
-    return transactions.map((t) => (t.by && has(doc.people, t.by) ? { ...t, by: doc.people[t.by].v } : t));
+    const names = new Map([...new Set(transactions.map((t) => t.by))].map((id) => [id, nameIn(doc, id)]));
+    return transactions.map((t) => (t.by ? { ...t, by: names.get(t.by) } : t));
   }
 
   /** Cut a patch into parts of roughly `max` characters each, so a big inventory can be sent in pieces. */
@@ -289,15 +472,28 @@
     // Settings first, so a device that is joining can show the pantry's name.
     room(JSON.stringify(patch.settings).length);
     part.settings = patch.settings;
-    for (const [id, e] of Object.entries(patch.items)) (room(JSON.stringify(e).length + 50), (part.items[id] = e));
-    for (const [id, b] of Object.entries(patch.bags)) (room(JSON.stringify(b).length + 50), (part.bags[id] = b));
-    for (const id of patch.txDel) (room(45), part.txDel.push(id));
     const back = new Set(patch.txBack);
-    for (const t of patch.tx) {
-      room(JSON.stringify(t).length + 1);
+    const length = (t) => JSON.stringify(t).length + 1;
+    const put = (t) => {
       part.tx.push(t);
       if (back.has(t.id)) part.txBack.push(t.id);
+    };
+    const entries = new Map();
+    for (const t of patch.tx) entries.set(t.itemId, [...(entries.get(t.itemId) || []), t]);
+    // An item goes together with its own entries if they fit, because they explain each other.
+    for (const [id, e] of Object.entries(patch.items)) {
+      const own = entries.get(id) || [];
+      const alone = JSON.stringify(e).length + 50;
+      const together = own.reduce((n, t) => n + length(t), alone);
+      room(together <= max ? together : alone);
+      part.items[id] = e;
+      if (together > max) continue;
+      own.forEach(put);
+      entries.delete(id);
     }
+    for (const [id, b] of Object.entries(patch.bags)) (room(JSON.stringify(b).length + 50), (part.bags[id] = b));
+    for (const id of patch.txDel) (room(45), part.txDel.push(id));
+    for (const t of [...entries.values()].flat()) (room(length(t)), put(t));
     parts.push(part);
     return parts;
   }
@@ -320,11 +516,28 @@
         deltas,
       };
     }
-    for (const k of ["bags", "settings", "people"]) for (const [id, x] of Object.entries(obj(raw[k]))) if (x && isStamp(x.at)) out[k][id] = { at: x.at, v: x.v ?? null };
-    for (const [id, g] of Object.entries(obj(raw.gone))) if (g) out.gone[id] = { del: isStamp(g.del) ? g.del : "", back: isStamp(g.back) ? g.back : "" };
+    for (const k of ["bags", "settings"]) for (const [id, x] of Object.entries(obj(raw[k]))) if (x && isStamp(x.at)) out[k][id] = { at: x.at, v: x.v ?? null };
+    for (const [id, x] of Object.entries(obj(raw.people))) if (x && isStamp(x.at) && cleanName(x.v)) out.people[id] = { at: x.at, v: cleanName(x.v) };
+    const sent = (x) => (Number.isFinite(x.sent) ? { sent: x.sent } : {});
+    const ids = (list) => (Array.isArray(list) ? list.filter((id) => typeof id === "string") : []);
+    for (const [id, g] of Object.entries(obj(raw.gone))) {
+      if (!isObject(g)) continue;
+      const tx = g.tx ? G.normalizeTransaction(g.tx) : null;
+      out.gone[id] = { del: isStamp(g.del) ? g.del : "", back: isStamp(g.back) ? g.back : "", ...(typeof g.by === "string" ? { by: g.by } : {}), ...sent(g), ...(g.copy ? { copy: 1 } : {}), ...(tx ? { tx } : {}) };
+    }
+    for (const [at, o] of Object.entries(obj(raw.odd))) {
+      if (!isStamp(at) || !isObject(o)) continue;
+      const items = {};
+      for (const [id, x] of Object.entries(obj(o.items))) {
+        const kind = ["count", "change", "add", "remove", "fine"].find((k) => Number.isFinite(x?.[k]));
+        if (kind) items[id] = { [kind]: x[kind] };
+      }
+      const undo = ids(o.undo);
+      out.odd[at] = { by: String(o.by || ""), ...(o.start ? { start: 1 } : {}), ...(undo.length ? { undo } : {}), ...sent(o), items };
+    }
     out.last = isStamp(raw.last) ? raw.last : "";
     return out;
   }
 
-  return { PATCH_VERSION, emptyDoc, cleanDoc, nextStamp, diff, inverse, isNewer, apply, toData, withNames, cleanPatch, split };
+  return { PATCH_VERSION, LATE, emptyDoc, cleanDoc, nextStamp, timeOf, diff, inverse, apply, trail, toData, cleanName, sameName, nameIn, withNames, cleanPatch, split };
 });

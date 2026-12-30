@@ -3,19 +3,30 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <!-- No outside scripts. The page can only talk to Claude's address, and only after someone pastes their own key,
-       and to the three Google addresses team sharing uses, and only after someone signs in. -->
+  <!-- What the page may do. No scripts but its own, and only these addresses: Claude's, once someone pastes their own
+       key; this project's storage and sign-in at Google, once someone signs in; and the check for leaked passwords.
+       firebase.json sends the same rules as a header, and a test keeps the two the same. -->
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src https://api.anthropic.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+        content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self' https://api.anthropic.com/v1/messages https://api.anthropic.com/v1/models/ https://firestore.googleapis.com/v1/projects/pantry-tracker-eb8da/ https://identitytoolkit.googleapis.com/v1/ https://identitytoolkit.googleapis.com/v2/accounts/ https://securetoken.googleapis.com/v1/token https://api.pwnedpasswords.com/range/; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types pantry-files">
   <meta name="referrer" content="no-referrer">
   <meta name="description" content="Free, private inventory tracker for small food pantries.">
   <meta name="theme-color" content="#0f3526">
   <meta name="apple-mobile-web-app-title" content="Pantry">
   <title>Pantry Inventory Tracker</title>
+  <link rel="canonical" href="https://foodpantrytracker.web.app/">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Pantry Inventory Tracker">
+  <meta property="og:description" content="Free inventory tracker for small food pantries: what to hand out first, what to ask for, and what's about to go to waste. Shared inventories are locked before they leave the device.">
+  <meta property="og:url" content="https://foodpantrytracker.web.app/">
+  <meta property="og:image" content="https://foodpantrytracker.web.app/icons/share.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="627">
+  <meta property="og:image:alt" content="The tracker's home screen, showing what to do next at a made-up pantry">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png" type="image/png">
   <link rel="apple-touch-icon" href="icons/icon-180.png">
-  <link rel="stylesheet" href="styles.css?v=3.0.0">
+  <link rel="stylesheet" href="styles.css?v=4.0.1">
 </head>
 <body>
   <svg hidden aria-hidden="true">
@@ -28,6 +39,7 @@
     <symbol id="i-in" viewBox="0 0 24 24"><path d="M12 3v11M7.5 9.5 12 14l4.5-4.5M4 14v6h16v-6"/></symbol>
     <symbol id="i-out" viewBox="0 0 24 24"><path d="M6 8h12l1 12H5L6 8ZM9 8V6.5a3 3 0 0 1 6 0V8"/></symbol>
     <symbol id="i-toss" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13M10 11v5M14 11v5"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M8.5 5 4.5 9l4 4M4.5 9H14a5.5 5.5 0 0 1 0 11h-3"/></symbol>
     <symbol id="i-count" viewBox="0 0 24 24"><path d="M8 5h11v16H5V5h3M9 3h6v4H9zM8.5 14l2.5 2.5 4.5-5"/></symbol>
     <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M8 8v8M11 8v8M13.5 8v8M16 8v8"/></symbol>
     <symbol id="i-type" viewBox="0 0 24 24"><path d="M4 6h16M4 11h16M4 16h9"/></symbol>
@@ -36,6 +48,7 @@
     <symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
     <symbol id="i-mail" viewBox="0 0 24 24"><path d="M4 6h16v12H4zM4 7l8 6 8-6"/></symbol>
     <symbol id="i-team" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M15.5 4.9a3.5 3.5 0 0 1 0 6.2M18 14.6c2.2.8 3.5 2.8 3.5 5.4"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.5 20.5c0-4.1 3.4-6.8 7.5-6.8s7.5 2.7 7.5 6.8"/></symbol>
     <symbol id="i-plan" viewBox="0 0 24 24"><path d="M4 19 10 12l4 3.5L20 7M15.5 7H20v4.5"/></symbol>
     <symbol id="i-ask" viewBox="0 0 24 24"><path d="M4 5h16v11h-8l-5 4v-4H4zM8 9h8M8 12h5"/></symbol>
     <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.6v.2"/></symbol>
@@ -62,10 +75,15 @@
       <a class="tab wide-only" data-tab="team" href="#team" hidden><svg class="icon" aria-hidden="true"><use href="#i-team"/></svg>Team</a>
       <a class="tab wide-only" data-tab="settings" href="#settings"><svg class="icon" aria-hidden="true"><use href="#i-gear"/></svg>Settings</a>
       <a class="tab wide-only" data-tab="how" href="#how"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg>How it works</a>
+      <a class="tab wide-only" data-tab="security" href="#security"><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>Security</a>
       <a class="tab phone-only" data-tab="more" href="#more"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg>More</a>
     </nav>
   </header>
 
+  <div id="moved" class="banner" data-tone="info" hidden>
+    <span>This tracker has moved to its own address, with a sign-in and stronger protection. Save a backup here, then restore it there.</span>
+    <span class="actions"><button type="button" id="moved-backup">Save a backup</button><a class="button primary" id="moved-link">Go to the new address</a></span>
+  </div>
   <div id="banner" class="banner" role="alert" hidden></div>
   <div id="sr-status" class="sr-only" aria-live="assertive"></div>
 
@@ -82,7 +100,7 @@
               <button type="button" class="primary large" id="gs-sample">Try it with a made-up pantry</button>
               <a class="button large" id="gs-setup" href="#setup">Set up my pantry</a>
             </div>
-            <p class="hint">No account, no cost, and it works offline.</p>
+            <p class="hint">Free, and it works offline. You only need an account to share one inventory with your team.</p>
             <p class="hint startfrom">Or start from <button type="button" class="link" id="gs-starter">common foods</button> or <a class="button link" href="#settings">a spreadsheet</a></p>
           </div>
           <div class="preview" aria-label="Preview with made-up data">
@@ -94,7 +112,7 @@
           <li><svg class="icon" aria-hidden="true"><use href="#i-plan"/></svg><h3>Sees shortages coming</h3><p>It learns how fast each item goes and says when it will run out, how many to ask for, and how sure it is.</p></li>
           <li><svg class="icon" aria-hidden="true"><use href="#i-bag"/></svg><h3>Plans the bags</h3><p>Balanced bags for the households you expect, built first from food that would otherwise pass its date.</p></li>
           <li><svg class="icon" aria-hidden="true"><use href="#i-scan"/></svg><h3>Quick to log</h3><p>Scan a barcode, type “40 cans green beans, 12 peanut butter”, or tap. Every save can be undone.</p></li>
-          <li><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg><h3>Private by design</h3><p>Data stays on your device. If you share with a team, it's locked first with a key only your pantry holds. It never asks who your clients are.</p></li>
+          <li><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg><h3>Locked, not just private</h3><p>Data stays on your device until you share it. With a team, it's locked first with a key only your team holds, and nobody joins without your approval. It never asks who your clients are. <a href="#security">How it's protected</a></p></li>
         </ul>
         <p class="center"><a href="#how">How it works, and where the numbers come from</a></p>
       </div>
@@ -363,6 +381,7 @@
             <option value="adjust">Count corrections</option>
           </select>
         </div>
+        <p class="hint" id="history-hint" hidden>Everyone on the team can add entries and undo them. What was undone stays listed here with who undid it, and so does stock that was changed without an entry. That can be harmless: if two people hand out the same cans, the next delivery evens it out.</p>
         <ul class="history" id="history-list"></ul>
         <div class="center" id="history-more"></div>
       </div>
@@ -419,14 +438,14 @@
       </div>
       <div class="box team-link" hidden>
         <h2>Share with your team</h2>
-        <p class="alone">Let several people use this inventory from their own phones and computers.</p>
+        <p class="alone">Sign in to let several people use this inventory from their own phones and computers.</p>
         <p class="together" hidden>This inventory is shared with your team.</p>
         <div class="actions"><a class="button" href="#team"><svg class="icon" aria-hidden="true"><use href="#i-team"/></svg>Open team sharing</a></div>
       </div>
       <div class="box" id="backup-box">
         <h2>Backups</h2>
         <p class="alone">Everything is saved only in this browser on this device. A backup keeps it safe, and moves it to another device.</p>
-        <p class="together" hidden>Your team's devices each hold a copy, but nobody can recover the key if they are all lost. A backup file keeps the inventory safe. It isn't locked, so store it somewhere private.</p>
+        <p class="together" hidden>Everyone on your team can open the shared copy with their own password, but nobody else can, so nobody could help if you all lost yours. A backup file covers that. It isn't locked, so store it somewhere private.</p>
         <p class="hint" id="last-backup"></p>
         <div class="actions">
           <button id="export-backup" type="button" class="primary">Save a backup</button>
@@ -442,7 +461,7 @@
           <li><strong>iPhone or iPad:</strong> open this page in Safari, tap Share, then Add to Home Screen.</li>
           <li><strong>Android:</strong> open the browser menu, then Add to Home screen or Install app.</li>
         </ul>
-        <p class="hint">Do this before you enter your inventory. On an iPhone the home screen version starts empty. Safari can also delete what a site has saved if you don't open it for a week, and that rule doesn't apply to the home screen version. <span class="alone">To move what you already have, save a backup here and restore it there.</span><span class="together" hidden>To see your team's inventory there, copy your link from the Team screen and paste it in the new version.</span></p>
+        <p class="hint">Do this before you enter your inventory. On an iPhone the home screen version starts empty. Safari can also delete what a site has saved if you don't open it for a week, and that rule doesn't apply to the home screen version. <span class="alone">To move what you already have, save a backup here and restore it there.</span><span class="together" hidden>To see your team's inventory there, sign in on the new version.</span></p>
       </div>
       <div class="box" id="bags-box" hidden>
         <h2>Standard bags</h2>
@@ -496,7 +515,7 @@
     <!-- TEAM -->
     <section id="team" class="panel" aria-labelledby="team-h" hidden>
       <div class="box">
-        <h2 id="team-h" tabindex="-1">Share with your team</h2>
+        <h2 id="team-h" tabindex="-1">Sign in</h2>
         <div id="team-body"></div>
         <p id="team-status" class="status" role="status"></p>
       </div>
@@ -589,10 +608,9 @@
 
         <h3>How it protects people</h3>
         <ul>
-          <li><strong>It doesn't collect who they are.</strong> There is no field for a client's name, address or anything else about them. A visit is a date, some food and, if you want, the size of the household.</li>
-          <li><strong>Data stays on the device</strong> unless a pantry chooses to share it with its team.</li>
-          <li><strong>Shared data is locked before it leaves.</strong> Each change is encrypted on the phone (AES-256-GCM) with a key made from the pantry's own secret. The storage service holds only locked data and never gets the key, and neither does the person who made this.</li>
-          <li><strong>The page can't load other people's code.</strong> A content security policy blocks outside scripts, and nothing here tracks anyone.</li>
+          <li><strong>It doesn't collect who they are.</strong> There is no field for a client's name or address. A visit is a date, some food and, if you want, the size of the household.</li>
+          <li><strong>Data stays on the device</strong> unless a pantry chooses to share it with its team, or to ask Claude about it.</li>
+          <li><strong>Shared data is locked before it leaves,</strong> with a key that only the team's own devices can open. <a href="#security">How that works, and what it can't do</a>.</li>
         </ul>
 
         <h3>What it can't do</h3>
@@ -600,7 +618,7 @@
           <li>It only knows what gets logged. Missed hand-outs make everything look like it lasts longer.</li>
           <li>It doesn't know about holidays, a store closing or a benefits cut until they show up in your numbers.</li>
           <li>When demand keeps climbing week after week, the forecast runs behind it and the range is too low. Ask for more than it says.</li>
-          <li>It hasn't had an independent security review, and no pantry has used it for real yet.</li>
+          <li>No security professional has reviewed it, and no pantry has used it for real yet.</li>
         </ul>
 
         <h3>Sources</h3>
@@ -614,23 +632,78 @@
       </article>
     </section>
 
+    <!-- SECURITY -->
+    <section id="security" class="panel" aria-labelledby="security-h" hidden>
+      <article class="article">
+        <h2 id="security-h">How it's protected</h2>
+        <p class="lead">A pantry's records show what is on the shelf, who volunteers and how busy it is. This page says how they are protected, and where that protection stops.</p>
+
+        <h3>Your data</h3>
+        <ul>
+          <li><strong>It never asks who you serve.</strong> There is no field for a client's name or address. A visit can hold the size of the household, and the note box asks for no personal information.</li>
+          <li><strong>On its own, the tracker sends nothing.</strong> Everything stays in this browser until you share it with a team, or connect Claude, which then gets your questions and what it looks up to answer them.</li>
+          <li><strong>Shared data is locked first.</strong> Items, history, notes and people's names are encrypted on your device (AES-256-GCM) before they are sent. Google stores the locked copy. It doesn't have the key, and neither does the person who runs this site.</li>
+        </ul>
+
+        <h3>Your sign-in</h3>
+        <ul>
+          <li><strong>Your password never leaves your device.</strong> It is stretched 600,000 times (PBKDF2) and split in two. One half is a code Google checks. The other half unlocks your own key, and stays with you.</li>
+          <li><strong>Passwords have to be worth something.</strong> At least 15 characters, and not on a list of leaked passwords, which attackers try first. That check sends 5 characters of a fingerprint, never the password.</li>
+          <li><strong>Two-step sign-in</strong> adds a code from an authenticator app. Once one coordinator turns it on, the pantry requires it from every coordinator who manages people.</li>
+          <li><strong>Sign-ins run out.</strong> After 30 days the inventory is hidden until you type your password again. A shared computer signs out and clears itself after 30 minutes without use.</li>
+        </ul>
+
+        <h3>Your team</h3>
+        <ul>
+          <li><strong>A link isn't a way in.</strong> Someone with the invite link can only ask. A coordinator sees their confirmed email, and hears 12 digits from them that only match if nobody swapped their key on the way.</li>
+          <li><strong>Removing someone changes the lock.</strong> The pantry gets a new key they never receive, the invite link stops working, and their device clears itself when it next connects.</li>
+          <li><strong>Getting into your email isn't enough to read the pantry.</strong> Someone who resets your password that way gets your account, but not the key. A coordinator would have to let them in again.</li>
+          <li><strong>Changing who has access takes the password again,</strong> and leaves an entry in a log that nobody on the team can edit.</li>
+          <li><strong>The history shows who did what.</strong> An undone entry stays, crossed out, with who undid it. A change to the stock without an entry is listed too.</li>
+        </ul>
+
+        <h3>This page</h3>
+        <ul>
+          <li><strong>Nothing is loaded from other sites.</strong> The browser is told to refuse outside scripts, to send requests only to a short list of addresses, and never to show this site inside another one.</li>
+          <li><strong>Your key can be used here but not copied out.</strong> Once you are signed in, the browser itself keeps your private key, and won't hand it to any script, this app's included.</li>
+          <li><strong>The copy that works offline is checked.</strong> A saved file is only used if its fingerprint is the expected one, so bad code can't settle in.</li>
+          <li><strong>Nothing tracks you.</strong> No analytics, ads or cookies.</li>
+        </ul>
+
+        <h3>What it can't protect against</h3>
+        <ul>
+          <li><strong>Someone holding your unlocked phone</strong> sees what you see. Lock your screen. If you lose a phone, change your password from another device, and the lost one stops within an hour. To cut it off at once, ask a coordinator to remove you and let you in again.</li>
+          <li><strong>Someone you let in.</strong> A volunteer can keep what they saw before you removed them, and can make wrong entries, though the history shows who made them. A coordinator can let in or remove anyone.</li>
+          <li><strong>Someone in a coordinator's email.</strong> They couldn't read the inventory, but could remove people or delete the shared copy. Two-step sign-in stops that, so turn it on, and keep a backup.</li>
+          <li><strong>A changed copy of this site.</strong> Whoever controls the site could publish a version that isn't safe. So the code and every change to it are public, and the site's files are compared with it every day.</li>
+          <li><strong>What Google can see:</strong> email addresses, who manages whom, when each account made a change, how big it was and the internet address it came from.</li>
+          <li><strong>Losing every password.</strong> If everyone forgets theirs and no signed-in device is left, nobody can open the shared copy. A backup file covers that. It isn't locked, so keep it somewhere private.</li>
+          <li><strong>What nobody has found yet.</strong> Claude, the AI that wrote this, also tested it by attacking it. No security professional has reviewed it.</li>
+        </ul>
+
+        <h3>Check it yourself, or report a problem</h3>
+        <p>The full design, the threat model and the tests are on GitHub: <a href="https://github.com/amendrinos/pantry-inventory-tracker/blob/main/docs/SECURITY_DESIGN.md" rel="noopener noreferrer">how it is built</a>, and <a href="https://github.com/amendrinos/pantry-inventory-tracker/security/policy" rel="noopener noreferrer">how to report something privately</a>.</p>
+      </article>
+    </section>
+
     <!-- MORE (phones) -->
     <section id="more" class="panel" aria-labelledby="more-h" hidden>
       <h2 id="more-h">More</h2>
       <div class="box menu">
         <a href="#assistant"><svg class="icon" aria-hidden="true"><use href="#i-ask"/></svg><span><strong>Ask Claude</strong><small>Questions in plain words, and deliveries from a photo</small></span></a>
         <a href="#reports"><svg class="icon" aria-hidden="true"><use href="#i-chart"/></svg><span><strong>Reports</strong><small>Meals, households, waste and nutrition for any period</small></span></a>
-        <a class="team-link" href="#team" hidden><svg class="icon" aria-hidden="true"><use href="#i-team"/></svg><span><strong>Share with your team</strong><small>Everyone's phone, one inventory</small></span></a>
+        <a class="team-link" href="#team" hidden><svg class="icon" aria-hidden="true"><use href="#i-team"/></svg><span><strong>Sign in or share with your team</strong><small>Everyone's phone, one inventory</small></span></a>
         <a href="#donations"><svg class="icon" aria-hidden="true"><use href="#i-mail"/></svg><span><strong>Ask for donations</strong><small>A request written from what you're short on</small></span></a>
         <a href="#setup"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span><strong>Setup questions</strong><small>What you carry, a usual bag, how much to keep</small></span></a>
         <a href="#settings"><svg class="icon" aria-hidden="true"><use href="#i-gear"/></svg><span><strong>Settings and backups</strong><small>Pantry name, backups, spreadsheets, home screen</small></span></a>
         <a href="#how"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><span><strong>How it works</strong><small>The method, the sources and what it can't do</small></span></a>
+        <a href="#security"><svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg><span><strong>How it's protected</strong><small>Your data, your sign-in and your team</small></span></a>
       </div>
     </section>
   </main>
 
   <footer>
-    <span class="alone">Data stays on this device. No tracking.</span><span class="together" hidden>Shared with your team, and locked before it leaves this device. No tracking.</span> <a href="https://github.com/amendrinos/pantry-inventory-tracker" rel="noopener noreferrer">Source</a>
+    <span class="alone">Data stays on this device unless you share it. No tracking.</span><span class="together" hidden>Shared with your team, and locked before it leaves this device. No tracking.</span> <a href="#security">Security</a> <a href="https://github.com/amendrinos/pantry-inventory-tracker" rel="noopener noreferrer">Source</a>
   </footer>
 
   <div id="toast" class="toast" role="status" hidden></div>
@@ -702,6 +775,12 @@
     </form>
   </dialog>
 
+  <!-- CONFIRM IT'S YOU -->
+  <dialog id="prove-dialog" class="sheet" aria-labelledby="prove-title">
+    <div class="sheet-head"><h2 id="prove-title">Confirm it's you</h2><button type="button" class="iconbtn" data-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+    <div id="prove-body"></div>
+  </dialog>
+
   <!-- SCANNER -->
   <dialog id="scan-dialog" class="sheet" aria-labelledby="scan-title">
     <div class="sheet-head"><h2 id="scan-title">Scan a barcode</h2><button type="button" class="iconbtn" data-close aria-label="Close scanner"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
@@ -715,33 +794,34 @@
     <div class="actions sheet-actions"><button type="button" class="primary" data-close>Done scanning</button></div>
   </dialog>
 
-  <script src="nutrition.js?v=3.0.0"></script>
-  <script src="logic.js?v=3.0.0"></script>
-  <script src="ledger.js?v=3.0.0"></script>
-  <script src="forecast.js?v=3.0.0"></script>
-  <script src="plan.js?v=3.0.0"></script>
-  <script src="storage.js?v=3.0.0"></script>
-  <script src="catalog.js?v=3.0.0"></script>
-  <script src="quicklog.js?v=3.0.0"></script>
-  <script src="sample-data.js?v=3.0.0"></script>
-  <script src="setup.js?v=3.0.0"></script>
-  <script src="sync.js?v=3.0.0"></script>
-  <script src="vault.js?v=3.0.0"></script>
-  <script src="auth.js?v=3.0.0"></script>
-  <script src="cloud.js?v=3.0.0"></script>
-  <script src="team-config.js?v=3.0.0"></script>
-  <script src="team.js?v=3.0.0"></script>
-  <script src="ui.js?v=3.0.0"></script>
-  <script src="charts.js?v=3.0.0"></script>
-  <script src="scan.js?v=3.0.0"></script>
-  <script src="log-screen.js?v=3.0.0"></script>
-  <script src="setup-screen.js?v=3.0.0"></script>
-  <script src="team-screen.js?v=3.0.0"></script>
-  <script src="assistant.js?v=3.0.0"></script>
-  <script src="assistant-screen.js?v=3.0.0"></script>
-  <script src="home-screen.js?v=3.0.0"></script>
-  <script src="plan-screen.js?v=3.0.0"></script>
-  <script src="reports-screen.js?v=3.0.0"></script>
-  <script src="app.js?v=3.0.0"></script>
+  <script src="nutrition.js?v=4.0.1"></script>
+  <script src="logic.js?v=4.0.1"></script>
+  <script src="ledger.js?v=4.0.1"></script>
+  <script src="forecast.js?v=4.0.1"></script>
+  <script src="plan.js?v=4.0.1"></script>
+  <script src="storage.js?v=4.0.1"></script>
+  <script src="catalog.js?v=4.0.1"></script>
+  <script src="quicklog.js?v=4.0.1"></script>
+  <script src="sample-data.js?v=4.0.1"></script>
+  <script src="setup.js?v=4.0.1"></script>
+  <script src="sync.js?v=4.0.1"></script>
+  <script src="vault.js?v=4.0.1"></script>
+  <script src="keychain.js?v=4.0.1"></script>
+  <script src="auth.js?v=4.0.1"></script>
+  <script src="cloud.js?v=4.0.1"></script>
+  <script src="team-config.js?v=4.0.1"></script>
+  <script src="team.js?v=4.0.1"></script>
+  <script src="ui.js?v=4.0.1"></script>
+  <script src="charts.js?v=4.0.1"></script>
+  <script src="scan.js?v=4.0.1"></script>
+  <script src="log-screen.js?v=4.0.1"></script>
+  <script src="setup-screen.js?v=4.0.1"></script>
+  <script src="team-screen.js?v=4.0.1"></script>
+  <script src="assistant.js?v=4.0.1"></script>
+  <script src="assistant-screen.js?v=4.0.1"></script>
+  <script src="home-screen.js?v=4.0.1"></script>
+  <script src="plan-screen.js?v=4.0.1"></script>
+  <script src="reports-screen.js?v=4.0.1"></script>
+  <script src="app.js?v=4.0.1"></script>
 </body>
 </html>

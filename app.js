@@ -24,7 +24,7 @@
   const P = window.PantryPlan;
   const N = window.PantryNutrition;
   const C = window.PantryCharts;
-  const { $, el, fill, icon, fmtNum, plural, fmtDate, flash, showBanner, toast, clearToast, armed, download, openDialog } = window.PantryUI;
+  const { $, el, fill, icon, fmtNum, plural, fmtDate, flash, showBanner, toast, clearToast, armed, download, openDialog, scriptUrl } = window.PantryUI;
 
   // ---------- storage ----------
   function memoryBackend() {
@@ -136,8 +136,8 @@
   // ---------- the team ----------
   let lastTouch = 0;
   let lastTyped = 0;
-  for (const type of ["pointerdown", "wheel", "touchmove"]) window.addEventListener(type, () => (lastTouch = Date.now()), { capture: true, passive: true });
-  window.addEventListener("input", () => (lastTyped = Date.now()), { capture: true, passive: true });
+  for (const type of ["pointerdown", "wheel", "touchmove"]) window.addEventListener(type, () => ((lastTouch = Date.now()), team.touch()), { capture: true, passive: true });
+  for (const type of ["input", "keydown"]) window.addEventListener(type, () => ((lastTyped = Date.now()), team.touch()), { capture: true, passive: true });
   /** True while redrawing would get in someone's way: mid-tap, mid-word, or with a form open. */
   function busy() {
     if ($("#confirm-restore") || $("#confirm-import")) return true;
@@ -145,9 +145,15 @@
     const typing = document.activeElement?.matches?.("input:not([type=checkbox]):not([type=radio]), textarea, select");
     return Date.now() - lastTouch < 1500 || (typing && Date.now() - lastTyped < 15000);
   }
+  // People only ever sign in at the site's own address. The old one, on github.io, is shared
+  // with other projects, and Google answers at a second one too (firebaseapp.com).
+  const teamConfig = window.PantryTeamConfig;
+  const { home: newAddress } = teamConfig;
+  const moved = !!(newAddress && teamConfig.projectId) && location.protocol === "https:" && location.origin !== new URL(newAddress).origin;
   const team = Team.create({
-    config: window.PantryTeamConfig,
+    config: moved ? null : teamConfig,
     store,
+    keychain: window.PantryKeychain.browser(),
     host: {
       data: () => state.data,
       shared: () => state.shared,
@@ -175,11 +181,38 @@
         render();
       },
       waiting: busy,
-      changed: () => teamScreen?.changed(),
+      changed() {
+        guard();
+        teamScreen?.changed();
+        const { asked, stale } = team.status();
+        if (current === "home" && nudged !== `${asked} ${stale}`) renderNudges();
+      },
       told: (message, tone) => showBanner(message, tone),
     },
   });
   let teamScreen = null;
+
+  // Once Google has cancelled a sign-in, or it's a month old, this device shows none of the
+  // inventory until the password is typed. These screens don't show any.
+  const NO_DATA = ["team", "security", "how"];
+  const shut = () => !!team.who()?.over;
+  let shutSince = 0;
+  let cameFrom = "";
+  function guard() {
+    if (shut() === document.body.classList.contains("shut")) return;
+    if (!shut()) {
+      shutSince = 0;
+      document.body.classList.remove("shut");
+      if (cameFrom) go(cameFrom);
+      cameFrom = "";
+      return;
+    }
+    shutSince = shutSince || Date.now();
+    // Someone may be halfway through typing something. What they save is kept, and sent after they sign in.
+    if (busy() && Date.now() - shutSince < 2 * 60000) return void setTimeout(guard, 2000);
+    document.querySelectorAll("dialog[open]").forEach((d) => d.close());
+    show(location.hash.slice(1) || "home", true);
+  }
 
   // Another tab changed the data: reload so tabs don't overwrite each other.
   window.addEventListener("storage", (e) => {
@@ -223,14 +256,14 @@
   const dateWords = (item, expires) => `${item.dateType === "use-by" ? "use by" : "best by"} ${fmtDate(expires)}`;
 
   // ---------- screens ----------
-  const PANELS = ["home", "plan", "log", "inventory", "reports", "donations", "settings", "setup", "team", "assistant", "how", "more"];
+  const PANELS = ["home", "plan", "log", "inventory", "reports", "donations", "settings", "setup", "team", "assistant", "how", "security", "more"];
   const LOG_MODES = ["receive", "handout", "count", "discard"];
   // Links from before the Log screen existed still work.
   const OLD_NAMES = { dashboard: "home", stock: "receive" };
   let current = "home";
 
   function show(name, focus) {
-    // An invite link. The key in it is taken out of the address bar and the history right away.
+    // An invite link. The code in it is taken out of the address bar and the history right away.
     if (name.startsWith("join=")) {
       const good = team.openLink("#" + name);
       history.replaceState(null, "", good || team.available ? "#team" : "#home");
@@ -239,10 +272,16 @@
     }
     name = OLD_NAMES[name] || name;
     if (name === "team" && !team.available) name = "home";
+    if (shut() && !NO_DATA.includes(name)) {
+      cameFrom = name;
+      name = "team";
+      history.replaceState(null, "", "#team");
+    }
+    document.body.classList.toggle("shut", shut());
     const mode = LOG_MODES.includes(name) ? name : name === "log" ? log.mode() : "";
     current = mode ? "log" : PANELS.includes(name) ? name : "home";
     document.querySelectorAll(".panel").forEach((p) => (p.hidden = p.id !== current));
-    const underMore = ["reports", "donations", "settings", "setup", "team", "assistant", "how"].includes(current);
+    const underMore = ["reports", "donations", "settings", "setup", "assistant", "how", "security"].includes(current);
     document.querySelectorAll(".tab").forEach((t) => {
       const on = t.dataset.tab === current;
       if (on) t.setAttribute("aria-current", "page");
@@ -341,6 +380,7 @@
     window.scrollTo(0, 0);
   }
 
+  let nudged = "";
   /** At most a couple of short reminders: unfinished work first, then safety. */
   function renderNudges() {
     const { items, settings } = state.data;
@@ -349,6 +389,10 @@
     if (Setup.hasSample(state.data)) {
       out.push(nudge("You're looking at a made-up pantry. Change anything you like.", el("button", { type: "button", id: "leave-sample", class: "primary", text: "Start my own pantry", onclick: leaveSample })));
     }
+    const { asked: asking, stale } = team.status();
+    nudged = `${asking} ${stale}`;
+    if (team.on() && asking) out.push(nudge(`${plural(asking, "person is", "people are")} asking to join your pantry.`, el("a", { class: "button primary", href: "#team", text: "See who" })));
+    if (team.on() && stale) out.push(nudge("Someone who left your team still has a copy of the pantry's key.", el("a", { class: "button primary", href: "#team", text: "Change the lock" })));
     const part = setup.unfinished();
     if (part) out.push(nudge(`You stopped at step ${part.step} of ${part.of} of the setup questions.`, el("a", { class: "button primary", href: "#setup", text: "Continue" })));
     for (const u of log.unfinished()) {
@@ -379,13 +423,49 @@
     adjust: { title: "Count corrected", icon: "count", cls: "m-count" },
   };
 
-  /** One visit, delivery, clear-out or count, with its items inside. */
-  function historyRow(ev) {
+  // Changes to the stock that have no entry, in a team's history.
+  const OTHER = {
+    count: { title: "Counted", icon: "count", cls: "m-count" },
+    change: { title: "Stock changed", icon: "info", cls: "m-discard" },
+    add: { title: "Item added", icon: "plus", cls: "m-receive" },
+    remove: { title: "Item removed", icon: "toss", cls: "m-discard" },
+  };
+  const signed = (n, unit) => `${n > 0 ? "+" : "−"}${fmtNum(Math.abs(n))} ${unit}`.trim();
+  const dayOf = (ms) => fmtDate(todayStr(new Date(ms)));
+  /** What only a team's history has besides its entries is in there too: see activity() in ledger.js. */
+  const activity = (filter) => G.activity(state.data.transactions, team.trail(), filter);
+
+  function historyLine(kind, what, meta, lines, ...more) {
+    return el(
+      "li",
+      null,
+      el("span", { class: `eventicon ${kind.cls}` }, icon(kind.icon)),
+      el(
+        "div",
+        { class: "event" },
+        el("div", null, el("strong", { text: kind.title }), " ", what),
+        el("div", { class: "meta", text: meta.filter(Boolean).join(" · ") }),
+        lines.length > 1 ? el("details", null, el("summary", { text: "Show items" }), el("ul", { class: "plainlist" }, ...lines.map((text) => el("li", { text })))) : null
+      ),
+      ...more
+    );
+  }
+
+  /** One visit, delivery, clear-out or count, with its items inside. Or one that was undone, or a change without an entry. */
+  function historyRow({ date, event: ev, undone, other }) {
+    if (other) return otherRow(date, other);
     const t = ev.entries[0];
     const kind = EVENT[ev.type];
-    const signed = (x) => `${x.delta > 0 ? "+" : "−"}${fmtNum(Math.abs(x.delta))} ${x.unit}`;
     const one = ev.entries.length === 1;
-    const what = one ? `${t.itemName}, ${signed(t)}` : `${plural(ev.entries.length, "item")}${ev.type === "adjust" ? "" : `, ${fmtNum(Math.abs(ev.quantity))} in all`}`;
+    const amount = (x) => signed(x.delta, x.unit) + (x.to === undefined ? "" : ` (${fmtNum(x.to)} counted)`);
+    const what = one ? `${t.itemName}, ${amount(t)}` : `${plural(ev.entries.length, "item")}${ev.type === "adjust" ? "" : `, ${fmtNum(Math.abs(ev.quantity))} in all`}`;
+    const lines = ev.entries.map((x) => `${x.itemName}: ${amount(x)}`);
+    const name = team.nameOf(t.by);
+    if (undone) {
+      const by = team.nameOf(undone.by);
+      const meta = [fmtDate(date), by && `by ${by}`, undone.sent && `sent ${dayOf(undone.sent)}`, `logged ${fmtDate(ev.date)}${name ? ` by ${name}` : ""}`];
+      return historyLine({ title: "Undone", icon: "undo", cls: "m-discard" }, el("s", { text: `${kind.title.toLowerCase()}, ${what}` }), meta, lines);
+    }
     const why = {
       receive: t.source,
       discard: t.reason,
@@ -406,28 +486,32 @@
         }, `Removed from the history: ${kind.title.toLowerCase()}, ${what}.`);
       },
     });
-    return el(
-      "li",
-      null,
-      el("span", { class: `eventicon ${kind.cls}` }, icon(kind.icon)),
-      el(
-        "div",
-        { class: "event" },
-        el("div", null, el("strong", { text: kind.title }), ` ${what}`),
-        el("div", { class: "meta", text: [fmtDate(ev.date), why, ev.lbs ? `${fmtNum(ev.lbs)} lbs` : "", t.note, team.nameOf(t.by) && `by ${team.nameOf(t.by)}`].filter(Boolean).join(" · ") }),
-        one ? null : el("details", null, el("summary", { text: "Show items" }), el("ul", { class: "plainlist" }, ...ev.entries.map((x) => el("li", { text: `${x.itemName}: ${signed(x)}` }))))
-      ),
-      undo
-    );
+    const by = name && (t.before ? `from before sharing, brought in by ${name}` : `by ${name}`);
+    return historyLine(kind, what, [fmtDate(date), why, ev.lbs ? `${fmtNum(ev.lbs)} lbs` : "", t.note, by, t.sent && `sent ${dayOf(t.sent)}`], lines, undo);
+  }
+
+  function otherRow(date, { by, sent, start, items }) {
+    const kinds = [...new Set(items.map((i) => i.kind))];
+    const kind = start ? { ...OTHER.add, title: "Brought in", icon: "in" } : kinds.length === 1 ? OTHER[kinds[0]] : { ...OTHER.change, title: "Several changes" };
+    const amount = (i) => ({ remove: "", change: signed(i.quantity, i.unit) })[i.kind] ?? `${fmtNum(i.quantity)} ${i.unit}`.trim();
+    const words = (i, more) => [more && OTHER[i.kind].title.toLowerCase(), amount(i)].filter(Boolean).join(", ");
+    const lines = items.map((i) => [i.name, words(i, kinds.length > 1)].filter(Boolean).join(": "));
+    const what = items.length === 1 ? [items[0].name, amount(items[0])].filter(Boolean).join(", ") : plural(items.length, "item");
+    const name = team.nameOf(by);
+    return historyLine(kind, what, [fmtDate(date), start && "when sharing began", kinds.includes("change") && "without an entry", name && `by ${name}`, sent && `sent ${dayOf(sent)}`], lines);
   }
 
   function renderHistory() {
-    const type = $("#history-type").value;
-    const events = G.groupHistory(type ? state.data.transactions.filter((t) => t.type === type) : state.data.transactions);
-    $("#history-list").replaceChildren(...(events.length ? events.slice(0, historyLimit).map(historyRow) : [el("li", { class: "empty", text: "Nothing recorded yet." })]));
+    const select = $("#history-type");
+    const extra = $("option[value=other]", select);
+    if (team.on() && !extra) select.append(el("option", { value: "other", text: "Undone and other changes" }));
+    else if (!team.on()) extra?.remove();
+    $("#history-hint").hidden = select.value !== "other";
+    const rows = activity({ type: select.value });
+    $("#history-list").replaceChildren(...(rows.length ? rows.slice(0, historyLimit).map(historyRow) : [el("li", { class: "empty", text: "Nothing recorded yet." })]));
     $("#history-more").replaceChildren(
-      ...(events.length > historyLimit
-        ? [el("button", { type: "button", text: `Show older (${fmtNum(events.length - historyLimit)} more)`, onclick: () => ((historyLimit += 100), renderHistory()) })]
+      ...(rows.length > historyLimit
+        ? [el("button", { type: "button", text: `Show older (${fmtNum(rows.length - historyLimit)} more)`, onclick: () => ((historyLimit += 100), renderHistory()) })]
         : [])
     );
   }
@@ -627,7 +711,7 @@
       item.barcodes.length ? ["Barcodes", item.barcodes.join(", ")] : null,
       item.notes ? ["Notes", item.notes] : null,
     ].filter(Boolean);
-    const events = G.groupHistory(state.data.transactions.filter((t) => t.itemId === item.id));
+    const events = activity({ itemId: item.id });
     const row = plan().rows.find((r) => r.item.id === item.id);
     const rank = N.rank(item);
     const to = (mode, text, iconName) => el("button", { type: "button", class: `m-${mode}`, onclick: () => goLogItem(mode, item) }, icon(iconName), text);
@@ -864,6 +948,7 @@
     goLogItem,
     openItem: (id) => openItem(id),
     throwOutLot,
+    activity,
     historyRow,
     nudges: renderNudges,
     named: (transactions) => team.named(transactions),
@@ -1187,20 +1272,43 @@
     else if (current === "settings") renderBagList();
     else if (current === "setup") setup.render();
     else if (current === "team") teamScreen.render();
+    if (shut()) return;
     $("#location-list").replaceChildren(...[...new Set(state.data.items.map((i) => i.location).filter(Boolean))].sort().map((x) => el("option", { value: x })));
     renderItem();
   }
 
   // ---------- start ----------
   loadState();
+  // Nothing of theirs is here, so there is nothing to read first.
+  if (moved && !state.data.items.length && !state.readOnly && navigator.onLine) return location.replace(newAddress + location.hash);
   fillSettings();
-  teamScreen.start();
+  team.dropOld();
+  // A shared computer signs out when the browser is closed. This mark goes away when that happens.
+  let closed = false;
+  try {
+    closed = !sessionStorage.getItem("pantry.open");
+    sessionStorage.setItem("pantry.open", "1");
+  } catch {
+    // without storage nothing was kept anyway
+  }
+  teamScreen.start(closed);
+  // A link from an email. Like an invite, its code is taken out of the address bar right away.
+  const asked = new URLSearchParams(location.search);
+  if (asked.has("oobCode") && team.available) {
+    history.replaceState(null, "", location.pathname + "#team");
+    teamScreen.openMail(asked.get("mode") || "", asked.get("oobCode")).then(() => show("team"));
+  }
   // The browser would otherwise come back to the old scroll position before the page is drawn.
   if (location.hash) show(location.hash.slice(1));
   else show("home");
+  if (moved) {
+    $("#moved").hidden = false;
+    $("#moved-link").href = newAddress;
+    $("#moved-backup").addEventListener("click", () => exportBackup());
+  }
 
   // Works without a connection after the first visit (needs https or localhost).
   if ("serviceWorker" in navigator && window.isSecureContext && location.protocol !== "file:") {
-    navigator.serviceWorker.register("sw.js").catch(() => {});
+    navigator.serviceWorker.register(scriptUrl("sw.js")).catch(() => {});
   }
 })();
