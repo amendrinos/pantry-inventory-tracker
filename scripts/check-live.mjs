@@ -20,6 +20,10 @@ const check = (ok, what) => {
 const get = (url, headers) => fetch(url, { headers: { "cache-control": "no-cache", ...headers }, redirect: "manual", signal: AbortSignal.timeout(20000) });
 
 // ---------- the files ----------
+const { version } = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+const front = await get(home);
+const live = /\?v=([\w.-]+)/.exec(await front.text())?.[1];
+check(live === version, live === version ? `version ${version} is live` : `version ${live} is live, and this code is version ${version}. To publish it, run scripts/firebase-setup.sh again`);
 let same = 0;
 const wrongHeaders = new Set();
 const addresses = [["", "index.html"], ...FILES.map((f) => [f, f])]; // the page has two
@@ -32,7 +36,6 @@ for (const [path, f] of addresses) {
 }
 check(same === addresses.length, `${same} of ${addresses.length} addresses give exactly the file in this repository`);
 check(!wrongHeaders.size, wrongHeaders.size ? `headers are missing or changed: ${[...wrongHeaders].slice(0, 5).join("; ")}` : "every file is sent with its protective headers");
-const front = await get(home);
 check(/max-age=\d{7,}/.test(front.headers.get("strict-transport-security") || ""), "browsers are told to use only encrypted connections");
 check(!front.headers.get("set-cookie"), "no cookies");
 const plain = await get(home.replace("https:", "http:")).catch(() => null);

@@ -21,6 +21,7 @@ function check(change = "") {
         sent = { ...headersFor("/" + f), "strict-transport-security": "max-age=31556926" };
         if (FILES.includes(f)) body = readFileSync(join(ROOT, f));
         else status = 404;
+        ${change === "old" ? 'if (f === "index.html") body = Buffer.from(String(body).replace(/[?]v=[0-9.]+/g, "?v=1.0.0"));' : ""}
         ${change === "file" ? 'if (f === "app.js") body = Buffer.concat([body, Buffer.from("//")]);' : ""}
         ${change === "front" ? 'if (url === site + "index.html") body = Buffer.from("something else");' : ""}
         ${change === "header" ? 'delete sent["content-security-policy"];' : ""}
@@ -49,6 +50,7 @@ test("a site that matches the code passes the daily check", () => {
 
 test("the daily check notices anything that isn't as it should be", () => {
   for (const [change, what] of [
+    ["old", /^version 1\.0\.0 is live, and this code is version \d+\.\d+\.\d+/],
     ["file", /^app\.js differs/],
     ["front", /^index\.html differs/],
     ["silent", /^an unencrypted visit/],
