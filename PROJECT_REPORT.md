@@ -100,6 +100,8 @@ The code checker reports nothing. GitHub's CodeQL scanner raised nothing about t
 
 **Checking the tests.** A script takes each condition out of the access rules, one at a time, and runs the attack tests on what's left. The first time, 126 of 234 removals went unnoticed. Now there are 229, and none goes unnoticed: a test fails for 226 of them, and the other 3 are checked in two places on purpose.
 
+**Accessibility.** On 30 December a scanner that wasn't written for this project, axe-core 4.14.1, looked at every screen: on a phone and a laptop, light and dark, and at the sign-in and team screens on a phone. It found one kind of problem, buttons whose name for a screen reader didn't match the words on them. After the fix, 133 scans found nothing. This was done by hand and isn't part of the tests that run on every change, but those now check these names on every screen of the app. A scanner can't tell whether the app makes sense to someone who listens to it.
+
 **Upgrades.** Data saved by v2.2 and by the real v1.0 page was loaded in the versions after them, with the same quantities and totals. v4.1 saves inventories in version 4 of the format, because food can be on hold. Data and backups from before load as they are. A page still on v4.0 says that it needs an update, and changes nothing.
 
 ## Not tested

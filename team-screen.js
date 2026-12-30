@@ -671,8 +671,8 @@
               "div",
               { class: "actions" },
               p.role === "member"
-                ? button("Make coordinator", change(() => team.setRole(p.uid, "lead"), `${name} is now a coordinator.`), { class: "small" })
-                : button("Make volunteer", change(() => team.setRole(p.uid, "member"), `${name} is now a volunteer.`), { class: "small" }),
+                ? button("Make coordinator", change(() => team.setRole(p.uid, "lead"), `${name} is now a coordinator.`), { class: "small", "aria-label": `Make coordinator: ${name}` })
+                : button("Make volunteer", change(() => team.setRole(p.uid, "member"), `${name} is now a volunteer.`), { class: "small", "aria-label": `Make volunteer: ${name}` }),
               button("Remove", change(async () => (await team.remove(p.uid), loadInvite()), `${name} was removed, and the pantry has a new lock.`), { class: "small danger", "aria-label": `Remove ${name}` })
             )
       );

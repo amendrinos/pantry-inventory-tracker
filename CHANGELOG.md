@@ -19,6 +19,7 @@ It answers a review of the live site by ChatGPT, an AI made by another company. 
 - The Security page linked to a document that led nowhere.
 - "1 cans" is now "1 can", visits are called visits, and each number in a report has a definition.
 - Soap and diapers no longer count as meals.
+- A few buttons had a name for screen readers and voice control that didn't match the words on them.
 - Someone on a team with an altered app could have stopped everyone's app from updating. This was found and fixed before release.
 
 ## 4.0.1 (30 December 2026)

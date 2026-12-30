@@ -139,18 +139,24 @@
 
   /** Two-press confirm without a blocking dialog, for things Undo can't cover. True on the second press. */
   function armed(btn, confirmText) {
+    const show = (text, name) => {
+      btn.textContent = text;
+      if (name) btn.setAttribute("aria-label", name); // what a screen reader says instead of the words on it
+    };
     const reset = () => {
       btn.dataset.armed = "";
-      btn.textContent = btn.dataset.label;
+      show(btn.dataset.label, btn.dataset.name);
     };
     if (btn.dataset.armed === "1") {
       reset();
       return true;
     }
+    const name = btn.getAttribute("aria-label") || "";
     btn.dataset.label = btn.textContent;
+    btn.dataset.name = name;
     btn.dataset.armed = "1";
-    btn.textContent = confirmText;
-    announce(`Press again to confirm: ${btn.dataset.label}.`);
+    show(confirmText, name && `${confirmText}: ${name}`);
+    announce(`Press again to confirm: ${name || btn.dataset.label}.`);
     setTimeout(() => btn.dataset.armed === "1" && reset(), 6000);
     return false;
   }

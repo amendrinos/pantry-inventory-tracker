@@ -122,7 +122,7 @@
           el(
             "div",
             { class: "bag" },
-            el("div", { class: "bag-head" }, el("h3", { text: v.count === bags.filled && bags.filled > 1 ? `All ${v.count} bags` : v.count === 1 ? `Bag ${v.from}` : `Bags ${v.from} to ${v.to}` }), el("button", { type: "button", class: "small", text: "Use for hand-outs", "aria-label": `Save bag ${i + 1} for the Hand out screen`, onclick: () => saveBag(v) })),
+            el("div", { class: "bag-head" }, el("h3", { text: v.count === bags.filled && bags.filled > 1 ? `All ${v.count} bags` : v.count === 1 ? `Bag ${v.from}` : `Bags ${v.from} to ${v.to}` }), el("button", { type: "button", class: "small", text: "Use for hand-outs", "aria-label": `Use for hand-outs: bag ${i + 1}`, onclick: () => saveBag(v) })),
             el(
               "ul",
               null,
@@ -192,7 +192,7 @@
             "li",
             null,
             el("div", null, el("strong", { text: o.item.name }), el("div", { class: "meta", text: `Target is ${fmtNum(o.par)}. At ${fmtNum(Math.round(o.perWeek * 10) / 10)} a week, ${fmtNum(o.target)} would do.` })),
-            el("button", { type: "button", class: "small", text: `Set to ${fmtNum(o.target)}`, "aria-label": `Set the target for ${o.item.name} to ${fmtNum(o.target)}`, onclick: () => set([o]) })
+            el("button", { type: "button", class: "small", text: `Set to ${fmtNum(o.target)}`, "aria-label": `Set to ${fmtNum(o.target)}: ${o.item.name}`, onclick: () => set([o]) })
           )
         )
       );

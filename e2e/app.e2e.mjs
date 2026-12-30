@@ -847,7 +847,10 @@ describe("app", { concurrency: 3 }, () => {
         page.evaluate(() => {
           const root = document.querySelector("dialog[open]") || document;
           const seen = (n) => n.getClientRects().length && getComputedStyle(n).visibility !== "hidden";
+          const words = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
           return {
+            // People who talk to their phone say what they read on a button.
+            unsaid: [...root.querySelectorAll("button[aria-label], a[aria-label]")].filter((b) => seen(b) && !words(b.getAttribute("aria-label")).includes(words(b.textContent))).map((b) => b.outerHTML.slice(0, 110)),
             overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
             clipped: [...root.querySelectorAll(".box, .row, .items, .savebar, table")].filter((b) => seen(b) && b.scrollWidth > b.clientWidth + 1).map((b) => b.className || b.id),
             small: [...root.querySelectorAll("button:not(.namelink), a.button, a.big, a.mode, a.tab, select, input:not([type=checkbox]):not([type=radio]):not([type=file]), #setup-body .ticks label")]
@@ -855,7 +858,7 @@ describe("app", { concurrency: 3 }, () => {
               .map((b) => b.outerHTML.slice(0, 90)),
           };
         });
-      const clean = { overflow: false, clipped: [], small: [] };
+      const clean = { unsaid: [], overflow: false, clipped: [], small: [] };
       await page.waitForSelector("#preview-body svg");
       assert.deepEqual(await audit(), clean, "front page");
       await page.click("#gs-sample");

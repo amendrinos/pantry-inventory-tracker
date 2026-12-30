@@ -375,7 +375,12 @@ describe("sharing in real browsers", { concurrency: 3 }, () => {
     await ana.page.reload();
     await chip(ana.page, "Up to date");
     const row = ana.page.locator("#team-people li", { hasText: ben.email });
-    await twice(ana.page, row.locator("button.danger"));
+    const remove = row.locator("button.danger");
+    assert.equal(await remove.getAttribute("aria-label"), "Remove Ben");
+    await press(ana.page, remove);
+    assert.equal(await remove.getAttribute("aria-label"), "Press again: Remove Ben", "a screen reader says what the button shows");
+    await press(ana.page, remove);
+    assert.equal(await remove.getAttribute("aria-label"), "Remove Ben");
     await ana.page.waitForSelector("#prove-dialog[open]");
     await ana.page.fill("#prove-dialog [name=password]", "not the right password");
     await ana.page.click("#prove-dialog button[type=submit]");
@@ -488,7 +493,9 @@ describe("sharing in real browsers", { concurrency: 3 }, () => {
     const ben = await volunteer(ana, "Ben");
     await says(ana.page, "#team-people", /Ben Volunteer/);
     await says(ana.page, "#team-only", /You're the only coordinator/);
-    await twice(ana.page, ana.page.locator("#team-people li", { hasText: ben.email }).locator("button").first()); // its words change to "Press again"
+    const lead = ana.page.locator("#team-people li", { hasText: ben.email }).locator("button").first(); // its words change to "Press again"
+    assert.equal(await lead.getAttribute("aria-label"), "Make coordinator: Ben", "each person's button has their name");
+    await twice(ana.page, lead);
     await says(ana.page, "#toast", /Ben is now a coordinator/);
     await says(ana.page, "#team-people", /Ben Coordinator/);
     assert.equal(await ana.page.isVisible("#team-only"), false);
