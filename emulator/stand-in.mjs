@@ -24,7 +24,7 @@ export function codeFor(secret, at = Date.now()) {
 }
 
 /**
- * { config, close(), off, spent, terse, keeps }: `config` is for the app. Set `off` to act like a project without
+ * { config, address, close(), off, spent, terse, keeps }: `config` is for the app. Set `off` to act like a project without
  * two-step sign-in, and add an email to `spent` to act as if the day's sign-in links were used up when that address
  * asks for one.
  *
@@ -48,6 +48,11 @@ export async function standIn() {
     behind.set(refreshToken, { uid, real: latest.get(uid), id: factors.get(uid).id });
     return { idToken: strong(idToken, factors.get(uid).id), refreshToken };
   };
+  /** Cancel every sign-in of this account. The emulator doesn't do that by itself. */
+  const end = (uid) => {
+    for (const [token, b] of behind) if (b.uid === uid) dead.add(token);
+    dead.add(latest.get(uid));
+  };
   const no = (message) => ({ status: 400, body: { error: { code: 400, message } } });
 
   const server = createServer(async (req, res) => {
@@ -64,7 +69,9 @@ export async function standIn() {
     const does = url.pathname.split("/").pop();
     const json = (req.headers["content-type"] || "").includes("json") && raw ? JSON.parse(raw) : {};
     const pass = async (body = raw) => {
-      const r = await fetch(AUTH + req.url, { method: req.method, headers: { "content-type": req.headers["content-type"] || "application/json" }, body: req.method === "POST" ? body : undefined });
+      const headers = { "content-type": req.headers["content-type"] || "application/json" };
+      if (req.headers.authorization) headers.authorization = req.headers.authorization; // the owner of the project
+      const r = await fetch(AUTH + req.url, { method: req.method, headers, body: req.method === "POST" ? body : undefined });
       return { status: r.status, body: await r.json() };
     };
     const answer = async () => {
@@ -91,8 +98,7 @@ export async function standIn() {
           if (factors.get(uid)?.id !== json.mfaEnrollmentId) return no("MFA_ENROLLMENT_NOT_FOUND");
           factors.delete(uid);
           if (me.terse) {
-            for (const [token, b] of behind) if (b.uid === uid) dead.add(token);
-            dead.add(latest.get(uid));
+            end(uid);
             return { status: 200, body: {} };
           }
           const idToken = altered(json.idToken, (t) => void (delete t.firebase.sign_in_second_factor, delete t.firebase.second_factor_identifier));
@@ -126,6 +132,12 @@ export async function standIn() {
         }
         case "accounts:update": {
           const r = await pass();
+          if (r.status === 200 && url.pathname.includes("/projects/")) {
+            // From the owner of the project: see scripts/reset-two-step.sh.
+            if (json.mfa) factors.delete(json.localId);
+            if (json.validSince) end(json.localId);
+            return r;
+          }
           if (!me.keeps || r.status !== 200 || !json.idToken || !factors.has(r.body.localId)) return r;
           latest.set(r.body.localId, r.body.refreshToken);
           return { status: 200, body: { ...r.body, ...issue(r.body.localId, r.body.idToken) } };
@@ -160,6 +172,7 @@ export async function standIn() {
   await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
   const here = `http://127.0.0.1:${server.address().port}`;
   return Object.assign(me, {
+    address: here,
     config: { ...CONFIG, accountsHost: `${here}/identitytoolkit.googleapis.com`, tokensHost: `${here}/securetoken.googleapis.com`, leaksHost: `${here}/range/` },
     close: () => server.close(),
   });

@@ -445,6 +445,7 @@ describe("sharing in real browsers", { concurrency: 3 }, () => {
     const key = (await page.textContent("#team-begin .setup-key")).replace(/\s/g, "");
     assert.ok((await page.locator("#team-begin .setup-key").boundingBox()).height < 60, "the key is readable, on one or two lines");
     assert.match(await page.getAttribute("#team-begin a", "href"), new RegExp(`^otpauth://totp/.*secret=${key}`));
+    await says(page, "#team-begin .steps", /Google then emails you.*its link turns it off again/);
     await page.fill("#team-begin [name=code]", "000000");
     await page.click("#team-begin button[type=submit]");
     await says(page, "#team-begin", /code isn't right/);

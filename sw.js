@@ -13,7 +13,7 @@
  */
 // ---------- Written by `npm run seal`. Run that after changing any file ----------
 const VERSION = "4.0.1";
-const CACHE = "pantry-app-4.0.1-863835d8a885";
+const CACHE = "pantry-app-4.0.1-7701902f5028";
 const FILES = {
   "index.html": "3731556c6642efd57b50bf6a796029263f2fe095c22dc3fa234ee6cb838ce8ac",
   "manifest.webmanifest": "8049f56219cd57bc0c9e0dfce2399546ba1dd4f139ea959b19659141d78ffc86",
@@ -43,7 +43,7 @@ const FILES = {
   "scan.js": "2ad6ab7a80ef05b357f5f65ea50d647f515c51af16ebd5c09cafe085c28a8891",
   "log-screen.js": "5cedafa3e7d02d9353c3a8558b1107c1a324e8d9e6f10affe3c927630633da39",
   "setup-screen.js": "51c6a1459dc100bf1b08e34d9da4bb7787c29eb3e6e34a3a43f515d940b303fd",
-  "team-screen.js": "3e15b350e71fde24b30f4b2f91b7d8559b1e916355a8cdb592cb2a68093de954",
+  "team-screen.js": "6c416404e783b6b4d8a6dbc0d4b5df4d37254f5b4520d635bed076292d2a6ab0",
   "assistant.js": "9d290a60988d6439020975834905da344b6ee61c8d9a2ba4631bc0623b925b45",
   "assistant-screen.js": "6f0ffdc66dc52aa9c28d40637d045af2a0ffa0db467d605449065ce0235227f7",
   "home-screen.js": "f0cf0fdcc9945cb2e6dd2097a3ae9020d3b9de4a482b0c14c467a093f58f849b",

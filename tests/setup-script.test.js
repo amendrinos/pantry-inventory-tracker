@@ -111,7 +111,7 @@ save();`,
 };
 FAKES.npx = `no("npx fetches parts whose fingerprints nobody checks");`;
 /** What the script reads. It runs on a copy, so nothing lands in this folder. */
-const NEEDED = ["scripts/firebase-setup.sh", "package.json", "firebase.json", "team-config.js", "tools/firebase/package.json", "tools/firebase/package-lock.json"];
+const NEEDED = ["scripts/firebase-setup.sh", "scripts/google.sh", "package.json", "firebase.json", "team-config.js", "tools/firebase/package.json", "tools/firebase/package-lock.json"];
 
 function pretend(more) {
   const dir = mkdtempSync(join(tmpdir(), "pantry-setup-"));

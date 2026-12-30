@@ -1,6 +1,11 @@
 // These tests run against Google's own Firebase emulators, with the real access
 // rules from firestore.rules. Start them with: npm run test:cloud
+import { execFile } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 const require = createRequire(import.meta.url);
 export const Auth = require("../auth.js");
 export const Cloud = require("../cloud.js");
@@ -46,6 +51,29 @@ export async function asOwner(path, body, method) {
 }
 /** The owner of the site adding a coordinator to the approved list, as they would in the console. */
 export const approve = (email) => asOwner(`/approved?documentId=${encodeURIComponent(email)}`, {});
+
+/**
+ * The owner of the site running scripts/reset-two-step.sh for someone, and typing their email twice. It runs as it
+ * is. Only its way to Google is swapped, so that it talks to `google` instead and is signed in the emulator's way.
+ */
+export async function resetTwoStep(email, google = AUTH) {
+  const dir = mkdtempSync(join(tmpdir(), "pantry-reset-"));
+  try {
+    mkdirSync(join(dir, "copy/scripts"), { recursive: true });
+    for (const f of ["scripts/reset-two-step.sh", "scripts/google.sh"]) copyFileSync(fileURLToPath(new URL(`../${f}`, import.meta.url)), join(dir, "copy", f));
+    writeFileSync(join(dir, "copy/team-config.js"), `self.PantryTeamConfig = { projectId: "${ACCOUNTS_PROJECT}" };`);
+    writeFileSync(join(dir, "gcloud"), `#!/bin/sh\n[ "$1" = auth ] && echo owner || echo sam@example.org\n`, { mode: 0o755 });
+    writeFileSync(join(dir, "curl"), `#!/usr/bin/env bash\nPATH="$REAL_PATH" exec curl --noproxy 127.0.0.1 "\${@/#https:\\/\\//$GOOGLE/}"\n`, { mode: 0o755 });
+    const env = { ...process.env, REAL_PATH: process.env.PATH, PATH: `${dir}:${process.env.PATH}`, GOOGLE: google };
+    // The stand-in runs in this very process, so waiting has to leave it free to answer.
+    return await new Promise((ok, no) => {
+      const script = execFile("bash", [join(dir, "copy/scripts/reset-two-step.sh")], { timeout: 30000, env }, (e, out, err) => (e ? no(new Error(out + err)) : ok(out)));
+      script.stdin.end(`${email}\n${email}\n`);
+    });
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+}
 
 const part = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
 /** The same sign-in with something about it changed. Only the emulator accepts a token nobody signed. */

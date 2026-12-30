@@ -822,7 +822,7 @@
           el(
             "li",
             null,
-            formOf({ class: "account" }, [codeField(), out, el("div", { class: "actions" }, el("button", { type: "submit", class: "primary", text: "Turn it on" }), button("Not now", first, { class: "link" }))], "Checking…", async (f) => {
+            formOf({ class: "account" }, [codeField(), el("p", { class: "hint", text: "Google then emails you that it's on. If it was you, delete that email, because its link turns it off again." }), out, el("div", { class: "actions" }, el("button", { type: "submit", class: "primary", text: "Turn it on" }), button("Not now", first, { class: "link" }))], "Checking…", async (f) => {
               // Google may want to see both steps once more before it counts this sign-in as one with two.
               if (!(await team.finishSecond(s.session, f.code.value))) await prove("Two-step sign-in is on. To go on here, type your password, and then the next code from your app.");
               settled();

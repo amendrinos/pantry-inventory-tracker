@@ -3,7 +3,7 @@
 import { createRequire } from "node:module";
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import { Auth, Cloud, PASSWORD, Vault, altered, approve, asOwner, auth, confirmEmail, emailed, freshEmail } from "./helpers.mjs";
+import { Auth, Cloud, PASSWORD, Vault, altered, approve, asOwner, auth, confirmEmail, emailed, freshEmail, resetTwoStep } from "./helpers.mjs";
 import { LEAKED, codeFor, standIn } from "./stand-in.mjs";
 const require = createRequire(import.meta.url);
 const L = require("../logic.js");
@@ -1043,6 +1043,30 @@ test("turning two-step sign-in off takes away what only a coordinator can do", a
   await settle(ana);
   await secondStep(ana);
   assert.ok((await ana.team.newInvite(PAGE)).link);
+});
+
+test("a coordinator loses the phone with their codes: the owner of the site turns them off, and only the password is needed to start again", async () => {
+  const ana = await coordinator();
+  const ben = await volunteer(ana, "Ben");
+  ben.log("visit", "Rice", 2);
+  await settle(ben);
+  const { email, password } = ana;
+  const next = device();
+  assert.equal(await next.team.signIn({ email, password }), "code");
+
+  await resetTwoStep(email, google.address);
+  // Whoever has the lost phone doesn't see the inventory any more.
+  ana.ahead = 3600000;
+  assert.equal(await ana.sync(), "signed-out");
+  assert.equal(ana.team.who().over, true);
+  // On the new phone everything is there again, but nobody can be let in or removed with only a password.
+  await signIn(next, { email, password });
+  await next.team.enter();
+  assert.deepEqual(view(next), view(ben));
+  await fails(next.team.people(), "wrong", /two-step sign-in/);
+  await secondStep(next);
+  assert.equal((await next.team.people()).length, 2);
+  assert.equal(await device().team.signIn({ email, password }), "code");
 });
 
 test("if Google ends the sign-in when two-step sign-in is turned off, the password opens everything again", async () => {
