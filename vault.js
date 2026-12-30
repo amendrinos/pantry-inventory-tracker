@@ -1,5 +1,5 @@
 /*
- * Pantry Inventory Tracker: every key and lock used for sharing.
+ * Pantry Inventory Tracker: every key and lock, for sharing and for backup files.
  *
  * Uses only the browser's own cryptography (Web Crypto). In short:
  *
@@ -15,6 +15,7 @@
  *                 first thing sealed to a new person.
  *   check code    Twelve digits a newcomer reads out to the coordinator. They
  *                 only match if nobody swapped the newcomer's public key.
+ *   backup file   Locked with a password of its own, stretched the same way.
  *
  * The design and its limits are written up in docs/SECURITY_DESIGN.md.
  */
@@ -26,6 +27,7 @@
   const APP = "pantry-inventory-tracker/v2";
   const ROUNDS = 600000; // OWASP's advice for PBKDF2 with SHA-256
   const MAX_PLAIN = 5 * 1024 * 1024;
+  const MAX_FILE = 40 * 1024 * 1024; // more than a browser lets a site keep
   const PUB = 65; // bytes in a P-256 public key
   const CURVE = { name: "ECDH", namedCurve: "P-256" };
   const utf8 = new TextEncoder();
@@ -74,9 +76,9 @@
     return join(iv, new Uint8Array(await subtle().encrypt(lockWith(label, iv), key, join([zipped ? 1 : 0], bytes))));
   }
   /** Throws if anything was changed, or it was locked with another key or label. */
-  async function unlock(key, label, bytes) {
+  async function unlock(key, label, bytes, max = MAX_PLAIN) {
     const body = new Uint8Array(await subtle().decrypt(lockWith(label, bytes.slice(0, 12)), key, bytes.slice(12)));
-    const plain = body[0] === 1 ? await unzip(body.slice(1)) : body.slice(1);
+    const plain = body[0] === 1 ? await unzip(body.slice(1), max) : body.slice(1);
     return JSON.parse(new TextDecoder().decode(plain));
   }
 
@@ -93,6 +95,23 @@
   }
   /** Accented letters can be typed two ways, and phones add spaces at the end. */
   const tidyPassword = (password) => String(password ?? "").normalize("NFC").trim();
+
+  // ---------- backup files ----------
+  const fileKey = async (password, salt) => aesFrom(await material(await stretch(utf8.encode(tidyPassword(password)), `backup/${salt}`, 256)), "backup");
+  /** Something locked with a password of its own: { salt, box }. `at`, when it was made, is part of the lock. */
+  async function lockFile(password, at, value) {
+    const salt = newSpace();
+    return { salt, box: toText(await lock(await fileKey(password, salt), `backup/${at}`, value)) };
+  }
+  /** Throws if the password is wrong or anything was changed. It can't tell which. */
+  const openFile = async (password, at, { salt, box }) => unlock(await fileKey(password, salt), `backup/${at}`, toBytes(box), MAX_FILE);
+  /** A password nobody could guess, without letters that look alike: 20 of 31 characters, so about 99 bits. */
+  function suggestPassword() {
+    const letters = "abcdefghjkmnpqrstuvwxyz23456789";
+    let p = "";
+    while (p.length < 20) for (const b of random(32)) if (b < 248 && p.length < 20) p += letters[b % 31]; // 248 is 8 × 31, so each is as likely
+    return p.replace(/.{4}(?=.)/g, "$&-");
+  }
 
   // ---------- one person ----------
   /** A new key pair: { priv, pub }. The private key can still be saved at this point, and must be with wrapPerson(). */
@@ -198,13 +217,13 @@
     if (bytes.length < 200) return { bytes, zipped: false };
     return { bytes: await drain(new Blob([bytes]).stream().pipeThrough(new root.CompressionStream("gzip")), Infinity), zipped: true };
   }
-  const unzip = (bytes) => drain(new Blob([bytes]).stream().pipeThrough(new root.DecompressionStream("gzip")), MAX_PLAIN);
+  const unzip = (bytes, max) => drain(new Blob([bytes]).stream().pipeThrough(new root.DecompressionStream("gzip")), max);
 
   const supported = () => !!(root.crypto && root.crypto.subtle && root.CompressionStream && root.DecompressionStream);
 
   return {
     ROUNDS, newKey, newSpace, newId, newCode, toText, toBytes, pair, unpair,
-    fromPassword, tidyPassword,
+    fromPassword, tidyPassword, lockFile, openFile, suggestPassword,
     newPerson, wrapPerson, unwrapPerson, settle, ownLock,
     seal, openSeal, openPantry,
     makeLink, readLink, inviteId, checkCode, supported,

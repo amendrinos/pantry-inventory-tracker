@@ -68,6 +68,16 @@ async function addItem(page, fields) {
   await page.click("#save-btn");
 }
 
+/** Save a backup file: locked if there is a password, and otherwise with the two presses that takes. */
+async function saveBackup(page, password, from = "#export-backup") {
+  await page.click(from);
+  if (password) await page.fill("#backup-form [name=password]", password);
+  else await page.click("#backup-plain");
+  const [file] = await Promise.all([page.waitForEvent("download"), page.click(password ? "#backup-form button[type=submit]" : "#backup-plain")]);
+  return file;
+}
+const BACKUP_PASSWORD = "beans rice corn peas";
+
 const row = (page, name) => page.locator("#log-rows .row", { has: page.locator(".row-text", { hasText: name }) });
 const qty = (page, name) => row(page, name).locator(".row-controls input");
 const toastText = (page) => page.textContent("#toast");
@@ -555,7 +565,7 @@ describe("app", { concurrency: 3 }, () => {
     await page.waitForSelector("#moved:not([hidden])");
     assert.equal(await page.isVisible("#team-chip"), false, "nobody signs in at the old address");
     assert.equal(await page.getAttribute("#moved-link", "href"), now);
-    const [file] = await Promise.all([page.waitForEvent("download"), page.click("#moved-backup")]);
+    const file = await saveBackup(page, "", "#moved-backup");
     assert.match(await readFile(await file.path(), "utf8"), /"Rice"/);
     assert.deepEqual(problems, []);
     await context.close();
@@ -636,7 +646,8 @@ describe("app", { concurrency: 3 }, () => {
     await page.click("#gs-sample");
     await open(page, "settings");
     const before = await saved(page);
-    const [dl] = await Promise.all([page.waitForEvent("download"), page.click("#export-backup")]);
+    const dl = await saveBackup(page);
+    assert.match(dl.suggestedFilename(), /^pantry-backup-\d{4}-\d{2}-\d{2}\.json$/);
     const backupPath = await dl.path();
     assert.match(await page.textContent("#last-backup"), /Last backup saved/);
 
@@ -658,6 +669,104 @@ describe("app", { concurrency: 3 }, () => {
     await page.setInputFiles("#import-backup", bad);
     await page.waitForFunction(() => /isn't a backup/.test(document.querySelector("#backup-status").textContent));
     assert.deepEqual(problems, []);
+    await context.close();
+  });
+
+  test("a locked backup opens on another device with its password, and shows nothing without it", async () => {
+    const { page, context, problems } = await freshPage();
+    await page.click("#gs-sample");
+    const before = await saved(page);
+    await open(page, "settings");
+    await page.click("#export-backup");
+    await page.fill("#backup-form [name=password]", "too short");
+    await page.click("#backup-form button[type=submit]");
+    await page.waitForFunction(() => /at least 15 characters/.test(document.querySelector("#backup-form .status").textContent));
+    await page.keyboard.press("Escape");
+    assert.match(await page.textContent("#last-backup"), /No backup saved/);
+    const file = await saveBackup(page, BACKUP_PASSWORD);
+    assert.match(file.suggestedFilename(), /^pantry-backup-\d{4}-\d{2}-\d{2}-locked\.json$/);
+    await page.waitForFunction(() => /locked with your password/.test(document.querySelector("#backup-status").textContent));
+    assert.match(await page.textContent("#last-backup"), /Last backup saved/);
+    assert.equal(await page.isVisible("#backup-dialog"), false);
+    const text = await readFile(await file.path(), "utf8");
+    for (const i of before.items) assert.ok(!text.includes(i.name), i.name);
+
+    const other = await freshPage(PHONE);
+    await open(other.page, "settings");
+    const load = () => other.page.setInputFiles("#import-backup", { name: file.suggestedFilename(), mimeType: "application/json", buffer: Buffer.from(text) });
+    const opens = async (password) => {
+      await other.page.fill("#backup-form [name=password]", password);
+      await other.page.click("#backup-form button[type=submit]");
+    };
+    await load();
+    await other.page.waitForSelector("#backup-dialog[open]");
+    assert.match(await other.page.textContent("#backup-dialog"), /Open a locked backup.*-locked\.json.*was saved on /s);
+    await opens("beans rice corn pea");
+    await other.page.waitForFunction(() => /doesn't open this file/.test(document.querySelector("#backup-form .status").textContent));
+    await other.page.keyboard.press("Escape");
+    assert.equal(await other.page.locator("#confirm-restore").count(), 0);
+    await load();
+    await opens(BACKUP_PASSWORD);
+    await other.page.waitForSelector("#confirm-restore");
+    assert.equal(await other.page.isVisible("#backup-dialog"), false);
+    assert.match(await other.page.textContent("#backup-status"), new RegExp(`has ${SAMPLE} items.*Restoring replaces everything`));
+    assert.equal((await saved(other.page))?.items.length || 0, 0, "nothing is replaced before the second press");
+    await other.page.click("#confirm-restore");
+    const now = await saved(other.page);
+    for (const k of ["items", "transactions", "bags"]) assert.deepEqual(now[k], before[k], k);
+    assert.deepEqual([...problems, ...other.problems], []);
+    await context.close();
+    await other.context.close();
+  });
+
+  test("a backup's password can be made up for you, and leaving it out takes a second press", async () => {
+    const { page, context, problems } = await freshPage(PHONE);
+    await page.click("#gs-sample");
+    await open(page, "settings");
+    let files = 0;
+    page.on("download", () => files++);
+    await page.click("#export-backup");
+    assert.equal(await page.evaluate(() => document.activeElement.name), "password");
+    await page.click("#backup-suggest");
+    const field = page.locator("#backup-form [name=password]");
+    const made = await field.inputValue();
+    assert.match(made, /^([a-z2-9]{4}-){4}[a-z2-9]{4}$/);
+    assert.equal(await field.getAttribute("type"), "text", "it can be read, to write it down");
+    await page.click("#backup-plain");
+    assert.match(await page.textContent("#backup-plain"), /anyone with the file can read it/);
+    assert.equal(files, 0);
+    const [file] = await Promise.all([page.waitForEvent("download"), page.click("#backup-form button[type=submit]")]);
+    assert.ok(!(await readFile(await file.path(), "utf8")).includes(made));
+    assert.deepEqual(problems, []);
+    await context.close();
+  });
+
+  test("sending a backup from a phone sends the locked file, even if the phone wants another press first", async () => {
+    const context = await browser.newContext(PHONE);
+    context.setDefaultTimeout(10000);
+    await context.addInitScript(() => {
+      window.sent = [];
+      let fussy = 1; // Safari forgets a press if the file takes too long to lock
+      navigator.canShare = () => true;
+      navigator.share = async ({ files }) => {
+        if (fussy-- > 0) throw new DOMException("no press", "NotAllowedError");
+        window.sent.push([files[0].name, await files[0].text()]);
+      };
+    });
+    const page = await context.newPage();
+    await page.goto(base);
+    await page.click("#gs-sample");
+    await open(page, "settings");
+    await page.click("#share-backup");
+    await page.fill("#backup-form [name=password]", BACKUP_PASSWORD);
+    await page.click("#backup-form button[type=submit]");
+    await page.click("#backup-send");
+    await page.waitForFunction(() => window.sent.length === 1);
+    const [[name, text]] = await page.evaluate(() => window.sent);
+    assert.match(name, /-locked\.json$/);
+    assert.equal(JSON.parse(text).locked, 1);
+    assert.ok(!text.includes("Rice"));
+    await page.waitForFunction(() => /Backup sent/.test(document.querySelector("#backup-status").textContent));
     await context.close();
   });
 

@@ -165,6 +165,25 @@
     }, 1000);
   }
 
+  let fields = 0;
+  /** A password box that can be shown, because long passwords are hard to type blind. */
+  function passwordField(label, isNew) {
+    const id = `pw-${++fields}`;
+    const input = el("input", { id, name: "password", type: "password", maxlength: "200", autocomplete: isNew ? "new-password" : "current-password", autocapitalize: "none", spellcheck: "false", required: true });
+    const show = el("button", {
+      type: "button",
+      text: "Show",
+      "aria-label": "Show password",
+      onclick: () => {
+        const hidden = input.type === "password";
+        input.type = hidden ? "text" : "password";
+        show.textContent = hidden ? "Hide" : "Show";
+        show.setAttribute("aria-label", hidden ? "Hide password" : "Show password");
+      },
+    });
+    return el("div", { class: "field" }, el("label", { for: id, text: label }), el("div", { class: "withbtn" }, input, show));
+  }
+
   // The only scripts that may be added once the page has opened. Browsers with
   // Trusted Types refuse any other, because of the policy in index.html.
   const LATER = ["vendor/zxing.min.js", "vendor/anthropic-sdk.min.js", "sw.js"].map((f) => new URL(f, here).href);
@@ -201,5 +220,5 @@
     dlg.showModal();
   }
 
-  root.PantryUI = { $, el, fill, svg, icon, fmtNum, plural, amount, fmtDate, flash, announce, showBanner, toast, clearToast, armed, download, openDialog, stepper, scriptUrl, loadScript };
+  root.PantryUI = { $, el, fill, svg, icon, fmtNum, plural, amount, fmtDate, flash, announce, showBanner, toast, clearToast, armed, download, openDialog, passwordField, stepper, scriptUrl, loadScript };
 })(window);

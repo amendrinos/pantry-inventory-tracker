@@ -331,7 +331,9 @@ describe("sharing in real browsers", { concurrency: 3 }, () => {
     assert.deepEqual([found.extractable, found.out], [false, "InvalidAccessError"]);
     for (const s of [PASSWORD, "refreshToken", '"priv"', "root", "secret"]) assert.ok(!found.text.includes(s), s);
     await go(ana.page, "settings");
-    const [file] = await Promise.all([ana.page.waitForEvent("download"), ana.page.click("#export-backup")]);
+    await ana.page.click("#export-backup");
+    await press(ana.page, "#backup-plain");
+    const [file] = await Promise.all([ana.page.waitForEvent("download"), press(ana.page, "#backup-plain")]);
     const backup = await readFile(await file.path(), "utf8");
     const { uid, space } = await ana.page.evaluate(() => JSON.parse(localStorage.getItem("pantry.team.v2")));
     for (const s of [uid, space, ana.email]) assert.ok(!backup.includes(s), s);

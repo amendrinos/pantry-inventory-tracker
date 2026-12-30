@@ -456,7 +456,7 @@
       <div class="box" id="backup-box">
         <h2>Backups</h2>
         <p class="alone">Everything is saved only in this browser on this device. A backup keeps it safe, and moves it to another device.</p>
-        <p class="together" hidden>Everyone on your team can open the shared copy with their own password, but nobody else can, so nobody could help if you all lost yours. A backup file covers that. It isn't locked, so store it somewhere private.</p>
+        <p class="together" hidden>Everyone on your team can open the shared copy with their own password, but nobody else can, so nobody could help if you all lost yours. A backup file covers that. Lock it with a password of its own, and keep that password written down somewhere safe.</p>
         <p class="hint" id="last-backup"></p>
         <div class="actions">
           <button id="export-backup" type="button" class="primary">Save a backup</button>
@@ -654,13 +654,14 @@
           <li><strong>It never asks who you serve.</strong> There is no field for a client's name or address. A visit can hold the size of the household, and the note box asks for no personal information.</li>
           <li><strong>On its own, the tracker sends nothing.</strong> Everything stays in this browser until you share it with a team, or connect Claude, which then gets your questions and what it looks up to answer them.</li>
           <li><strong>Shared data is locked first.</strong> Items, history, notes and people's names are encrypted on your device (AES-256-GCM) before they are sent. Google stores the locked copy. It doesn't have the key, and neither does the person who runs this site.</li>
+          <li><strong>A backup file can be locked too,</strong> with a password of its own. Whoever finds the file can't read it without that. You can also save one without a password, and then anyone can.</li>
         </ul>
 
         <h3>Your sign-in</h3>
         <ul>
           <li><strong>Your password never leaves your device.</strong> It is stretched 600,000 times (PBKDF2) and split in two. One half is a code Google checks. The other half unlocks your own key, and stays with you.</li>
           <li><strong>Passwords have to be worth something.</strong> At least 15 characters, and not on a list of leaked passwords, which attackers try first. That check sends 5 characters of a fingerprint, never the password.</li>
-          <li><strong>Two-step sign-in</strong> adds a code from an authenticator app. Once one coordinator turns it on, the pantry requires it from every coordinator who manages people.</li>
+          <li><strong>Coordinators need two steps.</strong> Without a code from their authenticator app as well as their password, Google refuses to let anyone start a pantry, let people in or remove them. Volunteers can turn it on too.</li>
           <li><strong>Sign-ins run out.</strong> After 30 days the inventory is hidden until you type your password again. A shared computer signs out and clears itself after 30 minutes without use.</li>
         </ul>
 
@@ -685,10 +686,11 @@
         <ul>
           <li><strong>Someone holding your unlocked phone</strong> sees what you see. Lock your screen. If you lose a phone, change your password from another device, and the lost one stops within an hour. To cut it off at once, ask a coordinator to remove you and let you in again.</li>
           <li><strong>Someone you let in.</strong> A volunteer can keep what they saw before you removed them, and can make wrong entries, though the history shows who made them. A coordinator can let in or remove anyone.</li>
-          <li><strong>Someone in a coordinator's email.</strong> They couldn't read the inventory, but could remove people or delete the shared copy. Two-step sign-in stops that, so turn it on, and keep a backup.</li>
+          <li><strong>Someone in a coordinator's email.</strong> Two-step sign-in keeps them out, unless they find the email that Google sent when it was set up, because the link in it turns it off again. Then they still couldn't read the inventory, but could remove people or delete the shared copy. Delete that email, and keep a backup.</li>
+          <li><strong>A lost authenticator app.</strong> Without its codes nobody can sign in to that account. Some apps keep a copy, and the key from when you set it up brings them back. Otherwise the person who runs this site can turn two-step sign-in off for you, once they're sure it's you.</li>
           <li><strong>A changed copy of this site.</strong> Whoever controls the site could publish a version that isn't safe. So the code and every change to it are public, and the site's files are compared with it every day.</li>
           <li><strong>What Google can see:</strong> email addresses, who manages whom, when each account made a change, how big it was and the internet address it came from.</li>
-          <li><strong>Losing every password.</strong> If everyone forgets theirs and no signed-in device is left, nobody can open the shared copy. A backup file covers that. It isn't locked, so keep it somewhere private.</li>
+          <li><strong>Losing every password.</strong> If everyone forgets theirs and no signed-in device is left, nobody can open the shared copy. A backup file covers that. Lock it with a different password, and keep that one written down somewhere safe.</li>
           <li><strong>What nobody has found yet.</strong> Claude, the AI that wrote this, also tested it by attacking it. No security professional has reviewed it.</li>
         </ul>
 
@@ -792,6 +794,12 @@
     <div id="prove-body"></div>
   </dialog>
 
+  <!-- BACKUP -->
+  <dialog id="backup-dialog" class="sheet" aria-labelledby="backup-title">
+    <div class="sheet-head"><h2 id="backup-title"></h2><button type="button" class="iconbtn" data-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+    <div id="backup-body"></div>
+  </dialog>
+
   <!-- SCANNER -->
   <dialog id="scan-dialog" class="sheet" aria-labelledby="scan-title">
     <div class="sheet-head"><h2 id="scan-title">Scan a barcode</h2><button type="button" class="iconbtn" data-close aria-label="Close scanner"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
@@ -824,6 +832,7 @@
   <script src="team.js?v=4.0.1"></script>
   <script src="ui.js?v=4.0.1"></script>
   <script src="hold-screen.js?v=4.0.1"></script>
+  <script src="backup-screen.js?v=4.0.1"></script>
   <script src="charts.js?v=4.0.1"></script>
   <script src="scan.js?v=4.0.1"></script>
   <script src="log-screen.js?v=4.0.1"></script>

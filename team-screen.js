@@ -10,7 +10,7 @@
   const Setup = root.PantrySetup;
   const { MIN_PASSWORD } = root.PantryAuth;
   const { IDLE_MS } = root.PantryTeam;
-  const { $, el, fill, svg, icon, fmtNum, plural, flash, toast, armed, announce, showBanner, openDialog } = root.PantryUI;
+  const { $, el, fill, svg, icon, fmtNum, plural, flash, toast, armed, announce, showBanner, openDialog, passwordField } = root.PantryUI;
   const MINUTE = 60000;
 
   let ctx;
@@ -78,19 +78,6 @@
     return form;
   }
 
-  let fields = 0;
-  /** A password box that can be shown, because long passwords are hard to type blind. */
-  function passwordField(label, isNew) {
-    const id = `pw-${++fields}`;
-    const input = el("input", { id, name: "password", type: "password", maxlength: "200", autocomplete: isNew ? "new-password" : "current-password", autocapitalize: "none", spellcheck: "false", required: true });
-    const show = button("Show", () => {
-      const hidden = input.type === "password";
-      input.type = hidden ? "text" : "password";
-      show.textContent = hidden ? "Hide" : "Show";
-      show.setAttribute("aria-label", hidden ? "Hide password" : "Show password");
-    }, { "aria-label": "Show password" });
-    return el("div", { class: "field" }, el("label", { for: id, text: label }), el("div", { class: "withbtn" }, input, show));
-  }
   const passwordHint = () => el("p", { class: "hint", text: `At least ${MIN_PASSWORD} characters. Four or more random words work well, or let your phone suggest one. It is checked against lists of leaked passwords, without being sent.` });
   const nameField = () => field("Your name", { name: "name", maxlength: "40", autocomplete: "name", required: true });
   const emailField = (value, props) => field("Email", { name: "email", type: "email", maxlength: "320", autocomplete: "username", inputmode: "email", value, required: true, ...props });

@@ -336,7 +336,7 @@
     data: () => state.data,
     idleFor: () => Date.now() - Math.max(lastTouch, lastTyped),
     visible: () => current === "team",
-    backup: () => exportBackup(),
+    backup: () => backups.save(),
   });
 
   // ---------- plan ----------
@@ -416,7 +416,7 @@
     const since = last ? real.filter((t) => t.recordedAt > settings.lastBackupAt).length : real.length;
     const days = last ? Math.floor((now() - last) / 86400000) : Infinity;
     if (keepsBackups && since >= 10 && days >= 7) {
-      out.push(nudge(last ? `Your last backup was ${plural(days, "day")} ago.` : "Your inventory isn't backed up yet.", el("button", { type: "button", text: "Save a backup", onclick: exportBackup })));
+      out.push(nudge(last ? `Your last backup was ${plural(days, "day")} ago.` : "Your inventory isn't backed up yet.", el("button", { type: "button", text: "Save a backup", onclick: backups.save })));
     }
     $("#nudges").replaceChildren(...out.slice(0, 3));
   }
@@ -1096,69 +1096,26 @@
     toast("Settings saved.");
   });
 
-  /** What goes in a backup: people's names rather than account ids, and never the team's key. */
-  const backupData = () => ({ ...state.data, transactions: team.named(state.data.transactions) });
-  const backupName = () => `pantry-backup-${todayStr()}.json`;
-  const backupDone = (text) => {
-    commit((d) => (d.settings = { ...d.settings, lastBackupAt: now().toISOString() }));
-    fillSettings();
-    flash($("#backup-status"), text);
-    toast(text);
-  };
-  function exportBackup() {
-    download(backupName(), S.makeBackup(backupData(), now()), "application/json");
-    backupDone("Backup saved to your downloads. Keep a copy somewhere safe, like a shared drive.");
-  }
-  $("#export-backup").addEventListener("click", exportBackup);
-  // Phones can hand the file straight to Messages, Mail, AirDrop or Files.
-  const backupFile = () => new File([S.makeBackup(backupData(), now())], backupName(), { type: "application/json" });
-  try {
-    $("#share-backup").hidden = !(navigator.canShare && navigator.canShare({ files: [backupFile()] }));
-  } catch {
-    // no file sharing here; the download button does the job
-  }
-  $("#share-backup").addEventListener("click", async () => {
-    try {
-      await navigator.share({ files: [backupFile()], title: "Pantry inventory backup" });
-      backupDone("Backup sent.");
-    } catch (e) {
-      if (e.name !== "AbortError") toast("This browser couldn't share the file. Use Save a backup instead.", { tone: "error" });
-    }
-  });
-
-  $("#import-backup").addEventListener("change", async (ev) => {
-    const file = ev.target.files[0];
-    ev.target.value = "";
-    if (!file) return;
-    const status = $("#backup-status");
-    if (file.size > S.MAX_BACKUP_BYTES) return flash(status, "That file is too large to be a backup from this app.", "error");
-    const r = S.readBackup(await file.text());
-    if (r.error) return flash(status, r.error, "error");
-    if (team.on() && team.who().role !== "lead") return flash(status, "Restoring would replace the inventory for your whole team, so only a coordinator can do it.", "error");
-    // Restoring replaces everything, so it takes a second, explicit click.
-    flash(
-      status,
-      `"${file.name}" has ${plural(r.data.items.length, "item")} and ${plural(r.data.transactions.length, "history entry", "history entries")}. Restoring replaces everything ${team.on() ? "for your whole team" : "in this browser"}.`
-    );
-    $("#confirm-restore")?.remove();
-    setTimeout(() => $("#confirm-restore")?.remove(), 120000);
-    status.append(
-      " ",
-      el("button", {
-        type: "button",
-        class: "primary small",
-        id: "confirm-restore",
-        text: "Replace my data",
-        onclick: () => {
-          if (!team.on()) state.readOnly = false; // a backup is the way out of unreadable data
-          if (!keep(team.on() ? team.record(r.data) : { data: r.data, shared: null })) return;
-          fillSettings();
-          log.reset();
-          render();
-          flash(status, `Restored ${plural(r.data.items.length, "item")}.${r.warnings.length ? " " + r.warnings.join("; ") : ""}`);
-        },
-      })
-    );
+  const backups = window.PantryBackupScreen.create({
+    now,
+    todayStr,
+    home: window.PantryTeamConfig.home,
+    // People's names rather than account ids, and never the team's key.
+    data: () => ({ ...state.data, transactions: team.named(state.data.transactions) }),
+    made() {
+      commit((d) => (d.settings = { ...d.settings, lastBackupAt: now().toISOString() }));
+      fillSettings();
+    },
+    refuse: () => (team.on() && team.who().role !== "lead" ? "Restoring would replace the inventory for your whole team, so only a coordinator can do it." : ""),
+    everyone: () => team.on(),
+    restore(data) {
+      if (!team.on()) state.readOnly = false; // a backup is the way out of unreadable data
+      if (!keep(team.on() ? team.record(data) : { data, shared: null })) return false;
+      fillSettings();
+      log.reset();
+      render();
+      return true;
+    },
   });
 
   $("#export-csv").addEventListener("click", () => download(`pantry-items-${todayStr()}.csv`, L.toCSV(state.data.items), "text/csv"));
@@ -1343,7 +1300,7 @@
   if (moved) {
     $("#moved").hidden = false;
     $("#moved-link").href = newAddress;
-    $("#moved-backup").addEventListener("click", () => exportBackup());
+    $("#moved-backup").addEventListener("click", backups.save);
   }
 
   // Works without a connection after the first visit (needs https or localhost).
