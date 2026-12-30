@@ -7,8 +7,9 @@
   const P = root.PantryPlan;
   const N = root.PantryNutrition;
   const C = root.PantryCharts;
+  const L = root.PantryLogic;
   const H = root.PantryHomeScreen;
-  const { $, el, fill, icon, fmtNum, plural, toast } = root.PantryUI;
+  const { $, el, fill, icon, fmtNum, plural, amount, toast } = root.PantryUI;
 
   const pct = (v) => `${Math.round(v * 100)}%`;
   const rankBadge = (item) => {
@@ -43,10 +44,10 @@
                 "tr",
                 null,
                 el("th", { scope: "row" }, el("button", { type: "button", class: "namelink", text: r.item.name, onclick: () => ctx.openItem(r.item.id) }), r.keeps !== null ? el("small", { text: `Keeps about ${plural(r.keeps, "day")}, so ask often` }) : null),
-                el("td", { "data-label": "On hand" }, `${fmtNum(r.usable)} ${r.item.unit}`),
+                el("td", { "data-label": "On hand" }, amount(r.usable, r.item.unit)),
                 el("td", { "data-label": "Goes out" }, r.basis === "use" ? [`${fmtNum(Math.round(r.forecast.perWeek * 10) / 10)} a week`] : "Not enough history"),
                 el("td", { class: "lasts", "data-label": "Lasts" }, r.basis === "use" ? [bar(r), r.usable <= 0 ? "Out" : r.days < 1 ? "Under a day" : plural(Math.floor(r.days), "day")] : "–"),
-                el("td", { class: "ask", "data-label": "Ask for" }, el("b", { text: fmtNum(r.order) }), ` ${r.item.unit}`)
+                el("td", { class: "ask", "data-label": "Ask for" }, el("b", { text: fmtNum(r.order) }), ` ${L.unitFor(r.order, r.item.unit)}`)
               )
             )
           : el("tr", null, el("td", { colspan: "5", class: "hint", text: plan.rows.length ? "Nothing. What's on the shelf covers the weeks you chose." : "Add items and count them first." }))
@@ -55,7 +56,7 @@
       more.hidden = rows.length <= 8;
       more.textContent = showAll ? "Show fewer" : `Show all ${rows.length}`;
       const lbs = rows.reduce((n, r) => n + r.orderLbs, 0);
-      $("#order-say").textContent = rows.length ? `${plural(rows.length, "item")}, ${fmtNum(Math.round(lbs))} lbs in all. Amounts cover ${plural(plan.weeks, "week")} of use plus a margin for busy weeks, and leave out food that will date first.` : "";
+      $("#order-say").textContent = rows.length ? `${plural(rows.length, "item")}, ${amount(Math.round(lbs), "lbs")} in all. Amounts cover ${plural(plan.weeks, "week")} of use plus a margin for busy weeks, and leave out food that will date first.` : "";
       $("#order-actions").hidden = !rows.length;
     }
     $("#order-more").addEventListener("click", () => {
@@ -63,7 +64,7 @@
       renderOrder(ctx.plan());
     });
     $("#order-copy").addEventListener("click", async () => {
-      const text = ctx.plan().order.map((r) => `${r.item.name}: ${fmtNum(r.order)} ${r.item.unit}`).join("\n");
+      const text = ctx.plan().order.map((r) => `${r.item.name}: ${amount(r.order, r.item.unit)}`).join("\n");
       try {
         await navigator.clipboard.writeText(text);
         toast("List copied. Paste it into an email or your food bank's order form.");
@@ -108,9 +109,9 @@
       const summary = !bags.versions.length
         ? "Nothing on the shelves fits a bag yet."
         : [
-            `About ${fmtNum(Math.round(bags.lbsEach))} lbs in each bag.`,
+            `About ${amount(Math.round(bags.lbsEach), "lbs")} in each bag.`,
             bags.atRisk ? `${fmtNum(bags.saved)} of the items in them would otherwise pass their date.` : "",
-            bags.filled < n ? `There's food for only ${fmtNum(bags.filled)} of ${fmtNum(n)} bags.` : "",
+            bags.filled < n ? `There's food for only ${fmtNum(bags.filled)} of ${plural(n, "bag")}.` : "",
           ].filter(Boolean).join(" ");
       $("#bag-say").textContent = summary;
       const ranked = bags.ranks.often + bags.ranks.sometimes + bags.ranks.rarely;
@@ -167,13 +168,13 @@
     function renderWaste(plan) {
       const rows = plan.rows.filter((r) => r.risk.length).flatMap((r) => r.risk.map((l) => ({ r, l }))).sort((a, b) => a.l.days - b.l.days);
       $("#waste-say").textContent = rows.length
-        ? `At the rate food goes out now, about ${fmtNum(Math.round(plan.atRisk.units))} items${plan.atRisk.meals ? ` (${fmtNum(Math.round(plan.atRisk.lbs))} lbs, around ${fmtNum(plan.atRisk.meals)} meals)` : ""} will still be here when their date comes.`
+        ? `At the rate food goes out now, about ${plural(Math.round(plan.atRisk.units), "item")}${plan.atRisk.meals ? ` (${amount(Math.round(plan.atRisk.lbs), "lbs")}, around ${plural(plan.atRisk.meals, "meal")})` : ""} will still be here when ${Math.round(plan.atRisk.units) === 1 ? "its" : "their"} date comes.`
         : plan.learning ? "This fills in after three weeks of hand-outs." : "At the rate food goes out now, everything will be used in time.";
       $("#waste-detail").hidden = !rows.length;
       fill($("#waste-chart"), rows.length ? H.wasteChart(plan) : null);
       fill(
         $("#waste-body"),
-        rows.map(({ r, l }) => el("tr", null, el("th", { scope: "row" }, el("button", { type: "button", class: "namelink", text: r.item.name, onclick: () => ctx.openItem(r.item.id) })), el("td", { text: H.shortDate(l.expires) }), el("td", null, el("b", { text: fmtNum(Math.max(1, Math.round(l.left))) }), ` of ${fmtNum(l.quantity)} ${r.item.unit}`)))
+        rows.map(({ r, l }) => el("tr", null, el("th", { scope: "row" }, el("button", { type: "button", class: "namelink", text: r.item.name, onclick: () => ctx.openItem(r.item.id) })), el("td", { text: H.shortDate(l.expires) }), el("td", null, el("b", { text: fmtNum(Math.max(1, Math.round(l.left))) }), ` of ${amount(l.quantity, r.item.unit)}`)))
       );
     }
 

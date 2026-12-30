@@ -36,6 +36,7 @@ test("receive accepts a weighed total that overrides lbsPerUnit", () => {
 test("discard can't remove more than on hand, and records a reason", () => {
   const bad = G.recordMovement(items(), { type: "discard", itemId: "tuna", quantity: 6 }, NOW);
   assert.match(bad.errors[0], /only 5 cans on hand/);
+  assert.match(G.recordMovement([{ id: "one", name: "Corn", unit: "cans", quantity: 1 }], { type: "discard", itemId: "one", quantity: 2 }, NOW).errors[0], /only 1 can on hand/);
   const ok = G.recordMovement(items(), { type: "discard", itemId: "formula", quantity: 3, reason: "Past use-by date" }, NOW);
   assert.deepEqual(ok.errors, []);
   assert.equal(ok.items.find((i) => i.id === "formula").quantity, 0);
@@ -152,6 +153,10 @@ test("buildActivityReport totals a date range", () => {
   assert.equal(all.discarded.byReason[0].key, "Past use-by date");
   assert.deepEqual(all.adjustments, { count: 1, net: -1 });
   assert.deepEqual(all.weekly.map((w) => [w.week, w.visits]), [["2027-01-04", 2]]);
+
+  const soap = { ...txs.find((t) => t.type === "distribute"), itemId: "soap", category: "Hygiene & household", delta: -4, lbs: 6 };
+  const mixed = G.buildActivityReport([...txs, soap]).distributed;
+  assert.deepEqual([mixed.lbs, mixed.foodLbs], [12.63, 6.63], "nobody eats soap, so it can't count as meals");
 
   const range = G.buildActivityReport(txs, { from: "2027-01-04", to: "2027-01-08" });
   assert.equal(range.received.quantity, 8);

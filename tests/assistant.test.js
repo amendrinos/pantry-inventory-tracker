@@ -78,6 +78,26 @@ test("the tools give the same numbers as the screens", () => {
   assert.equal(found.days_left, Math.floor(r.days));
 });
 
+test("Claude is told which food is on hold, that only people can decide about it, and that a visit isn't a household", () => {
+  const data = { ...sample(NOW), settings: normalizeSettings({}) };
+  const i = data.items.findIndex((x) => L.lotsOf(x).length > 1 && x.dateType !== "use-by");
+  const before = data.items[i];
+  const [lot] = L.lotsOf(before);
+  data.items[i] = L.withHolds(before, [{ expires: lot.expires, why: "Recalled", note: "SECRET-NOTE", since: "2026-12-27" }]);
+  freeze(data);
+  const plan = P.build(data, NOW);
+  const ctx = { data: () => data, plan: () => plan, now: () => NOW };
+  const { found, items } = tool("look_up_items", ctx).run({ words: "", filter: "on_hold" });
+  assert.equal(found, 1);
+  assert.deepEqual(items[0].on_hold, [{ quantity: lot.quantity, best_by: lot.expires, why: "Recalled", since: "2026-12-27" }]);
+  assert.equal(items[0].usable, before.quantity - lot.quantity);
+  assert.doesNotMatch(JSON.stringify(items), /SECRET/);
+  assert.match(A.system(ctx), /on hold must not be handed out/);
+  const report = tool("activity_report", ctx).run({ from: "2026-12-01", to: "2026-12-28" });
+  assert.ok(report.visits > 0);
+  assert.equal("households" in report, false);
+});
+
 test("input a model could get wrong is refused with a reason, not guessed at", () => {
   const ctx = pantry();
   assert.throws(() => tool("item_history", ctx).run({ item_id: "nope" }), /look_up_items/);

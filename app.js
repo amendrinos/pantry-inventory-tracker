@@ -24,7 +24,7 @@
   const P = window.PantryPlan;
   const N = window.PantryNutrition;
   const C = window.PantryCharts;
-  const { $, el, fill, icon, fmtNum, plural, fmtDate, flash, showBanner, toast, clearToast, armed, download, openDialog, scriptUrl } = window.PantryUI;
+  const { $, el, fill, icon, fmtNum, plural, amount, fmtDate, flash, showBanner, toast, clearToast, armed, download, openDialog, scriptUrl } = window.PantryUI;
 
   // ---------- storage ----------
   function memoryBackend() {
@@ -228,8 +228,9 @@
 
   // ---------- shared pieces ----------
   const itemById = (id) => state.data.items.find((i) => i.id === id);
-  const fmtQty = (item) => `${fmtNum(item.quantity)} ${item.unit}`;
+  const fmtQty = (item) => amount(item.quantity, item.unit);
   const STATUS_LABEL = {
+    hold: "On hold",
     expired: "Past use-by",
     "past-best-by": "Past best-by",
     soon: "Use first",
@@ -245,7 +246,7 @@
   }
   /** Every reason an item needs attention, dates first. */
   function badges(item) {
-    const order = ["expired", "past-best-by", "soon", "watch"];
+    const order = ["hold", "expired", "past-best-by", "soon", "watch"];
     const dates = new Set(L.lotsOf(item).map((l) => L.lotStatus(item, l, now(), state.data.settings)));
     const stock = L.stockStatus(item, state.data.settings);
     return [...order.filter((s) => dates.has(s)), ...(STATUS_LABEL[stock] ? [stock] : [])].map(badge);
@@ -349,9 +350,10 @@
 
   // ---------- home ----------
   function throwOutLot(item, lot) {
+    const hold = L.holdOf(item, lot.expires);
     const r = G.recordBatch(
       state.data.items,
-      { type: "discard", lines: [{ itemId: item.id, quantity: lot.quantity, expires: lot.expires }], reason: "Past use-by date" },
+      { type: "discard", lines: [{ itemId: item.id, quantity: lot.quantity, expires: lot.expires }], reason: hold ? G.discardReason(hold) : "Past use-by date" },
       now()
     );
     if (r.errors.length) return toast(r.errors.join("; "), { tone: "error" });
@@ -360,7 +362,7 @@
         d.items = r.items;
         d.transactions = [...d.transactions, ...r.transactions];
       },
-      `Threw out ${fmtNum(lot.quantity)} ${item.unit} of ${item.name}.`
+      `Threw out ${amount(lot.quantity, item.unit)} of ${item.name}.`
     );
   }
 
@@ -421,6 +423,8 @@
     distribute: { title: "Handed out", icon: "out", cls: "m-handout" },
     discard: { title: "Thrown out", icon: "toss", cls: "m-discard" },
     adjust: { title: "Count corrected", icon: "count", cls: "m-count" },
+    hold: { title: "Put on hold", icon: "stop", cls: "m-discard" },
+    release: { title: "Taken off hold", icon: "check", cls: "m-receive" },
   };
 
   // Changes to the stock that have no entry, in a team's history.
@@ -429,8 +433,9 @@
     change: { title: "Stock changed", icon: "info", cls: "m-discard" },
     add: { title: "Item added", icon: "plus", cls: "m-receive" },
     remove: { title: "Item removed", icon: "toss", cls: "m-discard" },
+    release: { title: "Taken off hold", icon: "check", cls: "m-discard" },
   };
-  const signed = (n, unit) => `${n > 0 ? "+" : "−"}${fmtNum(Math.abs(n))} ${unit}`.trim();
+  const signed = (n, unit) => `${n > 0 ? "+" : "−"}${amount(Math.abs(n), unit)}`.trim();
   const dayOf = (ms) => fmtDate(todayStr(new Date(ms)));
   /** What only a team's history has besides its entries is in there too: see activity() in ledger.js. */
   const activity = (filter) => G.activity(state.data.transactions, team.trail(), filter);
@@ -457,9 +462,16 @@
     const t = ev.entries[0];
     const kind = EVENT[ev.type];
     const one = ev.entries.length === 1;
-    const amount = (x) => signed(x.delta, x.unit) + (x.to === undefined ? "" : ` (${fmtNum(x.to)} counted)`);
-    const what = one ? `${t.itemName}, ${amount(t)}` : `${plural(ev.entries.length, "item")}${ev.type === "adjust" ? "" : `, ${fmtNum(Math.abs(ev.quantity))} in all`}`;
-    const lines = ev.entries.map((x) => `${x.itemName}: ${amount(x)}`);
+    const moved = (x) =>
+      G.isHold(x)
+        ? `${amount(x.held, x.unit)}, ${x.lots[0].expires ? `dated ${fmtDate(x.lots[0].expires)}` : "without a date"}`
+        : signed(x.delta, x.unit) + (x.to === undefined ? "" : ` (${fmtNum(x.to)} counted)`);
+    const what = one
+      ? `${t.itemName}, ${moved(t)}`
+      : G.isHold(t)
+        ? `${t.itemName}, ${plural(ev.entries.length, "date")}`
+        : `${plural(ev.entries.length, "item")}${ev.type === "adjust" ? "" : `, ${fmtNum(Math.abs(ev.quantity))} in all`}`;
+    const lines = ev.entries.map((x) => `${x.itemName}: ${moved(x)}`);
     const name = team.nameOf(t.by);
     if (undone) {
       const by = team.nameOf(undone.by);
@@ -469,10 +481,12 @@
     const why = {
       receive: t.source,
       discard: t.reason,
-      distribute: t.householdSize ? `household of ${t.householdSize}` : "household visit",
+      distribute: t.householdSize ? `household of ${t.householdSize}` : "visit",
       adjust: "",
+      hold: t.reason,
+      release: "",
     }[ev.type];
-    const undo = el("button", {
+    const undo = !G.isHold(t) && el("button", {
       type: "button",
       class: "small",
       text: "Undo",
@@ -487,16 +501,16 @@
       },
     });
     const by = name && (t.before ? `from before sharing, brought in by ${name}` : `by ${name}`);
-    return historyLine(kind, what, [fmtDate(date), why, ev.lbs ? `${fmtNum(ev.lbs)} lbs` : "", t.note, by, t.sent && `sent ${dayOf(t.sent)}`], lines, undo);
+    return historyLine(kind, what, [fmtDate(date), why, ev.lbs ? amount(ev.lbs, "lbs") : "", t.note, by, t.sent && `sent ${dayOf(t.sent)}`], lines, undo || null);
   }
 
   function otherRow(date, { by, sent, start, items }) {
     const kinds = [...new Set(items.map((i) => i.kind))];
     const kind = start ? { ...OTHER.add, title: "Brought in", icon: "in" } : kinds.length === 1 ? OTHER[kinds[0]] : { ...OTHER.change, title: "Several changes" };
-    const amount = (i) => ({ remove: "", change: signed(i.quantity, i.unit) })[i.kind] ?? `${fmtNum(i.quantity)} ${i.unit}`.trim();
-    const words = (i, more) => [more && OTHER[i.kind].title.toLowerCase(), amount(i)].filter(Boolean).join(", ");
+    const moved = (i) => ({ remove: "", release: "", change: signed(i.quantity, i.unit) })[i.kind] ?? amount(i.quantity, i.unit).trim();
+    const words = (i, more) => [more && OTHER[i.kind].title.toLowerCase(), moved(i)].filter(Boolean).join(", ");
     const lines = items.map((i) => [i.name, words(i, kinds.length > 1)].filter(Boolean).join(": "));
-    const what = items.length === 1 ? [items[0].name, amount(items[0])].filter(Boolean).join(", ") : plural(items.length, "item");
+    const what = items.length === 1 ? [items[0].name, moved(items[0])].filter(Boolean).join(", ") : plural(items.length, "item");
     const name = team.nameOf(by);
     return historyLine(kind, what, [fmtDate(date), start && "when sharing began", kinds.includes("change") && "without an entry", name && `by ${name}`, sent && `sent ${dayOf(sent)}`], lines);
   }
@@ -523,6 +537,7 @@
   // ---------- inventory ----------
   const FILTERS = [
     ["all", "All", () => true],
+    ["hold", "On hold", (i) => L.heldBack(i, now()).hold > 0],
     ["date", "Use first", (i) => L.lotsOf(i).some((l) => ["expired", "past-best-by", "soon"].includes(L.lotStatus(i, l, now(), state.data.settings)))],
     ["low", "Low or out", (i) => ["out", "low"].includes(L.stockStatus(i, state.data.settings))],
     ["stale", "Not counted in 30 days", (i) => !i.countedAt || L.daysUntil(i.countedAt, now()) < -30],
@@ -534,7 +549,7 @@
     const { items } = state.data;
     $("#inventory-empty").hidden = items.length > 0;
     $("#filters").replaceChildren(
-      ...FILTERS.map(([key, label, test]) =>
+      ...FILTERS.filter(([key, , test]) => key !== "hold" || filter === key || items.some(test)).map(([key, label, test]) =>
         el("button", {
           type: "button",
           class: "chip",
@@ -612,7 +627,7 @@
               })
             ),
             lasts.has(i.id) ? el("span", { class: `itemrow-lasts${lasts.get(i.id) <= 7 ? " stop" : lasts.get(i.id) <= 14 ? " warn" : ""}` }, "Lasts ", el("b", { text: lasts.get(i.id) < 1 ? "under a day" : lasts.get(i.id) < 21 ? plural(Math.floor(lasts.get(i.id)), "day") : plural(Math.floor(lasts.get(i.id) / 7), "week") })) : null,
-            el("span", { class: "itemrow-qty" }, el("b", { text: fmtNum(i.quantity) }), el("small", { text: i.unit })),
+            el("span", { class: "itemrow-qty" }, el("b", { text: fmtNum(i.quantity) }), el("small", { text: L.unitFor(i.quantity, i.unit) })),
             icon("chevron")
           )
         )
@@ -641,7 +656,7 @@
           "tbody",
           null,
           ...items.map((i) =>
-            el("tr", null, el("td", { text: i.location || "" }), el("td", { text: i.name }), el("td", { text: fmtQty(i) }), el("td", { text: L.lotsOf(i).filter((l) => l.expires).map((l) => `${fmtNum(l.quantity)} by ${fmtDate(l.expires)}`).join(", ") }), el("td", { class: "blank" }))
+            el("tr", null, el("td", { text: i.location || "" }), el("td", { text: i.name }), el("td", { text: fmtQty(i) }), el("td", { text: L.lotsOf(i).filter((l) => l.expires || L.holdOf(i, l.expires)).map((l) => `${fmtNum(l.quantity)} ${l.expires ? `by ${fmtDate(l.expires)}` : "without a date"}${L.holdOf(i, l.expires) ? " (on hold)" : ""}`).join(", ") }), el("td", { class: "blank" }))
           )
         )
       )
@@ -663,6 +678,7 @@
 
   function openItem(id) {
     if (!itemById(id)) return;
+    holds.stopEditing();
     openId = id;
     editing = null;
     renderItem();
@@ -694,19 +710,21 @@
     );
   }
 
+  const holds = window.PantryHoldScreen.create({ data: () => state.data, now, act, canEnd: () => !team.on() || team.who().role === "lead", redraw: () => renderItem() });
+
   function renderItem() {
     const item = itemById(openId);
-    if (editing || !openId) return;
+    if (editing || !openId || (item && holds.busy())) return;
     if (!item) return itemDialog.close();
     form.hidden = true;
     itemView.hidden = false;
     $("#item-title").textContent = item.name;
     const lots = L.lotsOf(item);
     const facts = [
-      ["Target", item.par ? `${fmtNum(item.par)} ${item.unit}` : "Not set"],
+      ["Target", item.par ? amount(item.par, item.unit) : "Not set"],
       ["Shelf or place", item.location || "Not set"],
       ["Category", item.category],
-      ["Weight", item.lbsPerUnit ? `${fmtNum(item.lbsPerUnit)} lbs each` : "Not set"],
+      ["Weight", item.lbsPerUnit ? `${amount(item.lbsPerUnit, "lbs")} each` : "Not set"],
       ["Last counted", item.countedAt ? fmtDate(item.countedAt) : "Never"],
       item.barcodes.length ? ["Barcodes", item.barcodes.join(", ")] : null,
       item.notes ? ["Notes", item.notes] : null,
@@ -717,15 +735,17 @@
     const to = (mode, text, iconName) => el("button", { type: "button", class: `m-${mode}`, onclick: () => goLogItem(mode, item) }, icon(iconName), text);
     fill(
       itemView,
-      el("p", { class: "onhand" }, el("b", { text: fmtNum(item.quantity) }), ` ${item.unit} on hand `, ...badges(item)),
+      el("p", { class: "onhand" }, el("b", { text: fmtNum(item.quantity) }), ` ${L.unitFor(item.quantity, item.unit)} on hand `, ...badges(item)),
       el(
         "ul",
         { class: "lotlist" },
         ...lots.map((l) => {
           const s = L.lotStatus(item, l, now(), state.data.settings);
-          return el("li", null, el("b", { text: fmtNum(l.quantity) }), l.expires ? ` ${dateWords(item, l.expires)}, ${relDays(L.daysUntil(l.expires, now()))}` : " with no date", s === "expired" ? el("button", { type: "button", class: "danger small", text: "Throw out", onclick: () => throwOutLot(item, l) }) : null);
-        })
+          return el("li", s === "hold" ? { class: "held" } : null, el("b", { text: fmtNum(l.quantity) }), l.expires ? ` ${dateWords(item, l.expires)}, ${relDays(L.daysUntil(l.expires, now()))}` : " with no date", s === "hold" ? badge(s) : null, ["expired", "hold"].includes(s) ? el("button", { type: "button", class: "danger small", text: "Throw out", onclick: () => throwOutLot(item, l) }) : null, ...(s === "hold" ? holds.about(item, l.expires, l.quantity) : []));
+        }),
+        ...holds.empty(item)
       ),
+      holds.box(item),
       el("div", { class: "itemactions" }, to("receive", "Food in", "in"), to("handout", "Hand out", "out"), to("count", "Count", "count"), to("discard", "Throw out", "toss")),
       row && row.forecast.weeks >= 3 ? movement(row) : null,
       rank ? el("div", { class: "ranked" }, window.PantryPlanScreen.rankBadge(item), el("span", { class: "meta", text: rank.why })) : null,
@@ -735,14 +755,15 @@
     );
   }
 
-  function lotRow(lot, focus) {
+  /** With `hold`, the date can't be changed, because a new date would take the food off hold. */
+  function lotRow(lot, { focus, hold } = {}) {
     const n = $("#lot-rows").children.length + 1;
     const row = el(
       "div",
       { class: "lotrow" },
       el("label", null, "How many", el("input", { type: "number", min: "0", step: "any", inputmode: "decimal", class: "lot-qty", value: lot.quantity === "" ? "" : String(lot.quantity) })),
-      el("label", null, "Date on package", el("input", { type: "date", class: "lot-date", value: lot.expires })),
-      n > 1 ? el("button", { type: "button", class: "iconbtn", "aria-label": `Remove date ${n}`, onclick: () => row.remove() }, icon("close")) : null
+      el("label", null, "Date on package", el("input", { type: "date", class: "lot-date", value: lot.expires, disabled: !!hold })),
+      hold ? badge("hold") : n > 1 ? el("button", { type: "button", class: "iconbtn", "aria-label": `Remove date ${n}`, onclick: () => row.remove() }, icon("close")) : null
     );
     $("#lot-rows").append(row);
     if (focus) $(".lot-qty", row).focus();
@@ -777,7 +798,7 @@
     showRank();
     $("#item-extra").open = false;
     $("#lot-rows").replaceChildren();
-    if (lots.length) lots.forEach((l) => lotRow(l));
+    if (lots.length) lots.forEach((l) => lotRow(l, { hold: L.holdOf(item, l.expires) }));
     else lotRow({ quantity: item ? 0 : "", expires: "" });
     openDialog(itemDialog);
     itemDialog.scrollTop = 0;
@@ -797,8 +818,9 @@
   form.addEventListener("input", showRank);
   form.addEventListener("change", showRank);
 
-  $("#add-lot").addEventListener("click", () => lotRow({ quantity: "", expires: "" }, true));
+  $("#add-lot").addEventListener("click", () => lotRow({ quantity: "", expires: "" }, { focus: true }));
   itemDialog.addEventListener("close", () => {
+    holds.stopEditing();
     openId = "";
     editing = null;
   });
@@ -875,7 +897,7 @@
     const kept = existing
       ? { quantity: existing.quantity, lots: existing.lots, expires: existing.expires, countedAt: existing.countedAt, uncounted: existing.uncounted }
       : { quantity: 0, lots: [], expires: "", countedAt: typed[0].quantity === "" ? "" : todayStr(), uncounted: typed[0].quantity === "" && !lots.length };
-    const base = { ...item, ...kept };
+    const base = L.withHolds({ ...item, ...kept }, existing?.holds);
     let items = existing ? state.data.items.map((i) => (i.id === base.id ? base : i)) : [...state.data.items, base];
     let tx = null;
     if (changed) {
@@ -992,7 +1014,7 @@
         el("strong", { text: n.category }),
         " ",
         el("span", { class: `badge ${n.priority === "high" ? "out" : "low"}`, text: n.priority === "high" ? "Urgent" : "Needed" }),
-        el("div", { class: "meta", text: n.items.map((i) => `${i.name}: ${fmtNum(i.short)} ${i.unit}${i.days === null ? ` (have ${fmtNum(i.have)}, target ${fmtNum(i.par)})` : i.days < 1 ? " (out)" : ` (${plural(i.days, "day")} left)`}`).join(" · ") }),
+        el("div", { class: "meta", text: n.items.map((i) => `${i.name}: ${amount(i.short, i.unit)}${i.days === null ? ` (have ${fmtNum(i.have)}, target ${fmtNum(i.par)})` : i.days < 1 ? " (out)" : ` (${plural(i.days, "day")} left)`}`).join(" · ") }),
       ],
       "Nothing is running short right now."
     );
@@ -1182,24 +1204,35 @@
         onclick: () => {
           let next = replace ? [] : [...state.data.items];
           const txs = [];
+          const refused = [];
           for (const imp of items) {
             const existing = state.data.items.find((i) => i.id === imp.id);
             const stock = existing || { quantity: 0, lots: [], expires: "", countedAt: "", barcodes: [] };
-            const base = { ...imp, quantity: stock.quantity, lots: stock.lots, expires: stock.expires, countedAt: stock.countedAt };
+            const base = L.withHolds({ ...imp, quantity: stock.quantity, lots: stock.lots, expires: stock.expires, countedAt: stock.countedAt }, stock.holds);
             if (!imp.barcodes.length) base.barcodes = stock.barcodes;
             if (stock.nutrition) base.nutrition = stock.nutrition; // spreadsheets don't carry label numbers
             next = next.some((i) => i.id === base.id) ? next.map((i) => (i.id === base.id ? base : i)) : [...next, base];
             const r = G.setLots(next, base.id, imp.lots, "Spreadsheet import", now());
-            if (r.errors.length) continue;
+            if (r.errors.length) {
+              refused.push(imp.name);
+              continue;
+            }
             next = r.items;
             if (r.transaction) txs.push(r.transaction);
+            // A file can put food on hold, but only a person can take it off.
+            for (const h of (imp.holds || []).filter((x) => !L.holdOf(base, x.expires))) {
+              const on = G.setHold(next, { itemId: base.id, dates: [h.expires], why: h.why, note: h.note }, now());
+              next = on.items;
+              txs.push(...on.transactions);
+            }
           }
+          const odd = refused.length ? ` The amounts of ${refused.join(", ")} stayed as they were, because the file moves food on hold to another date.` : "";
           const ok = act((d) => {
             d.items = next;
             d.transactions = [...d.transactions, ...txs];
             d.bags = S.normalizeBags(d.bags, next);
           }, `Imported ${plural(items.length, "item")}.`);
-          report.textContent = ok ? `Imported ${plural(items.length, "item")}.` + skipped : "Nothing was imported. See the message at the top of the page.";
+          report.textContent = ok ? `Imported ${plural(items.length, "item")}.` + odd + skipped : "Nothing was imported. See the message at the top of the page.";
         },
       })
     );

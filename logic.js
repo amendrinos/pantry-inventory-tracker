@@ -34,6 +34,9 @@
     "Other",
   ];
 
+  /** Whether an item, or an entry about one, is something to eat. Only food counts as meals. */
+  const isFood = (x) => x.category !== "Hygiene & household";
+
   // Column order for CSV import/export.
   const CSV_COLUMNS = [
     "id",
@@ -204,6 +207,9 @@
     return clean.length ? { ...rest, holds: clean } : before ? rest : item;
   }
 
+  /** Why food is on hold, as the start of a sentence: "Recalled, lot 4412", or "" when nothing was filled in. */
+  const holdReason = (hold) => [hold.why === "Other" ? "" : hold.why, (hold.note || "").replace(/[.\s]+$/, "")].filter(Boolean).join(", ");
+
   /** The hold on a package date ("" for food without one), or null. */
   function holdOf(item, expires) {
     return item.holds?.find((h) => h.expires === (expires || "")) || null;
@@ -238,6 +244,19 @@
   }
 
   // ---------- items ----------
+
+  // What pantries count in. A unit that isn't here is written the way it was typed.
+  const PLURALS = new Set(
+    ("bags bars blocks bottles boxes bricks bunches canisters cans cartons cases containers crates cups dozens gallons heads items jars jugs kits lbs loaves " +
+      "logs meals packages packets packs pairs pieces pouches pounds quarts rolls sacks servings sets sheets sleeves sticks trays tubes tubs units visits").split(" ")
+  );
+  /** The unit that goes with a number: "can" for 1, otherwise "cans". */
+  function unitFor(n, unit) {
+    const word = String(unit).match(/[a-z]+$/i)?.[0] || "";
+    if (n !== 1 || !PLURALS.has(word.toLowerCase())) return unit;
+    if (/loaves$/i.test(word)) return `${unit.slice(0, -3)}f`;
+    return unit.slice(0, /(x|ch)es$/i.test(word) ? -2 : -1);
+  }
 
   /**
    * One spelling per barcode. The same package can scan as a 12-digit UPC-A or
@@ -525,7 +544,7 @@
         .slice()
         .sort((a, b) => b.short - a.short)
         .slice(0, o.maxItemsPerCategory)
-        .map((i) => (o.amounts ? `${i.name} (about ${Math.ceil(i.short).toLocaleString()} ${i.unit})` : i.name))
+        .map((i) => (o.amounts ? `${i.name} (about ${Math.ceil(i.short).toLocaleString()} ${unitFor(Math.ceil(i.short), i.unit)})` : i.name))
         .join(", ");
       const flag = need.priority === "high" ? " (urgent)" : "";
       lines.push(`- ${need.category}${flag}: ${top}`);
@@ -559,7 +578,7 @@
       .map(
         (n) =>
           `- ${n.category} [${n.priority}]: ` +
-          n.items.map((i) => `${i.name} (have ${i.have}, target ${i.par} ${i.unit})`).join("; ")
+          n.items.map((i) => `${i.name} (have ${i.have}, target ${i.par} ${unitFor(i.par, i.unit)})`).join("; ")
       )
       .join("\n");
     return [
@@ -703,6 +722,7 @@
     MAX_HOLD_NOTE,
     withHolds,
     holdOf,
+    holdReason,
     canHandOut,
     heldBack,
     whyFewer,
@@ -713,6 +733,8 @@
     cleanBarcode,
     cleanBarcodes,
     itemKey,
+    unitFor,
+    isFood,
     toNumber,
     makeId,
     csvEscape,

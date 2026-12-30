@@ -135,7 +135,7 @@
       const allow = only == null ? null : (l) => l.expires === only;
       const available = allow ? round2(lots.filter(allow).reduce((n, l) => n + l.quantity, 0)) : item.quantity;
       if (qty > available) {
-        return { items, transaction: null, errors: [`only ${available} ${item.unit} on hand${only ? ` dated ${only}` : ""}`] };
+        return { items, transaction: null, errors: [`only ${available} ${L.unitFor(available, item.unit)} on hand${only ? ` dated ${only}` : ""}`] };
       }
       const r = L.takeFromLots(lots, qty, allow); // earliest date first
       next = r.rest;
@@ -197,7 +197,10 @@
         updated = updated.map((i) => (i.id === item.id ? { ...i, countedAt: date, uncounted: false } : i));
         continue;
       }
-      const r = recordMovement(updated, { ...line, type: input.type, source: input.source, reason: input.reason, note: input.note, date, groupId }, now);
+      // Food on hold goes out for the reason it was on hold, whatever was picked for the rest.
+      const hold = input.type === "discard" && line.expires != null ? L.holdOf(item, line.expires) : null;
+      const reason = hold && hold.why !== "Other" ? discardReason(hold) : input.reason;
+      const r = recordMovement(updated, { ...line, type: input.type, source: input.source, reason, note: input.note, date, groupId }, now);
       if (r.errors.length) errors.push(...r.errors.map((e) => `${item.name}: ${e}`));
       else {
         updated = r.items;
@@ -246,6 +249,33 @@
   const setHold = (items, input, now) => changeHolds(items, input, now, "hold");
   /** Take package dates off hold. input: { itemId, dates, note? } */
   const endHold = (items, input, now) => changeHolds(items, input, now, "release");
+
+  /** Why food that was on hold is thrown out, in the words the reports use. */
+  const discardReason = (hold) => ({ Recalled: "Recalled", "May be spoiled or damaged": "Spoiled or damaged" })[hold.why] || "Other";
+
+  /**
+   * For a recall: when food with these package dates came in and went out, so a pantry can judge whether to warn people.
+   * `unknown` is how many of the item were handed out by entries that don't say which date they took.
+   */
+  function traceDates(transactions, itemId, dates) {
+    const start = () => ({ quantity: 0, from: "", to: "" });
+    const out = { in: { ...start(), sources: [] }, out: { ...start(), visits: 0 }, unknown: 0 };
+    const visits = new Set();
+    for (const t of transactions) {
+      const side = t.itemId === itemId && { receive: out.in, distribute: out.out }[t.type];
+      if (!side) continue;
+      if (!t.lots.length && side === out.out) out.unknown = round2(out.unknown - t.delta);
+      const lots = t.lots.filter((l) => dates.includes(l.expires));
+      if (!lots.length) continue;
+      side.quantity = round2(lots.reduce((n, l) => n + Math.abs(l.delta), side.quantity));
+      if (!side.from || t.date < side.from) side.from = t.date;
+      if (t.date > side.to) side.to = t.date;
+      if (side === out.out) visits.add(t.visitId || t.id);
+      else if (!side.sources.includes(t.source)) side.sources.push(t.source);
+    }
+    out.out.visits = visits.size;
+    return out;
+  }
 
   function changeHolds(items, input, now, type) {
     const fail = (error) => ({ items, transactions: [], errors: [error] });
@@ -309,7 +339,7 @@
       const { hold, expired } = L.heldBack(item, when);
       const why = [hold ? "on hold" : "", expired ? "past its use-by date" : ""].filter(Boolean).join(" or ");
       if (why && usable === 0) errors.push(`${item.name} is ${why} and can't be handed out`);
-      else if (qty > usable) errors.push(why ? `${item.name}: only ${usable} ${item.unit} can be handed out. ${L.whyFewer(item, when)}` : `${item.name}: only ${usable} ${item.unit} on hand`);
+      else if (qty > usable) errors.push(why ? `${item.name}: only ${usable} ${L.unitFor(usable, item.unit)} can be handed out. ${L.whyFewer(item, when)}` : `${item.name}: only ${usable} ${L.unitFor(usable, item.unit)} on hand`);
     }
     if (errors.length) return { items, transactions: [], errors };
 
@@ -367,7 +397,7 @@
 
   /**
    * Totals for a date range (inclusive, YYYY-MM-DD strings, either optional).
-   * Households = number of visits; people = sum of household sizes given.
+   * A visit is one hand-out, so a household that comes twice counts twice. People = sum of household sizes given.
    */
   function buildActivityReport(transactions, range) {
     const { from, to } = range || {};
@@ -375,7 +405,7 @@
       from: from || "",
       to: to || "",
       received: { quantity: 0, lbs: 0, bySource: new Map(), byCategory: new Map() },
-      distributed: { quantity: 0, lbs: 0, byCategory: new Map(), visits: 0, people: 0, visitsWithSize: 0 },
+      distributed: { quantity: 0, lbs: 0, foodLbs: 0, byCategory: new Map(), visits: 0, people: 0, visitsWithSize: 0 },
       discarded: { quantity: 0, lbs: 0, byReason: new Map(), byCategory: new Map() },
       adjustments: { count: 0, net: 0 },
       weekly: new Map(),
@@ -394,6 +424,7 @@
       } else if (t.type === "distribute") {
         out.distributed.quantity = round2(out.distributed.quantity + qty);
         out.distributed.lbs = round2(out.distributed.lbs + t.lbs);
+        if (L.isFood(t)) out.distributed.foodLbs = round2(out.distributed.foodLbs + t.lbs); // what meals are worked out from
         addTo(out.distributed.byCategory, t.category, qty, t.lbs);
         if (t.visitId && !visits.has(t.visitId)) visits.set(t.visitId, t.householdSize || 0);
         const w = weekStart(t.date);
@@ -567,7 +598,7 @@
       const item = updated.find((i) => i.id === t.itemId);
       if (!item) continue; // the item was removed since; only the history entry goes
       const next = reverseEntry(item, t);
-      if (!next) return { items, transactions, errors: [`can't undo: only ${item.quantity} ${item.unit} of ${item.name} left`] };
+      if (!next) return { items, transactions, errors: [`can't undo: only ${item.quantity} ${L.unitFor(item.quantity, item.unit)} of ${item.name} left`] };
       updated = updated.map((i) => (i.id === item.id ? next : i));
     }
     const gone = new Set(txs);
@@ -588,7 +619,7 @@
   function undoTransaction(items, transactions, txId) {
     const t = transactions.find((x) => x.id === txId);
     if (!t) return { items, transactions, errors: ["entry not found"] };
-    if (isHold(t)) return { items, transactions, errors: ["a hold isn't undone in the history. Open the item to put it back or on hold"] };
+    if (isHold(t)) return { items, transactions, errors: ["a hold can't be undone here. Open the item to change it"] };
     if (t.type === "distribute" && t.visitId) return undoVisit(items, transactions, t.visitId);
     const txs = t.groupId ? transactions.filter((x) => x.groupId === t.groupId && x.type === t.type) : [t];
     return undoEntries(items, transactions, txs);
@@ -618,7 +649,7 @@
    * those two: see trail() in sync.js. type: a kind of entry, or "other" for only what isn't in the history itself.
    */
   function activity(transactions, trail, { type, itemId } = {}) {
-    const fits = (t) => (!type || type === "other" || t.type === type) && (!itemId || t.itemId === itemId);
+    const fits = (t) => (!type || type === "other" || t.type === type || (type === "hold" && isHold(t))) && (!itemId || t.itemId === itemId);
     const on = (at) => ({ date: todayStr(new Date(at)), recordedAt: new Date(at).toISOString() });
     const rows = type === "other" ? [] : groupHistory(transactions.filter(fits)).map((event) => ({ date: event.date, recordedAt: event.recordedAt, event }));
     const together = new Map(); // entries undone in one go
@@ -649,6 +680,8 @@
     isHold,
     setHold,
     endHold,
+    discardReason,
+    traceDates,
     recordMovement,
     recordVisit,
     pickList,

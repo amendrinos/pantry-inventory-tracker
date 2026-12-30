@@ -106,7 +106,7 @@ test("entries about holds don't count as food moved, and can't be undone from th
   assert.equal(r.received.quantity + r.distributed.quantity + r.discarded.quantity + r.adjustments.count, 0);
   assert.equal(r.transactionCount, 0);
   const u = G.undoTransaction(items, transactions, transactions[0].id);
-  assert.match(u.errors[0], /put it back/);
+  assert.match(u.errors[0], /Open the item/);
   assert.equal(u.items, items);
   for (const bad of [{ delta: 3 }, { held: -1 }, { held: "x" }, { lots: [] }, { lots: [{ expires: "soon", delta: 0 }] }]) assert.equal(G.normalizeTransaction({ ...transactions[0], ...bad }), null, JSON.stringify(bad));
   assert.equal(G.normalizeTransaction({ ...transactions[0], type: "distribute" }), null, "a hand-out of nothing is still refused");
@@ -223,4 +223,60 @@ test("weeks in which an item was on hold don't look like weeks without demand", 
   assert.ok(holds);
   const after = F.weeklyDemand(free, F.indexHistory([came, on, t("release", 1, 0, { held: 60 }), ...sold], NOW));
   assert.deepEqual(after.slice(-3, -1), [null, null]);
+});
+
+test("a recall can be traced back: when food with that date came in, and when it went out", () => {
+  const MAR = "2027-03-01";
+  const days = (n) => new Date(2027, 0, 10 - n, 12, 0, 0);
+  let items = [make({ quantity: 0 })];
+  const transactions = [];
+  const log = (r) => {
+    assert.deepEqual(r.errors, []);
+    items = r.items;
+    transactions.push(...(r.transactions || [r.transaction]));
+  };
+  log(G.recordBatch(items, { type: "receive", source: "Food drive", lines: [{ itemId: "pb", quantity: 12, expires: MAR }] }, days(9)));
+  log(G.recordBatch(items, { type: "receive", source: "Food bank", lines: [{ itemId: "pb", quantity: 20, expires: "2027-08-01" }, { itemId: "pb", quantity: 3, expires: MAR }] }, days(7)));
+  log(G.recordVisit(items, { lines: [{ itemId: "pb", quantity: 4 }], householdSize: 3 }, days(6)));
+  log(G.recordVisit(items, { lines: [{ itemId: "pb", quantity: 5 }] }, days(6)));
+  log(G.recordVisit(items, { lines: [{ itemId: "pb", quantity: 8 }] }, days(2))); // the last 6 with that date, and 2 others
+  log(G.recordBatch(items, { type: "discard", reason: "Other", lines: [{ itemId: "pb", quantity: 1, expires: "2027-08-01" }] }, days(1)));
+  assert.deepEqual(G.traceDates(transactions, "pb", [MAR]), {
+    in: { quantity: 15, from: "2027-01-01", to: "2027-01-03", sources: ["Food drive", "Food bank"] },
+    out: { quantity: 15, visits: 3, from: "2027-01-04", to: "2027-01-08" },
+    unknown: 0,
+  });
+  // A visit that took from two of the dates is one visit.
+  assert.deepEqual(G.traceDates(transactions, "pb", [MAR, "2027-08-01"]).out, { quantity: 17, visits: 3, from: "2027-01-04", to: "2027-01-08" });
+  // Entries from before dates were kept can't say which food it was.
+  assert.equal(G.traceDates([...transactions, { ...transactions[4], id: "old", lots: [], delta: -2 }], "pb", [MAR]).unknown, 2);
+  assert.deepEqual(G.traceDates(transactions, "pb", ["2027-12-12"]), { in: { quantity: 0, from: "", to: "", sources: [] }, out: { quantity: 0, visits: 0, from: "", to: "" }, unknown: 0 });
+});
+
+test("food on hold is thrown out for the reason it was on hold", () => {
+  assert.deepEqual(L.HOLD_REASONS.map((why) => G.discardReason({ why })), ["Recalled", "Spoiled or damaged", "Other"]);
+  assert.ok(L.HOLD_REASONS.every((why) => G.DISCARD_REASONS.includes(G.discardReason({ why }))));
+  // Also when it goes with other food, for which someone picked another reason.
+  const clearOut = (why) => {
+    const { items } = hold([butter()], ["2027-03-01"], { why });
+    const lines = [{ itemId: "pb", quantity: 4, expires: "2027-03-01" }, { itemId: "pb", quantity: 1, expires: "2027-06-01" }];
+    return G.recordBatch(items, { type: "discard", lines, reason: "Past use-by date" }, NOW).transactions.map((t) => t.reason);
+  };
+  assert.deepEqual(clearOut("Recalled"), ["Recalled", "Past use-by date"]);
+  assert.deepEqual(clearOut("Other"), ["Past use-by date", "Past use-by date"], "a hold that gives no reason leaves the one that was picked");
+});
+
+test("the reason for a hold reads well, whatever was filled in", () => {
+  assert.equal(L.holdReason({ why: "Recalled", note: "" }), "Recalled");
+  assert.equal(L.holdReason({ why: "Recalled", note: "FDA notice, lot 4412." }), "Recalled, FDA notice, lot 4412");
+  assert.equal(L.holdReason({ why: "Other", note: "Dented" }), "Dented");
+  assert.equal(L.holdReason({ why: "Other", note: "" }), "");
+});
+
+test("the history can show only what was put on hold or taken off it", () => {
+  const on = hold([butter()], ["2027-03-01"]);
+  const off = G.endHold(on.items, { itemId: "pb", dates: ["2027-03-01"] }, NOW);
+  const out = G.recordVisit(off.items, { lines: [{ itemId: "pb", quantity: 1 }] }, NOW);
+  const all = [...on.transactions, ...off.transactions, ...out.transactions];
+  assert.deepEqual(G.activity(all, { undone: [], other: [] }, { type: "hold" }).map((r) => r.event.type).sort(), ["hold", "release"]);
 });

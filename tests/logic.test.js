@@ -177,3 +177,16 @@ test("itemsFromCSV reports bad rows instead of failing", () => {
   assert.match(errors[1], /^row 4: quantity/);
   assert.deepEqual(L.itemsFromCSV("foo,bar\n1,2").errors, ['header must include at least "name" and "quantity"']);
 });
+
+test("one of something is written as one", () => {
+  for (const [unit, one] of [["cans", "can"], ["boxes", "box"], ["loaves", "loaf"], ["lbs", "lb"], ["units", "unit"], ["bunches", "bunch"], ["pouches", "pouch"], ["Cans", "Can"], ["dozen", "dozen"], ["glass", "glass"], ["15 oz cans", "15 oz can"], ["gas", "gas"], ["pieces", "piece"], ["cases", "case"], ["packages", "package"]]) {
+    assert.equal(L.unitFor(1, unit), one, unit);
+    assert.equal(L.unitFor(2, unit), unit, unit);
+    assert.equal(L.unitFor(0, unit), unit, unit);
+    assert.equal(L.unitFor(0.5, unit), unit, unit);
+  }
+  assert.equal(L.unitFor(1, ""), "");
+  const needs = [{ category: "Dairy & eggs", priority: "high", items: [{ name: "Eggs", unit: "cartons", short: 0.4, have: 0, par: 1 }] }];
+  assert.match(L.draftDonationRequest(needs, { amounts: true }), /Eggs \(about 1 carton\)/);
+  assert.match(L.buildClaudePrompt(needs, "", {}), /target 1 carton\)/);
+});

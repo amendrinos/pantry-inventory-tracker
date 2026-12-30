@@ -15,7 +15,6 @@
   const LBS_PER_MEAL = 1.2; // Feeding America's conversion
   const HORIZON_WEEKS = 8; // how far ahead dates are checked against use
   const OLD_COUNT_DAYS = 45;
-  const FOOD_ONLY = (i) => i.category !== "Hygiene & household";
 
   const addDays = (today, n) => L.formatDate(new Date(today.getFullYear(), today.getMonth(), today.getDate() + n));
   const meals = (lbs) => Math.round(lbs / LBS_PER_MEAL);
@@ -115,8 +114,8 @@
     const rows = items.map((i) => planItem(i, index, today, weeks, lives.get(i.id)));
     const visits = F.forecast(F.weeklyVisits(index));
 
-    const stockLbs = rows.reduce((n, r) => n + (FOOD_ONLY(r.item) ? r.usable * r.item.lbsPerUnit : 0), 0);
-    const useLbs = rows.reduce((n, r) => n + (FOOD_ONLY(r.item) ? r.forecast.perWeek * r.item.lbsPerUnit : 0), 0);
+    const stockLbs = rows.reduce((n, r) => n + (L.isFood(r.item) ? r.usable * r.item.lbsPerUnit : 0), 0);
+    const useLbs = rows.reduce((n, r) => n + (L.isFood(r.item) ? r.forecast.perWeek * r.item.lbsPerUnit : 0), 0);
     const atRisk = rows.reduce((n, r) => n + r.atRisk, 0);
     const atRiskLbs = rows.reduce((n, r) => n + r.atRiskLbs, 0);
 
@@ -139,7 +138,7 @@
       learning: visits.weeks < 3 && rows.every((r) => r.forecast.weeks < 3),
       accuracy: F.accuracy(rows.map((r) => r.forecast)),
       stock: { lbs: L.round2(stockLbs), meals: meals(stockLbs), days: useLbs > 0 ? Math.round((stockLbs / useLbs) * 7) : null, lbsPerWeek: L.round2(useLbs) },
-      atRisk: { units: L.round2(atRisk), lbs: L.round2(atRiskLbs), meals: meals(atRiskLbs) },
+      atRisk: { units: L.round2(atRisk), lbs: L.round2(atRiskLbs), meals: meals(rows.reduce((n, r) => n + (L.isFood(r.item) ? r.atRiskLbs : 0), 0)) },
       outlook,
       order: rows.filter((r) => r.order >= 1).sort((a, b) => a.days - b.days || b.order - a.order),
     };

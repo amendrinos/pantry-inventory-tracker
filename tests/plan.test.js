@@ -116,6 +116,8 @@ test("food is used in date order, and what's left on its date is at risk", () =>
   near(r.atRisk, 30, 0.1); // 14 days at 10 a week uses 20 of the 50
   assert.equal(r.risk.length, 1);
   assert.equal(r.lots[1].left, 0);
+  const waste = (o) => plan([{ ...corn, ...o }], steady()).atRisk;
+  assert.deepEqual([waste({}).meals, waste({ category: "Hygiene & household" }).meals], [25, 0], "soap that goes to waste isn't meals");
 });
 
 test("the second date starts only after the first is used", () => {

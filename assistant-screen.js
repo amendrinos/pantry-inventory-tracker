@@ -9,7 +9,7 @@
   "use strict";
   const A = root.PantryAssistant;
   const { $, el, fill, toast, announce, loadScript } = root.PantryUI;
-  const EXAMPLES = ["What should we give out first this week?", "Are we serving more households than last month?", "What can we put in bags for 40 families?", "What should I ask the food bank for, and why?"];
+  const EXAMPLES = ["What should we give out first this week?", "Did we have more visits than last month?", "What can we put in bags for 40 families?", "What should I ask the food bank for, and why?"];
   const MAX_EDGE = 1568; // pixels; bigger photos cost more and read no better
 
   const money = (c) => (c < 0.01 ? "under 1¢" : `about ${c < 1 ? `${Math.round(c * 100)}¢` : `$${c.toFixed(2)}`}`);

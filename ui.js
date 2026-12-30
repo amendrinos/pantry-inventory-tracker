@@ -42,6 +42,8 @@
 
   const fmtNum = (n) => Number(n).toLocaleString(undefined, { maximumFractionDigits: 2 });
   const plural = (n, one, many) => `${fmtNum(n)} ${n === 1 ? one : many || one + "s"}`;
+  /** An amount of an item, in its own unit: "1 can", "12 cans". */
+  const amount = (n, unit) => `${fmtNum(n)} ${root.PantryLogic.unitFor(n, unit)}`;
   /** "Jan 7, 2027" from "2027-01-07". */
   function fmtDate(dateStr) {
     const d = root.PantryLogic.parseDate(dateStr);
@@ -126,6 +128,9 @@
     );
     box.dataset.tone = tone || "ok";
     box.hidden = false;
+    // Nothing outside an open window can be pressed or is read out, so the message goes inside it.
+    const inside = [...document.querySelectorAll("dialog[open]")].at(-1) || document.body;
+    if (box.parentNode !== inside) inside.append(box);
     toastAt = Date.now();
     box.onpointerenter = box.onfocusin = () => clearTimeout(toastTimer);
     box.onpointerleave = box.onfocusout = wait;
@@ -191,8 +196,10 @@
 
   /** Open a <dialog>. The browser keeps focus inside it and gives focus back on close. */
   function openDialog(dlg) {
-    if (!dlg.open) dlg.showModal();
+    if (dlg.open) return;
+    dlg.addEventListener("close", () => dlg.contains($("#toast")) && document.body.append($("#toast")), { once: true });
+    dlg.showModal();
   }
 
-  root.PantryUI = { $, el, fill, svg, icon, fmtNum, plural, fmtDate, flash, announce, showBanner, toast, clearToast, armed, download, openDialog, stepper, scriptUrl, loadScript };
+  root.PantryUI = { $, el, fill, svg, icon, fmtNum, plural, amount, fmtDate, flash, announce, showBanner, toast, clearToast, armed, download, openDialog, stepper, scriptUrl, loadScript };
 })(window);

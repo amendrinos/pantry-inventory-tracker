@@ -12,14 +12,15 @@
   const G = root.PantryLedger;
   const S = root.PantryStorage;
   const Q = root.PantryQuickLog;
-  const { $, el, fill, icon, fmtNum, plural, fmtDate, flash, toast, clearToast, announce, stepper } = root.PantryUI;
+  const { $, el, fill, icon, fmtNum, plural, amount, fmtDate, flash, toast, clearToast, announce, stepper } = root.PantryUI;
+  const H = root.PantryHoldScreen;
 
   const PAGE = 60; // rows drawn at once, so a big inventory stays quick on an old phone
   const MODES = {
     receive: { save: "Save delivery", noun: "delivery", hint: "Add everything that arrived, then save once." },
     handout: { save: "Save visit", noun: "visit", hint: "Tap what this household is taking. Food to use first is at the top." },
     count: { save: "Save count", noun: "count", hint: "Enter what you see. Tap the check mark if the number is already right." },
-    discard: { save: "Throw out", noun: "throw-out list", hint: "Each package date is listed on its own, with food past its use-by date first." },
+    discard: { save: "Throw out", noun: "throw-out list", hint: "Each package date is listed on its own. Food that is on hold or past its use-by date comes first." },
   };
 
   root.PantryLogScreen = {
@@ -97,7 +98,12 @@
               .map((item) => ({ key: item.id, item, fresh: true, group: "New items" }))
           : [];
         if (mode === "receive") return [...fresh, ...[...items].sort(byName).map((item) => ({ key: item.id, item }))];
-        if (mode === "handout") return G.pickList(items, when()).map((item) => ({ key: item.id, item, max: L.usableQuantity(item, when()) }));
+        if (mode === "handout") {
+          const rows = G.pickList(items, when()).map((item) => ({ key: item.id, item, max: L.usableQuantity(item, when()) }));
+          // Someone who looks for food that can't go out has it in their hand, so say why instead of finding nothing.
+          const not = query.trim() && !picked ? items.map((item) => ({ key: item.id, item, stop: H.stop(item, when()) })).filter((r) => r.stop) : [];
+          return [...rows, ...not];
+        }
         if (mode === "count") {
           const at = (i) => i.location || "No shelf set";
           const list = items.filter((i) => !place || at(i) === place);
@@ -109,7 +115,8 @@
           for (const lot of L.lotsOf(item)) rows.push({ key: `${item.id}|${lot.expires}`, item, lot, max: lot.quantity });
         }
         // Unsafe food first, then by date.
-        const day = (r) => (r.lot.expires ? L.daysUntil(r.lot.expires, ctx.now()) : Infinity) - (L.lotExpired(r.item, r.lot, ctx.now()) ? 1e6 : 0);
+        const unsafe = (r) => (L.holdOf(r.item, r.lot.expires) ? 2e6 : L.lotExpired(r.item, r.lot, ctx.now()) ? 1e6 : 0);
+        const day = (r) => (r.lot.expires ? L.daysUntil(r.lot.expires, ctx.now()) : unsafe(r) ? 0 : Infinity) - unsafe(r);
         return rows.sort((a, b) => (day(a) === day(b) ? byName(a.item, b.item) : day(a) - day(b)));
       }
 
@@ -136,14 +143,15 @@
         const { item, lot } = r;
         if (r.fresh) return "";
         if (mode === "discard") {
-          return [`${fmtNum(lot.quantity)} ${item.unit}`, lot.expires ? `${item.dateType === "use-by" ? "use by" : "best by"} ${fmtDate(lot.expires)}` : "no date", item.location].filter(Boolean).join(" · ");
+          return [amount(lot.quantity, item.unit), lot.expires ? `${item.dateType === "use-by" ? "use by" : "best by"} ${fmtDate(lot.expires)}` : "no date", item.location, L.holdOf(item, lot.expires)?.why].filter((x) => x && x !== "Other").join(" · ");
         }
         if (mode === "count") {
-          return item.uncounted ? "Not counted yet" : `Record says ${fmtNum(item.quantity)} ${item.unit}${item.countedAt ? ` · counted ${fmtDate(item.countedAt)}` : ""}`;
+          const { hold } = L.heldBack(item, ctx.now());
+          return item.uncounted ? "Not counted yet" : `Record says ${amount(item.quantity, item.unit)}${hold ? `, with the ${fmtNum(hold)} on hold` : ""}${item.countedAt ? ` · counted ${fmtDate(item.countedAt)}` : ""}`;
         }
         const next = mode === "handout" ? L.nextLot(item, when()) : L.lotsOf(item)[0];
         const have = mode === "handout" ? r.max : item.quantity;
-        return [`${fmtNum(have)} ${item.unit} on hand`, next?.expires ? fmtDate(next.expires) : "", item.location].filter(Boolean).join(" · ");
+        return [`${amount(have, item.unit)} on hand`, next?.expires ? fmtDate(next.expires) : "", item.location].filter(Boolean).join(" · ");
       }
 
       /** Fields to describe an item that isn't in the inventory yet. */
@@ -170,6 +178,17 @@
       function buildRow(r) {
         const { item, key } = r;
         const li = el("li", { class: "row", "data-key": key, "data-item": item.id });
+        if (r.stop) {
+          li.append(
+            el(
+              "div",
+              { class: "row-main" },
+              el("div", { class: "row-text" }, el("button", { type: "button", class: "namelink", onclick: () => ctx.openItem(item.id), text: item.name }), ...ctx.lotBadge(item, L.lotsOf(item)[0])),
+            ),
+            el("p", { class: "row-note", "data-tone": "error", text: r.stop })
+          );
+          return { li, refresh() {}, input: li.querySelector("button") };
+        }
         const note = el("p", { class: "row-note" });
         const extra = el("div", { class: "row-extra" });
         const recorded = mode === "count" && !item.uncounted && !r.fresh ? item.quantity : null;
@@ -240,7 +259,8 @@
                 ? el("strong", { text: item.name || "New item" })
                 : el("button", { type: "button", class: "namelink", onclick: () => ctx.openItem(item.id), text: item.name }),
               ...(r.fresh ? [el("span", { class: "badge new", text: "New" })] : r.lot ? ctx.lotBadge(item, r.lot) : mode === "handout" ? ctx.lotBadge(item, L.nextLot(item, when())) : []),
-              r.fresh ? null : el("div", { class: "meta", text: metaText(r) })
+              r.fresh ? null : el("div", { class: "meta", text: metaText(r) }),
+              mode === "handout" && H.leave(item) ? el("div", { class: "row-leave" }, icon("stop"), H.leave(item)) : null
             ),
             el("div", { class: "row-controls" }, ...actions, step.node)
           ),
@@ -270,6 +290,7 @@
             onchange: (e) => {
               l.expires = e.target.value;
               saveSoon();
+              refresh();
             },
           }));
         }
@@ -363,10 +384,15 @@
           if (on) {
             const n = Number(l.quantity);
             if (!Number.isFinite(n) || n < 0) problem = "Enter a number, 0 or more.";
-            else if (r.max != null && mode !== "count" && n > r.max) problem = `Only ${fmtNum(r.max)} ${item.unit} here.`;
+            else if (r.max != null && mode !== "count" && n > r.max) {
+              const why = mode === "handout" ? L.whyFewer(item, when()) : "";
+              problem = why ? `Only ${amount(r.max, item.unit)} can be handed out. ${why}` : `Only ${amount(r.max, item.unit)} here.`;
+            }
           }
-          note.textContent = problem || (mode === "count" && on ? countNote(Number(l.quantity)) : "");
-          note.dataset.tone = problem ? "error" : "";
+          const held = mode === "receive" && linesFor(item.id).filter(active).some((x) => L.holdOf(item, x.expires));
+          const hint = mode === "count" && on ? countNote(Number(l.quantity)) : held ? "That date is on hold, so this will be on hold too." : "";
+          note.textContent = problem || hint;
+          note.dataset.tone = problem || held ? "error" : "";
           li.querySelector(".same")?.setAttribute("aria-pressed", String(on && Number(l.quantity) === recorded));
           const wantsExtra = mode === "receive" && !!l && (on || !!l.expires || linesFor(item.id).length > 1);
           if (wantsExtra && !extra.childNodes.length) fillExtra();
@@ -404,10 +430,16 @@
         if (!ctx.visible()) return;
         const c = cart();
         // Lines for things that no longer exist can't be saved or seen, so drop them.
+        const stopped = [];
         c.lines = c.lines.filter((l) => {
           const item = findItem(l.itemId);
           if (!item) return false;
-          if (mode === "handout") return L.usableQuantity(item, when()) > 0;
+          if (mode === "handout") {
+            const ok = L.usableQuantity(item, when()) > 0;
+            // Someone may have put it on hold while this visit was being packed.
+            if (!ok && active(l) && L.heldBack(item, when()).hold) stopped.push(item.name);
+            return ok;
+          }
           return mode !== "discard" || L.lotsOf(item).some((x) => `${l.itemId}|${x.expires}` === l.key);
         });
         const box = $("#log");
@@ -429,6 +461,10 @@
         renderBags();
         renderTally();
         renderRows();
+        if (stopped.length) {
+          saveSoon();
+          showNotes(stopped.map((name) => `${name} is on hold, so it was taken off this list. Take it out of the bag.`));
+        }
       }
 
       function renderPlaces() {
@@ -441,7 +477,7 @@
       function renderTally() {
         const day = G.buildActivityReport(ctx.data().transactions, { from: today(), to: today() });
         const text = {
-          handout: day.distributed.visits ? `Today: ${plural(day.distributed.visits, "household")}, ${plural(day.distributed.quantity, "item")}` : "",
+          handout: day.distributed.visits ? `Today: ${plural(day.distributed.visits, "visit")}, ${plural(day.distributed.quantity, "item")}` : "",
           receive: day.received.quantity ? `In today: ${plural(day.received.quantity, "item")}` : "",
         }[mode];
         $("#log-tally").textContent = text || "";
@@ -602,12 +638,17 @@
             addNewItem(l.suggestion, l.quantity, { expires: l.expires, quiet: true });
             notes.push(`“${l.name}” is new. Check its details below.`);
           } else {
+            const stop = mode === "handout" ? H.stop(item, when()) : "";
+            if (stop) {
+              notes.push(stop);
+              continue;
+            }
             // Counting replaces the number; saying an item twice in one go adds up.
             if (mode === "count" && !started.has(item.id)) setQty(item.id, item.id, 0);
             started.add(item.id);
             addExisting(item, l.quantity, l.expires);
             if (l.unsure) notes.push(`“${l.name}” was read as ${item.name}. Is that right?`);
-            if (l.unitClash) notes.push(`You said ${fmtNum(l.quantity)} ${l.unit}, but ${item.name} is counted in ${item.unit}. Check the number.`);
+            if (l.unitClash) notes.push(`You said ${amount(l.quantity, l.unit)}, but ${item.name} is counted in ${item.unit}. Check the number.`);
           }
           if (l.badDate) notes.push(`The date for “${l.name}” isn't a real date, so it was left out.`);
           if (!l.counted) notes.push(`No number was given for “${l.name}”, so it's set to 1.`);
@@ -639,7 +680,7 @@
         const item = byBarcode(code);
         if (!item) return false;
         if (mode === "handout" && L.usableQuantity(item, when()) <= (Number(line(item.id)?.quantity) || 0)) {
-          say(`${item.name}: no more in stock that can be handed out.`, "error");
+          say(H.stop(item, when()) || `${item.name}: no more in stock that can be handed out.`, "error");
           return true;
         }
         if (mode === "discard" && item.quantity <= linesFor(item.id).reduce((s, l) => s + (Number(l.quantity) || 0), 0)) {
@@ -647,7 +688,9 @@
           return true;
         }
         const n = addExisting(item, 1, "", "last");
-        say(`${item.name}: ${fmtNum(n)}`, "ok");
+        // A barcode doesn't say which date is on the package.
+        const leave = mode === "handout" ? H.leave(item) : "";
+        say(`${item.name}: ${fmtNum(n)}${leave ? `. ${leave}` : ""}`, leave ? "ask" : "ok");
         render();
         return true;
       }
@@ -806,7 +849,14 @@
                 },
                 ctx.now()
               );
-        if (r.errors.length) return setStatus(`Not saved. ${[...new Set(r.errors)].join("; ")}.`, "error");
+        if (r.errors.length) {
+          setStatus(`Not saved. ${[...new Set(r.errors)].map((e) => e.replace(/\.$/, "")).join("; ")}.`, "error");
+          // Go to the first number that is wrong, ready to be typed again.
+          const wrong = [...rowViews.values()].find((v) => v.li.querySelector(".row-note[data-tone=error]") && v.li.classList.contains("on"));
+          wrong?.li.scrollIntoView({ block: "center" });
+          wrong?.input.focus();
+          return;
+        }
 
         const things = new Set(list.map((l) => l.itemId)).size;
         const message = {
