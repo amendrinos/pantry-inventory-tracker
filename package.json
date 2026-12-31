@@ -1,6 +1,6 @@
 {
   "name": "pantry-inventory-tracker",
-  "version": "4.1.0",
+  "version": "4.1.1",
   "description": "Free, private inventory tracker for small food pantries.",
   "private": true,
   "license": "MIT",

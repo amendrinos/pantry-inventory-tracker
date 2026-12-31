@@ -12,14 +12,14 @@
  * once, it couldn't use the offline copy to stay.
  */
 // ---------- Written by `npm run seal`. Run that after changing any file ----------
-const VERSION = "4.1.0";
-const CACHE = "pantry-app-4.1.0-fca33de54856";
+const VERSION = "4.1.1";
+const CACHE = "pantry-app-4.1.1-ca5369bcf775";
 const FILES = {
-  "index.html": "d21cd8d2c6bcabd83561b1cdaea19cb6532471a387ae21b9504fc76c18ec0ee7",
+  "index.html": "3ac0a54d0f3a3ccb002df0a680ab3774424abca18f12a496c0e4340c85389d93",
   "manifest.webmanifest": "8049f56219cd57bc0c9e0dfce2399546ba1dd4f139ea959b19659141d78ffc86",
   "icons/icon-192.png": "8b40bf521b5f600393694feef1e36343d3c65005ff366db19e41234748760be5",
   "icons/icon-180.png": "8f9f45d9d5ea5f38f6d382f19614557432a95ff1395bb6c511006def119abe1d",
-  "styles.css": "ea14222a799e9f1ff6ff4c63a1ba871a0c777a545c182d977c7093cae8e530ee",
+  "styles.css": "f12e4a2d6f1b5ef40a1459600b97b2a71b3e90f88e3334771913174117e5192e",
   "nutrition.js": "d78f6f256127fa366c2753a1be7e31158634fe8405e3e520285daa8a764ad3ce",
   "logic.js": "d881effd0f0dc0c1818d6c51dc5d9326cf13c866d0cfa86422e5baba491aecbd",
   "ledger.js": "ab1195ddc6209a347276dad4fe70404646f8d88029cd511063714051cf6e0f5e",
@@ -36,21 +36,21 @@ const FILES = {
   "auth.js": "a21bc12f9f35ec188f11f6050c2818d0a3b531078e4913600ac8abeb60f30d59",
   "cloud.js": "4d9b8ebfd4ba76dc992745c3c51a740bdde626dad5320739592ca29b86e84b77",
   "team-config.js": "af93928396496249a9261919179baefd38b61afedd1aa231e80a8a689efaa5a7",
-  "team.js": "93531ccf26b6ff7fa7cf5ec5faf7d81de3054d7d4780d505928bea0b97e4caad",
+  "team.js": "e400657478bace99f3ca1d2eb323260d14aae454d27bad4be3a25c589f9cc103",
   "ui.js": "6e90f67f0193dd328567d9bb61c367dbaaa2b6607ef412e3ccdc8fb7983fe5a0",
   "hold-screen.js": "94426a593cdb93ba4aeadb99c2e1e0933908daa23f3f946c64597b175b9c5c1f",
   "backup-screen.js": "8eefbe6c6ae06ffae3036e36081cc4e2cef11b54081f327a068d927e9b865049",
   "charts.js": "b33263b731be60fb5574630b054701b49d4a2cc0b59f50b97f89c412d6f4ae92",
   "scan.js": "2ad6ab7a80ef05b357f5f65ea50d647f515c51af16ebd5c09cafe085c28a8891",
-  "log-screen.js": "5cedafa3e7d02d9353c3a8558b1107c1a324e8d9e6f10affe3c927630633da39",
-  "setup-screen.js": "51c6a1459dc100bf1b08e34d9da4bb7787c29eb3e6e34a3a43f515d940b303fd",
-  "team-screen.js": "dc1519de3ee70766d628758cc226e8cf9ce7d9b7784330c506df7c163ce030ee",
+  "log-screen.js": "eab0e58bd1ebc554022ff2ab848429a6b11f5ef42e60099e38432db49b024345",
+  "setup-screen.js": "1f72897d79fc1399ec5fa7e2589f5c27b6d7694e89494a44b9a171468a0b9d15",
+  "team-screen.js": "a2a21af0cd91524bc9e4aaf1bc8e3af6dbbae545c6be62fe74714921ac2e5ef1",
   "assistant.js": "9d290a60988d6439020975834905da344b6ee61c8d9a2ba4631bc0623b925b45",
-  "assistant-screen.js": "6f0ffdc66dc52aa9c28d40637d045af2a0ffa0db467d605449065ce0235227f7",
+  "assistant-screen.js": "3bc68322a8ae8f8693f4d8dde09e6043276c1da4c476350ef5fa70c6b2b9ce5a",
   "home-screen.js": "f0cf0fdcc9945cb2e6dd2097a3ae9020d3b9de4a482b0c14c467a093f58f849b",
-  "plan-screen.js": "9b394458d81157beab2c9e6554025aa22eb97b57fe4b7dd462958d9056515ce7",
+  "plan-screen.js": "c928a7a823578f09443a938f6b1ca3c09d8b6e2df4f49bec540fb6c2fc0e40ab",
   "reports-screen.js": "db6553178e7a9be6481be20dcfb7a8d8043db095b84c00a08dc055d054ab68ea",
-  "app.js": "85d8c83a54cf48285f0ff5eb77e8c92fc8453f1128fab873f445c97155b368bb",
+  "app.js": "28379ba96c546af95f304f5675483746ce7039e039ea7750ca55cf708db8fb3b",
   "icons/icon-512.png": "c190d1c5d8e4e884f86bee01aaed971903bf358aab07502977740fed1ac424ad",
   "fonts/bricolage-grotesque.woff2": "d76a8e27a4f094d9323282fab39d9a7bd73f9e25cca8ea96e7aa06a142318c73",
   "fonts/figtree.woff2": "85d7f36bea5381fb9d47b8bf214dcac04a358c7f8676cb186cf0ecbc4ca3968f",
