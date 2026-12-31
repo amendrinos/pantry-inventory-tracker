@@ -128,6 +128,14 @@ describe("app", { concurrency: 3 }, () => {
     await form.getByLabel("Whoever is on shift").check();
     assert.match(await page.textContent(".choices .setup-tip"), /Pick one that everyone shares/);
     await nextStep();
+    const untick = page.getByRole("button", { name: "Untick all" });
+    assert.equal(await untick.isDisabled(), true, "nothing is ticked yet");
+    await form.getByLabel("Canned corn (15 oz)").check();
+    await untick.click();
+    assert.deepEqual([await form.getByLabel("Canned corn (15 oz)").isChecked(), await untick.isDisabled()], [false, true]);
+    await page.click("#setup-usual");
+    assert.deepEqual([await page.isDisabled("#setup-usual"), await untick.isDisabled()], [true, false]);
+    await untick.click();
     await form.getByLabel("Canned corn (15 oz)").check();
     await form.getByLabel("Peanut butter (16 oz)").check();
     await page.fill("#setup-other", "masa harina\n<img src=x onerror=alert(1)>");
@@ -312,10 +320,29 @@ describe("app", { concurrency: 3 }, () => {
     await addItem(page, { name: "Rice", quantity: 5, unit: "bags" });
     await addItem(page, { name: "Tuna", quantity: 3, unit: "cans" });
     await open(page, "handout");
+    const people = () => page.evaluate(() => [document.querySelector("#log-people").value, document.querySelector("#people-less").disabled, document.querySelector("#people-more").disabled]);
+    assert.deepEqual(await people(), ["", true, false], "there is nobody to take off yet");
+    await page.click("#people-more");
+    assert.deepEqual(await people(), ["1", false, false]);
+    await page.click("#people-less");
+    assert.deepEqual(await people(), ["", true, false]);
+    await page.fill("#log-people", "30");
+    assert.deepEqual(await people(), ["30", false, true]);
+    await page.fill("#log-people", "");
+    assert.deepEqual(await people(), ["", true, false]);
     await qty(page, "Rice").fill("1");
     await qty(page, "Tuna").fill("2");
     await page.click("#save-bag");
+    await page.click("text=Save bag");
+    assert.match(await page.textContent("#log-bags"), /Give the bag a name first/);
+    assert.equal(await page.evaluate(() => document.activeElement.id), "bag-name");
     await page.fill("#bag-name", "Family bag");
+    await qty(page, "Rice").fill("0");
+    await qty(page, "Tuna").fill("0");
+    await page.press("#bag-name", "Enter");
+    assert.match(await page.textContent("#log-bags"), /Put something on the list first/);
+    await qty(page, "Rice").fill("1");
+    await qty(page, "Tuna").fill("2");
     await page.press("#bag-name", "Enter");
     assert.match(await toastText(page), /Saved the bag/);
     await page.click("#log-save");
@@ -765,7 +792,8 @@ describe("app", { concurrency: 3 }, () => {
     const [[name, text]] = await page.evaluate(() => window.sent);
     assert.match(name, /-locked\.json$/);
     assert.equal(JSON.parse(text).locked, 1);
-    assert.ok(!text.includes("Rice"));
+    // Not a short word like "Rice": scrambled text this long has one in it now and then, by pure chance.
+    assert.ok(!text.includes("Peanut butter"));
     await page.waitForFunction(() => /Backup sent/.test(document.querySelector("#backup-status").textContent));
     await context.close();
   });
@@ -871,6 +899,12 @@ describe("app", { concurrency: 3 }, () => {
           assert.equal(await page.isVisible("#log-save"), true, `${s}: Save is on screen`);
           assert.deepEqual(await audit(), clean, `${s} with an item`);
         }
+        if (s === "handout") {
+          await page.click("#save-bag");
+          await page.click("text=Save bag");
+          const cut = await page.evaluate(() => [...document.querySelectorAll("#log-bags input, #log-bags button")].filter((n) => n.getBoundingClientRect().left < 0 || n.getBoundingClientRect().right > window.innerWidth).map((n) => n.textContent || n.id));
+          assert.deepEqual([cut, await audit()], [[], clean], "naming a bag");
+        }
       }
       await open(page, "setup");
       for (let step = 1; step <= 6; step++) {
@@ -953,6 +987,11 @@ describe("app", { concurrency: 3 }, () => {
     assert.match(draft, /\(about [\d,]+ \w+\)/, "says how many");
     await page.uncheck("#donation-form [name=amounts]");
     assert.doesNotMatch(await page.inputValue("#draft"), /\(about/);
+    const fresh = await page.inputValue("#draft");
+    await page.fill("#draft", "Something else");
+    await page.click("#regen");
+    assert.equal(await page.inputValue("#draft"), fresh);
+    assert.match(await page.textContent("#copy-status"), /Draft rebuilt/);
     assert.deepEqual(problems, []);
     await context.close();
   });
@@ -1082,7 +1121,15 @@ describe("app", { concurrency: 3 }, () => {
     // More households than food: it says so instead of promising bags that can't be filled.
     await page.fill("#bag-households", "400");
     assert.match(await page.textContent("#bag-say"), /food for only \d+ of 400 bags/);
+    const households = () => page.evaluate(() => [document.querySelector("#bag-households").value, document.querySelector("#bag-less").disabled, document.querySelector("#bag-more").disabled]);
+    await page.fill("#bag-households", "2");
+    await page.click("#bag-less");
+    assert.deepEqual(await households(), ["1", true, false]);
+    await page.fill("#bag-households", "499");
+    await page.click("#bag-more");
+    assert.deepEqual(await households(), ["500", false, true]);
     await page.fill("#bag-households", "10");
+    assert.deepEqual(await households(), ["10", false, false]);
     await page.locator("#bag-list .bag button").first().click();
     await open(page, "handout");
     const bag = page.locator("#log .quickbags button", { hasText: /^Plan / });
@@ -1195,6 +1242,9 @@ describe("app", { concurrency: 3 }, () => {
     await page.click("#ai-connect-btn");
     await page.waitForSelector("#ai-on:not([hidden])");
     assert.equal(sent.length, 0, "connecting sends nothing about the pantry");
+    await page.click("#ai-ask");
+    assert.match(await page.textContent("#ai-status"), /Type a question first/);
+    assert.equal(await page.evaluate(() => document.activeElement.id), "ai-question");
 
     const before = await saved(page);
     await page.locator("#ai-examples button").first().click();
@@ -1228,6 +1278,11 @@ describe("app", { concurrency: 3 }, () => {
     await open(page, "assistant");
     await page.fill("#ai-question", "First question");
     await page.click("#ai-ask");
+    await page.fill("#ai-delivery", "2 cs corn, tahini");
+    const asked = sent.length;
+    await page.click("#ai-read");
+    assert.match(await page.textContent("#ai-delivery-status"), /one thing at a time/);
+    assert.deepEqual([sent.length, await page.textContent("#ai-ask"), await page.textContent("#ai-read")], [asked, "Stop", "Read it"]);
     await page.fill("#ai-question", "My next question");
     release();
     await page.waitForFunction(() => document.querySelectorAll("#ai-chat li").length === 2);

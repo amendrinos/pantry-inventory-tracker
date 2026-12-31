@@ -24,6 +24,7 @@
     let bags = null;
     let allBags = false;
     const BAGS = 6; // versions shown at first
+    const MOST = 500; // households in a day
 
     const expected = () => P.perOpenDay(ctx.data().transactions, ctx.now());
 
@@ -87,6 +88,8 @@
       const n = households || expected();
       const box = $("#bag-households");
       if (document.activeElement !== box) box.value = n;
+      $("#bag-less").disabled = n <= 1;
+      $("#bag-more").disabled = n >= MOST;
       $("#bag-guess").textContent = households ? "" : ctx.data().transactions.some((t) => t.visitId) ? "Usual on a day you're open" : "";
       bags = P.buildBags(plan, { households: n, mix });
       fill(
@@ -100,7 +103,7 @@
             "div",
             { class: "mix" },
             el("span", { text: g.label }),
-            el("div", { class: "stepper small" }, el("button", { type: "button", "aria-label": `One less: ${g.label}`, disabled: mix[g.id] <= 0, onclick: change(-1) }, icon("minus")), el("output", { text: String(mix[g.id]) }), el("button", { type: "button", "aria-label": `One more: ${g.label}`, onclick: change(1) }, icon("plus")))
+            el("div", { class: "stepper small" }, el("button", { type: "button", "aria-label": `One less: ${g.label}`, disabled: mix[g.id] <= 0, onclick: change(-1) }, icon("minus")), el("output", { text: String(mix[g.id]) }), el("button", { type: "button", "aria-label": `One more: ${g.label}`, disabled: mix[g.id] >= 9, onclick: change(1) }, icon("plus")))
           );
         })
       );
@@ -153,11 +156,11 @@
     }
     $("#bag-households").addEventListener("input", (e) => {
       const n = Math.round(Number(e.target.value));
-      households = n >= 1 && n <= 500 ? n : 0;
+      households = n >= 1 && n <= MOST ? n : 0;
       renderBags(ctx.plan());
     });
     const nudge = (d) => () => {
-      households = Math.max(1, Math.min(500, (households || expected()) + d));
+      households = Math.max(1, Math.min(MOST, (households || expected()) + d));
       $("#bag-households").value = households;
       renderBags(ctx.plan());
     };

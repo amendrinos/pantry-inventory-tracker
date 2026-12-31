@@ -1037,7 +1037,10 @@
   }
   donationForm.addEventListener("change", () => renderDonations(true));
   donationForm.addEventListener("submit", (e) => e.preventDefault());
-  $("#regen").addEventListener("click", () => renderDonations(true));
+  $("#regen").addEventListener("click", () => {
+    renderDonations(true);
+    flash($("#copy-status"), "Draft rebuilt from what's short now.");
+  });
   async function copy(text, label) {
     const status = $("#copy-status");
     try {

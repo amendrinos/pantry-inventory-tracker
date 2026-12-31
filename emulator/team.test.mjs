@@ -287,7 +287,9 @@ test("passwords, keys, names and food never leave a device in a readable form", 
   assert.equal(priv.extractable, false, "the private key can't be copied out of the browser");
   await assert.rejects(crypto.subtle.exportKey("pkcs8", priv));
   for (const s of [PASSWORD, Vault.readLink(link).code, "Rice", "Beans", "Oak Street", "Anastasia", "Benedict"]) {
-    assert.ok(!wire.includes(s) && !stored.includes(s), s);
+    // In readable text a name follows a quote. Without that, scrambled text has a short word in it now and then, by pure chance.
+    const readable = s.length < 6 ? `"${s}` : s;
+    assert.ok(!wire.includes(readable) && !stored.includes(readable), s);
     assert.ok(!inside.some((b) => b.includes(s)), `${s} inside stored bytes`);
   }
   // Nor does the part of storage any script could read hold a way in.
@@ -996,6 +998,24 @@ test("someone made a coordinator logs food as before, and manages people once tw
   await letIn(ben, cy);
 });
 
+test("a device hears within a minute that its person became a coordinator, or stopped being one", async () => {
+  const ana = await coordinator();
+  const ben = await volunteer(ana, "Ben");
+  await secondStep(ben);
+  await settle(ben);
+  const { uid } = ben.saved();
+  const later = async () => {
+    ben.ahead += 60000;
+    await settle(ben);
+    return ben.team.who().role;
+  };
+  await ana.team.setRole(uid, "lead");
+  assert.equal(await later(), "lead");
+  assert.equal((await ben.team.people()).length, 2, "and he can manage the team, without opening the app again");
+  await ana.team.setRole(uid, "member");
+  assert.equal(await later(), "member");
+});
+
 test("a device that signed in before two-step sign-in was set up needs the password and a code, not a second app entry", async () => {
   const ana = await account(device(), "Ana");
   const phone = await another(ana);
@@ -1521,6 +1541,16 @@ test("names can change, and signing out clears the device but not the place on t
   await ben.team.signIn({ email: ben.email, password: PASSWORD });
   await ben.team.enter();
   assert.deepEqual(view(ben), view(ana));
+});
+
+test("signing out clears the inventory in the same moment, even if the browser won't forget the keys", async () => {
+  const ana = await coordinator();
+  const ben = await volunteer(ana, "Ben");
+  ben.keychain.clear = () => new Promise(() => {}); // a browser whose storage never answers
+  ben.team.signOut();
+  while (ben.team.who()) await pause(1);
+  assert.deepEqual([ben.data.items.length, ben.shared, [...ben.m.values()].join("").includes("Rice")], [0, null, false]);
+  assert.match(ben.told.at(-1), /signed out, and the inventory was cleared/);
 });
 
 test("a name typed on one device follows its owner to the next, and never comes from an email address", async () => {

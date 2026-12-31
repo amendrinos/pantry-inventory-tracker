@@ -101,6 +101,7 @@
     let seen = new Set(); // changes already combined, so a look-back doesn't redraw
     let held = null; // incoming changes waiting for someone to finish an edit
     let checked = false; // membership confirmed since the page opened
+    let roleAt = 0; // when this device last asked whether its person is a coordinator
     let running = null;
     let again = false;
     let life = 0; // goes up when this device joins or leaves, so old work stops
@@ -926,7 +927,7 @@
           if (seen.has(c.id) || out.ids.has(c.id)) continue;
           // This number is one that the access rules check. What a change says about itself decides nothing, or an altered app could stop everyone's.
           if (c.v > Sync.PATCH_VERSION) throw new CloudError("update", "Your team uses a newer version of this app. Reload this page to update.");
-          let raw = null;
+          let raw;
           const vault = await r.at(c.k).catch((e) => {
             if (e instanceof CloudError) throw e;
             return null;
@@ -1007,11 +1008,15 @@
       if (!on()) return;
       if (pending() || !status.lastChecked) set("syncing");
       if (cursor === null) cursor = host.shared().cursor;
-      if (!checked) {
+      if (!checked || now() - roleAt >= MINUTE) {
         const m = await cloud.membership(team.space, team.uid);
         if (!still()) return;
         if (!inTeam(m)) return outOf(m);
-        if (m.role !== team.role) keep({ role: m.role });
+        roleAt = now();
+        if (m.role !== team.role) {
+          keep({ role: m.role });
+          checked = false; // a coordinator's device has more to check
+        }
       }
       const r = await keys();
       if (!still()) return;
@@ -1106,10 +1111,12 @@
     // ---------- leaving ----------
     async function clearDevice(message) {
       const empty = S.emptyData();
-      await signedOut();
+      const keysGone = signedOut();
+      // Not after the keys are gone: that takes a moment, or forever if the browser's storage is stuck.
       host.save(empty, null, "remote");
       host.replaced(empty);
       host.told(message, "info");
+      await keysGone;
     }
     /** Sharing ended, for everyone or only here. This device keeps its copy and carries on alone, unless it's a shared computer. */
     async function ended(why = "Sharing was turned off for this pantry.") {

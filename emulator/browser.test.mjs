@@ -1,6 +1,7 @@
 // Several people in real browsers sharing pantries through Google's emulators,
 // under the same page rules and headers as the real site.
 import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
@@ -8,6 +9,7 @@ import { teamServer } from "./server.mjs";
 import { codeFor, standIn } from "./stand-in.mjs";
 import { PASSWORD, approve, emailed, freshEmail } from "./helpers.mjs";
 
+const ZXing = createRequire(import.meta.url)("../vendor/zxing.min.js");
 const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
 let google;
 let server;
@@ -36,9 +38,16 @@ async function open(context, url = base) {
   await page.goto(url);
   return { page, context, problems };
 }
-async function person(opts = {}, url = base) {
+/** Someone with a browser of their own. With `sends`, it can hand things to other apps, as phones can. */
+async function person({ sends, ...opts } = {}, url = base) {
   const context = await browser.newContext({ viewport: { width: 1200, height: 900 }, acceptDownloads: true, ...opts });
   context.setDefaultTimeout(15000);
+  if (sends) {
+    await context.addInitScript(() => {
+      window.sent = [];
+      navigator.share = async (x) => void window.sent.push(x);
+    });
+  }
   return open(context, url);
 }
 const done = async (...people) => {
@@ -223,6 +232,18 @@ async function letIn(ana, who) {
   await typeCode(ana.page, who);
   await says(ana.page, "#toast", /is in\./);
   await chip(who.page, "Up to date");
+}
+/** Cut one device's connection to Google, and bring it back. The page itself stays. */
+const GOOGLE = (url) => url.port !== String(server.address().port);
+const cutOff = (who) => who.context.route(GOOGLE, (r) => r.abort());
+const reconnect = (who) => who.context.unroute(GOOGLE);
+/** What a camera reads from a drawn QR code: from its light and dark squares alone. */
+function readQr(d) {
+  const dark = [...d.matchAll(/M(\d+) (\d+)h1v1h-1z/g)].map((m) => [Number(m[1]), Number(m[2])]);
+  const size = (Math.max(...dark.flat()) + 9) * 4;
+  const light = new Uint8ClampedArray(size * size).fill(255);
+  for (const [x, y] of dark) for (let i = 0; i < 16; i++) light[((y + 4) * 4 + (i >> 2)) * size + (x + 4) * 4 + (i & 3)] = 0;
+  return new ZXing.QRCodeReader().decode(new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(new ZXing.RGBLuminanceSource(light, size, size)))).getText();
 }
 async function volunteer(ana, name) {
   const p = await asker(ana.link, name);
@@ -824,5 +845,243 @@ describe("sharing in real browsers", { concurrency: 3 }, () => {
     await p.page.click("#team-body button[type=submit]");
     await says(p.page, "#team-status", /isn't a complete invite link/);
     await done(p);
+  });
+
+  // The tests above follow what most people do. These press the buttons that are left: changing your mind, doubt and bad luck.
+  test("someone new can change their mind at every step of making an account", async () => {
+    const nora = await person(PHONE, base + "#team");
+    const { page } = nora;
+    const button = (name, where = "#team") => page.locator(where).getByRole("button", { name, exact: true });
+    await press(page, "#team-switch");
+    await createAccount(nora, "Nora");
+    await button("Send it again").click();
+    await says(page, "#team-status", /^Sent\./);
+    await button("Use a different email").click();
+    await title(page, "Create your account");
+    await createAccount(nora, "Nora");
+    const tab = await open(nora.context, `${base}?mode=verifyEmail&oobCode=${(await mailed(nora.email, "VERIFY_EMAIL")).code}`);
+    await title(tab.page, "Confirm your email");
+    await tab.page.getByRole("button", { name: "Not now" }).click();
+    await title(tab.page, "Check your email");
+    await tab.page.close();
+    await confirm(nora);
+
+    await press(page, "#team-second");
+    const link = new URL(await page.getByRole("link", { name: "open it in your app" }).getAttribute("href"));
+    assert.deepEqual([link.protocol, link.searchParams.get("secret")], ["otpauth:", (await page.textContent(".setup-key")).replace(/\s/g, "")]);
+    await button("Not now").click();
+    assert.equal(await page.locator(".setup-key").count(), 0);
+
+    await button("Use your invite link").click();
+    await title(page, "Join your pantry");
+    await cutOff(nora);
+    await button("Back").click();
+    await says(page, "#team-begin", /Connect to the internet to start sharing/);
+    await reconnect(nora);
+    await button("Try again").click();
+    await says(page, "#team-begin", /isn't approved yet/);
+
+    await page.click("summary:has-text('Use it on your other phone')");
+    await says(page, "#team-you details[open]", /use the same email and password/);
+    await page.click("summary:has-text('Change your password')");
+    const box = page.locator("#team-password input");
+    for (const [name, type] of [["Show password", "text"], ["Hide password", "password"]]) {
+      await button(name, "#team-password").click();
+      assert.equal(await box.getAttribute("type"), type);
+    }
+
+    nora.key = await secondStep(page, "#team-begin");
+    await page.click("summary:has-text('Turn off two-step sign-in')");
+    await twice(page, page.getByRole("button", { name: /Turn it off|Press again to turn it off/ }));
+    await says(page, "#team-begin", /Meanwhile, set up two-step sign-in/);
+    nora.key = await secondStep(page, "#team-begin");
+    await page.click("#team-leave summary");
+    await twice(page, "#team-sign-out");
+    await title(page, "Sign in");
+    await signIn(page, nora.email);
+    await title(page, "Enter your code");
+    await button("Start over").click();
+    await title(page, "Sign in");
+    await done(nora);
+  });
+
+  test("an invitation can be sent, scanned, turned down, and asked for again", async () => {
+    const ana = await coordinator();
+    await ana.page.click("#team-invite-body summary");
+    assert.equal(readQr(await ana.page.locator("#team-invite-body .qr path").getAttribute("d")), ana.link, "a phone's camera finds the link");
+    assert.equal(await ana.page.getByRole("button", { name: "Send invite" }).count(), 0, "not offered where nothing can send");
+    const phone = await person({ ...PHONE, sends: true }, base + "#team");
+    await signInAs(phone.page, ana);
+    await chip(phone.page, "Up to date");
+    await phone.page.getByRole("button", { name: "Send invite" }).click();
+    assert.equal((await phone.page.evaluate(() => window.sent))[0].url, ana.link);
+
+    const ben = await person(PHONE, ana.link);
+    const { page } = ben;
+    const button = (name) => page.locator("#team").getByRole("button", { name, exact: true });
+    const paste = async (then) => {
+      await button("Use your invite link").click();
+      await page.fill("#team-body [name=link]", `Join our pantry's inventory: ${ana.link}`);
+      await page.click("#team-body button[type=submit]");
+      await title(page, then);
+    };
+    await title(page, "You're invited to a pantry");
+    await button("Don't join").click();
+    await title(page, "Create your account");
+    await paste("You're invited to a pantry");
+    await button("Don't join").click();
+    await title(page, "Create your account");
+    await createAccount(ben, "Ben");
+    await confirm(ben);
+    await title(page, "Share this inventory");
+    await paste("Join this pantry");
+    await button("Not now").click();
+    await title(page, "Share this inventory");
+    await paste("Join this pantry");
+    await press(page, "#team-ask");
+    await title(page, "Waiting for a coordinator");
+    await press(page, "#team-check");
+    await says(page, "#team-status", /Not yet/);
+    await twice(page, page.getByRole("button", { name: /Take back my request|Press again to take it back/ }));
+    await title(page, "Share this inventory");
+    await paste("Join this pantry");
+    await press(page, "#team-ask");
+    await title(page, "Waiting for a coordinator");
+    await page.click("#team-leave summary");
+    await twice(page, "#team-sign-out");
+    await title(page, "Sign in");
+    await signIn(page, ben.email);
+    await title(page, "Waiting for a coordinator");
+    await letIn(ana, ben);
+    assert.equal(await stock(page, "Rice"), 20);
+    await done(ana, phone, ben);
+  });
+
+  test("someone who signs out with changes that were never sent is told what they lose", async () => {
+    const ana = await coordinator();
+    const cat = await volunteer(ana, "Cat");
+    const { page } = cat;
+    const lose = page.getByRole("button", { name: /^Sign out (and lose 1 change|instead)$|^Press again to/ });
+    await cutOff(cat);
+    await handOut(page, "Rice", 2);
+    await chip(page, "Offline, 1 to send");
+    await go(page, "team");
+    await page.getByRole("button", { name: "Try now" }).click();
+    await chip(page, "Offline, 1 to send");
+    await page.click("#team-leave summary");
+    await twice(page, "#team-sign-out");
+    await says(page, "#team-you", /haven't been sent yet/);
+    await lose.click();
+    assert.equal(await lose.textContent(), "Press again to lose them");
+    await lose.click();
+    await title(page, "Sign in");
+    assert.equal((await saved(page)).items.length, 0);
+    await reconnect(cat);
+
+    // A backup is offered before a device's own list makes room for the pantry's.
+    await addItem(page, "Soup of her own", 4);
+    await go(page, "team");
+    await signIn(page, cat.email);
+    await title(page, "Open your pantry's inventory");
+    await page.getByRole("button", { name: "Save a backup first" }).click();
+    await page.waitForSelector("#backup-dialog[open]");
+    await page.keyboard.press("Escape");
+    await twice(page, "#team-open");
+    await chip(page, "Up to date");
+    assert.deepEqual([await stock(page, "Rice"), await stock(page, "Soup of her own")], [20, undefined]);
+
+    // Google ended the sign-in while a change was waiting.
+    await cutOff(cat);
+    await handOut(page, "Rice", 1);
+    await chip(page, "Offline, 1 to send");
+    await reconnect(cat);
+    await cat.context.route(/securetoken/, (r) => r.fulfill({ status: 400, headers: { "access-control-allow-origin": "*" }, json: { error: { code: 400, message: "TOKEN_EXPIRED" } } }));
+    await page.reload();
+    await go(page, "team");
+    await title(page, "Please sign in again");
+    await lose.click();
+    assert.equal(await lose.textContent(), "Press again to lose 1 change");
+    await lose.click();
+    await title(page, "Sign in");
+    await cat.context.unroute(/securetoken/);
+
+    // And someone who leaves for good can take their account along.
+    await signIn(page, cat.email);
+    await chip(page, "Up to date");
+    await page.click("#team-leave summary");
+    await page.check("#team-leave input[type=checkbox]");
+    await twice(page, "#team-quit");
+    await says(page, "#banner", /You left the pantry's team/);
+    await signIn(page, cat.email);
+    await says(page, "#team-body .status", /don't match/);
+    assert.equal(await stock(ana.page, "Rice"), 20);
+    await done(ana, cat);
+  });
+
+  test("a link that undoes something waits for a press, and says when it's too late", async () => {
+    const p = await person(PHONE, base + "?mode=revertSecondFactorAddition&oobCode=made-up");
+    const { page } = p;
+    const button = (name) => page.locator("#team").getByRole("button", { name, exact: true });
+    await title(page, "Was this you?");
+    await button("It was me").click();
+    await title(page, "Sign in");
+    await page.goto(base + "?mode=revertSecondFactorAddition&oobCode=made-up");
+    await button("It wasn't me, turn it off").click();
+    await says(page, "#team-status", /expired or was already used/);
+    // The emulator has no such links, so its answer is made up.
+    await p.context.route(/accounts:update/, (r) => r.fulfill({ headers: { "access-control-allow-origin": "*" }, json: { email: "ana@example.org" } }));
+    await button("It wasn't me, turn it off").click();
+    await says(page, "#toast", /Two-step sign-in is off\. Now set a new password/);
+    await title(page, "Sign in");
+    await page.goto(base + "?mode=recoverEmail&oobCode=made-up");
+    await title(page, "Undo a change to your account");
+    await button("Not now").click();
+    await title(page, "Sign in");
+    await page.goto(base + "?mode=recoverEmail&oobCode=made-up");
+    await button("Put it back").click();
+    await says(page, "#toast", /Done\. Now set a new password/);
+    await done(p);
+  });
+
+  test("a coordinator changes their own name and other people's roles, also of someone whose name isn't known yet", async () => {
+    const ana = await coordinator();
+    const { page } = ana;
+    await page.fill("#team-you [name=name]", "Ana Maria");
+    await page.click("#team-you .nameform button");
+    await says(page, "#toast", /Name saved/);
+    const ivy = await asker(ana.link, "Ivy");
+    const code = ivy.page.locator("#team-code", { hasText: /^\d{4} \d{4} \d{4}$/ });
+    await code.waitFor();
+    const digits = await code.textContent();
+    await ivy.context.close(); // before it could tell the others the name
+    const row = page.locator("#team-asked li", { hasText: ivy.email });
+    await row.locator("input").waitFor({ timeout: 25000 });
+
+    // After a reload this takes the password, and there are two ways out of that box.
+    await page.reload();
+    await row.locator("input").waitFor({ timeout: 25000 });
+    const box = page.locator("#prove-dialog");
+    for (const out of ["Cancel", "Close"]) {
+      await row.locator("input").fill(digits);
+      await row.getByRole("button", { name: "Approve" }).click();
+      await box.getByRole("button", { name: "Show password" }).click();
+      assert.equal(await box.locator("[name=password]").getAttribute("type"), "text");
+      await box.getByRole("button", { name: out }).click();
+      await page.waitForSelector("#prove-dialog:not([open])", { state: "attached" });
+    }
+    await row.getByRole("button", { name: "Approve" }).click();
+    await prove(page, ana);
+    await says(page, "#toast", /is in\./);
+    const entry = page.locator("#team-people li", { hasText: ivy.email });
+    const first = entry.locator("button").first();
+    for (const [name, now] of [["Make coordinator", "Coordinator"], ["Make volunteer", "Volunteer"]]) {
+      await see(page, name, ([e, n]) => [...document.querySelectorAll("#team-people li")].some((li) => li.textContent.includes(e) && li.querySelector("button")?.getAttribute("aria-label") === `${n}: ${e}`), [ivy.email, name]);
+      await twice(page, first);
+      await see(page, now, ([e, n]) => [...document.querySelectorAll("#team-people li")].some((li) => li.textContent.includes(e) && li.querySelector(".badge").textContent === n), [ivy.email, now]);
+    }
+    await twice(page, entry.locator("button.danger"));
+    await says(page, "#toast", /was removed, and the pantry has a new lock/);
+    await says(page, "#team-people", /Ana Maria/);
+    await done(ana);
   });
 });

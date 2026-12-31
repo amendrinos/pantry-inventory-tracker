@@ -325,7 +325,9 @@
           "Checking…",
           async (f) => {
             creating = !team.who()?.uid;
-            if (!team.openLink(f.link.value)) flash(status(), "That isn't a complete invite link. Copy the whole link and try again.", "error");
+            if (!team.openLink(f.link.value)) return flash(status(), "That isn't a complete invite link. Copy the whole link and try again.", "error");
+            want = ""; // whatever becomes of it, they don't have to paste it again
+            return undefined;
           }
         ),
       ],
@@ -335,7 +337,7 @@
       body: [
         el("p", { text: `${creating ? "Create an account" : "Sign in"} to ask to join. A coordinator approves each person, and then the inventory opens here.` }),
         accountForm(),
-        button("Don't join", () => (team.dropLink(), (want = "")), { class: "link" }),
+        button("Don't join", () => team.dropLink(), { class: "link" }),
       ],
       more: [protection()],
     }),

@@ -456,6 +456,7 @@
         $("#log-date").value = c.date || today();
         $("#log-date").max = today();
         $("#log-people").value = c.people;
+        household();
         $("#log-note").value = c.note;
         renderPlaces();
         renderBags();
@@ -467,6 +468,12 @@
         }
       }
 
+      /** Switch off a plus or minus that has nowhere to go. */
+      function household() {
+        const n = Number($("#log-people").value) || 0;
+        $("#people-less").disabled = n <= 0;
+        $("#people-more").disabled = n >= G.MAX_HOUSEHOLD;
+      }
       function renderPlaces() {
         const names = [...new Set(ctx.data().items.map((i) => i.location || "No shelf set"))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
         if (!names.includes(place)) place = "";
@@ -790,14 +797,17 @@
       }
       function askBagName() {
         const input = el("input", { id: "bag-name", maxlength: "40", placeholder: "Family of 4", "aria-label": "Name for this bag" });
+        const out = el("p", { class: "status", role: "status" });
         const save = () => {
           const name = input.value.trim();
-          if (!name) return input.focus();
           const lines = activeLines().map((l) => ({ itemId: l.itemId, quantity: Number(l.quantity) }));
-          const [bag] = S.normalizeBags([{ name, lines }], ctx.data().items);
-          if (!bag) return;
+          const [bag] = name ? S.normalizeBags([{ name, lines }], ctx.data().items) : [];
+          if (!bag) {
+            flash(out, name ? "Put something on the list first." : "Give the bag a name first.", "error");
+            return input.focus();
+          }
           // Saving under the same name updates that bag.
-          ctx.act((d) => (d.bags = [...d.bags.filter((b) => b.name.toLowerCase() !== name.toLowerCase()), bag]), `Saved the bag “${name}”.`);
+          return ctx.act((d) => (d.bags = [...d.bags.filter((b) => b.name.toLowerCase() !== name.toLowerCase()), bag]), `Saved the bag “${name}”.`);
         };
         input.addEventListener("keydown", (e) => {
           if (e.key === "Enter") {
@@ -805,7 +815,8 @@
             save();
           }
         });
-        $("#log-bags").replaceChildren(input, el("button", { type: "button", class: "primary", text: "Save bag", onclick: save }), el("button", { type: "button", text: "Cancel", onclick: renderBags }));
+        const buttons = [el("button", { type: "button", class: "primary", text: "Save bag", onclick: save }), el("button", { type: "button", text: "Cancel", onclick: renderBags })];
+        $("#log-bags").replaceChildren(el("div", { class: "bagname" }, el("div", { class: "actions" }, input, ...buttons), out));
         input.focus();
       }
 
@@ -933,8 +944,10 @@
       const people = (d) => {
         const n = Math.min(G.MAX_HOUSEHOLD, Math.max(0, (Number($("#log-people").value) || 0) + d));
         $("#log-people").value = cart().people = n ? String(n) : "";
+        household();
         saveSoon();
       };
+      $("#log-people").addEventListener("input", household);
       $("#people-less").addEventListener("click", () => people(-1));
       $("#people-more").addEventListener("click", () => people(1));
       $("#log-location").addEventListener("change", (e) => {
