@@ -2,9 +2,10 @@ name: code scanning
 on:
   push:
     branches: [main]
-  pull_request:
+  pull_request: # only looks at what changes. The others look at everything
   schedule:
     - cron: "23 7 * * 1" # Mondays, for weaknesses that became known since the last change
+  workflow_dispatch:
 permissions:
   contents: read
 # A newer push makes the scan of the one before it pointless.

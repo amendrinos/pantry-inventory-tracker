@@ -17,7 +17,10 @@ try {
   process.exit(1);
 }
 const inSite = places.filter((file) => FILES.includes(file)).length;
-console.log(`In the site itself: ${inSite}. In its tests and tools: ${places.length - inSite}.`);
+const elsewhere = places.length - inSite;
+// On a pull request, the scanner only lists what is about the lines that change.
+if (process.env.GITHUB_EVENT_NAME === "pull_request") console.log(`In what this pull request changes: ${inSite} in the site itself, ${elsewhere} in its tests and tools.`);
+else console.log(`In the site itself: ${inSite}. In its tests and tools: ${elsewhere}.`);
 if (inSite) {
   console.error("What and where: under the repository's Security tab, for its owner.");
   process.exitCode = 1;
