@@ -4,7 +4,9 @@
 // headers sent with them, and asks Google for things a stranger must not get.
 // It only reads, signs in as nobody, and needs no password or key. GitHub runs it
 // every day (.github/workflows/live.yml), and anyone can run it: npm run check:live
-import { readFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FILES, ROOT, headersFor } from "./site.mjs";
 
@@ -19,11 +21,41 @@ const check = (ok, what) => {
 /** A page a moment after it was published can still be the old one, so ask past any copies kept on the way. */
 const get = (url, headers) => fetch(url, { headers: { "cache-control": "no-cache", ...headers }, redirect: "manual", signal: AbortSignal.timeout(20000) });
 
-// ---------- the files ----------
 const { version } = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 const front = await get(home);
 const html = await front.text();
 const live = /\?v=([\w.-]+)/.exec(html)?.[1];
+
+// ---------- a new version that isn't published yet ----------
+// Versions are merged first and published by hand. In between, the live site has to be exactly the one before, which that version's own check can tell.
+const PATIENCE = 3; // days
+const git = (...args) => execFileSync("git", args, { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+/** The last commit on main that was the live version, and how many days ago a newer one came. */
+function released() {
+  try {
+    let next = null;
+    for (const commit of git("rev-list", "--first-parent", "origin/main").split("\n")) {
+      if (JSON.parse(git("show", `${commit}:package.json`)).version === live) return { commit, days: next ? (Date.now() / 1000 - Number(git("show", "-s", "--format=%ct", next))) / 86400 : 0 };
+      next = commit;
+    }
+  } catch {
+    // There's no git here, or not the whole history.
+  }
+  return null;
+}
+const before = live === version ? null : released();
+if (before) {
+  const late = before.days > PATIENCE;
+  if (late) check(false, `version ${live} is live, and a newer one has been ready for ${Math.floor(before.days)} days. To publish it, run scripts/firebase-setup.sh again`);
+  else console.log(`note version ${version} waits to be published. Until then, the live site should be version ${live} as it was released:`);
+  const copy = mkdtempSync(join(tmpdir(), "released-"));
+  git("worktree", "add", "--detach", copy, before.commit);
+  const { status } = spawnSync(process.execPath, [...process.execArgv, join(copy, "scripts/check-live.mjs")], { stdio: "inherit" });
+  git("worktree", "remove", "--force", copy);
+  process.exit(late ? 1 : status ?? 1);
+}
+
+// ---------- the files ----------
 check(live === version, live === version ? `version ${version} is live` : `version ${live} is live, and this code is version ${version}. To publish it, run scripts/firebase-setup.sh again`);
 let same = 0;
 const wrongHeaders = new Set();
