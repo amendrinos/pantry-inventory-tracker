@@ -84,6 +84,6 @@ Meanwhile another coordinator can look after the team. That is one reason for ev
 
 For forgotten passwords Google sends 5 links a day that open your site. When those are used up, the site asks for its other kind, of which there are 150 a day. That link has to be copied and pasted into the page, and the page says so.
 
-A phone with the app open and in use checks about 5 times a minute, and each check costs about 2 reads. Ten phones in use for four hours is roughly 24,000 reads. Phones that sit idle check less often, and closed ones not at all.
+A phone with the app open and in use checks about 5 times a minute, and each check costs about 2 reads. Once a minute it also asks whether its person is a coordinator, which is 1 more. Ten phones in use for four hours is roughly 26,000 reads. Phones that sit idle check less often, and closed ones not at all.
 
 A new device reads every change ever made by its pantry, once. At 50 saves a day that is about 18,000 reads after a year. Before a pantry gets that far, add a way to start from a recent summary instead (see TASKS.md).

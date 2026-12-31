@@ -34,6 +34,8 @@ Alexandros had ChatGPT review version 4.0.1 on 30 December. It used the live sit
 
 Found in a last read-through, and fixed before release: someone on a team with an altered app could have stopped everyone's app from updating, with two changes that were each fine alone. A test now plays 1,500 runs of odd changes to look for more of these.
 
+**Version 4.1.1, the day after.** Alexandros asked whether every button had been checked. So a script pressed every button, link, menu and box, about 470 different ones, each from a fresh start, on a phone-sized and a laptop-sized screen. For the parts that need an account it played made-up people against Google's emulators. Five things weren't right, none of them a hole or lost food: two buttons that said nothing when a name or a question was missing, a "Not now" that led to the wrong page, a new coordinator who saw it only after opening the app again, an inventory that was cleared a moment after the screen said that the person was signed out, and a button that didn't say it was done. The script is now a test. It finds the buttons by itself, so new ones are pressed too.
+
 ## What v4.0 changed
 
 | In v3.0 | In v4.0 |
