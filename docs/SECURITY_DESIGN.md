@@ -248,7 +248,7 @@ On December 30, 2026 these all passed on version 4.1:
 | Keys, approvals, changing the lock and the history, against the same emulators, with a storage service that lies and apps that have been altered | 70 |
 | Sharing between real browsers | 20 |
 | The rest of the app in a real browser, including its protections | 40 |
-| The parts on their own: encryption, password checks, locked backups, the offline copy, the setup line, the sums | 265 |
+| The parts on their own: encryption, password checks, locked backups, the offline copy, the setup line, the sums | 267 |
 
 **Removing the protections on purpose.** Tests that pass can still miss things. So a script takes each condition out of the access rules, one at a time, and runs the attack tests against the weakened rules. If none fails, that condition wasn't really tested. The first time, 126 of 234 went unnoticed. That led to simpler rules, and to tests that start from a request that is allowed and spoil exactly one thing. Now there are 229 conditions, and no removal goes unnoticed. A test fails for 226 of them. The other 3 are checked in two places on purpose, and a test fails when both are gone. GitHub repeats this on every change.
 
