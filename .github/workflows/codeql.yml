@@ -2,11 +2,16 @@ name: code scanning
 on:
   push:
     branches: [main]
-  pull_request:
+  pull_request: # only looks at what changes. The others look at everything
   schedule:
     - cron: "23 7 * * 1" # Mondays, for weaknesses that became known since the last change
+  workflow_dispatch:
 permissions:
   contents: read
+# A newer push makes the scan of the one before it pointless.
+concurrency:
+  group: ${{ github.workflow }} ${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   codeql:
     runs-on: ubuntu-latest
@@ -30,5 +35,10 @@ jobs:
             paths-ignore:
               - vendor
       - uses: github/codeql-action/analyze@24c54180a607b1449ed407dd24f251e4e9147c8d # v4.38.3
+        id: scan
         with:
           category: /language:${{ matrix.language }}
+      # Only the owner can see the findings. This says how many there are, and fails if one is in the site itself.
+      - run: node scripts/scan-report.mjs "$FOLDER"
+        env:
+          FOLDER: ${{ steps.scan.outputs.sarif-output }}

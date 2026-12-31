@@ -90,13 +90,13 @@ All of these ran on the version described here, and none failed:
 
 | What | Tests |
 | --- | --- |
-| Unit tests | 265 |
+| Unit tests | 268 |
 | The app in a real browser (Chromium) | 40 |
 | Access rules and sign-in, attacked directly in Google's emulators | 54 |
 | Team sharing against the emulators, including a storage service that lies | 70 |
 | Sharing between real browsers | 20 |
 
-The code checker reports nothing. GitHub's CodeQL scanner raised nothing about the site's scripts in 4.0.1, and one thing about a test script that is meant to be that way (docs/SECURITY_DESIGN.md). It hadn't read 4.1.0 yet when this was written, because GitHub wasn't starting any of this project's checks on the afternoon of 30 December. Five other scanners were run by hand instead: njsscan and ESLint's security rules on the code, zizmor and actionlint on GitHub's own scripts, and shellcheck on the setup scripts. They found no security mistakes. `npm audit` knows of no weakness in the two libraries built into the site, or in the tools that test it. In Google's publishing tool it lists two packages with moderate ones, in parts that this project doesn't use to publish (DECISIONS.md D34).
+The code checker reports nothing. GitHub's CodeQL scanner raised nothing about the site itself, and one thing about a test script that is meant to be that way (docs/SECURITY_DESIGN.md). Only the repository's owner can open its findings, so each scan says in its public log how many there are, and fails if one is in the site. Five other scanners were run by hand for 4.1.0: njsscan and ESLint's security rules on the code, zizmor and actionlint on GitHub's own scripts, and shellcheck on the setup scripts. They found no security mistakes. `npm audit` knows of no weakness in the two libraries built into the site, or in the tools that test it. In Google's publishing tool it lists two packages with moderate ones, in parts that this project doesn't use to publish (DECISIONS.md D34).
 
 **Checking the tests.** A script takes each condition out of the access rules, one at a time, and runs the attack tests on what's left. The first time, 126 of 234 removals went unnoticed. Now there are 229, and none goes unnoticed: a test fails for 226 of them, and the other 3 are checked in two places on purpose.
 

@@ -248,13 +248,13 @@ On December 30, 2026 these all passed on version 4.1:
 | Keys, approvals, changing the lock and the history, against the same emulators, with a storage service that lies and apps that have been altered | 70 |
 | Sharing between real browsers | 20 |
 | The rest of the app in a real browser, including its protections | 40 |
-| The parts on their own: encryption, password checks, locked backups, the offline copy, the setup line, the sums | 265 |
+| The parts on their own: encryption, password checks, locked backups, the offline copy, the setup line, the sums | 268 |
 
 **Removing the protections on purpose.** Tests that pass can still miss things. So a script takes each condition out of the access rules, one at a time, and runs the attack tests against the weakened rules. If none fails, that condition wasn't really tested. The first time, 126 of 234 went unnoticed. That led to simpler rules, and to tests that start from a request that is allowed and spoil exactly one thing. Now there are 229 conditions, and no removal goes unnoticed. A test fails for 226 of them. The other 3 are checked in two places on purpose, and a test fails when both are gone. GitHub repeats this on every change.
 
 **Playing the attacker.** The sharing tests include a storage service that lies: it swaps public keys, brings back old ones, invents pantries and changes who wrote what. Others play a volunteer whose app has been altered to send anything it likes. One of them plays 1,500 runs of odd changes in different orders, and checks that no app stops and that every phone ends up the same. It was written after a last read-through of version 4.1 showed that two such changes together could have stopped everyone's app, which was fixed before that version went out.
 
-**A scanner that isn't Claude.** GitHub's CodeQL reads all of the code on every pull request and once a week, with its larger set of security checks. It raised nothing about the site's own scripts in 4.0.1 (what it has read since is under the repository's Actions tab). In the tests it pointed at four lines. Three were rewritten. The fourth is meant to be that way: the script that weakens the access rules has to send them to the emulator, and it refuses to talk to any other computer.
+**A scanner that isn't Claude.** GitHub's CodeQL reads all of the code after every merge and once a week, and what changes on every pull request, with its larger set of security checks. It has raised nothing about the site itself. Only the repository's owner can open its findings, so each scan says in its public log how many there are, and fails if one is in the site. In the tests it pointed at four lines. Three were rewritten. The fourth is meant to be that way: the script that weakens the access rules has to send them to the emulator, and it refuses to talk to any other computer.
 
 **Not tested:** two-step sign-in, the script for a lost authenticator app and the emails on Google's real service (the tests use Google's emulators, and a stand-in for the parts they lack), Safari and Firefox, and anything nobody has thought of yet.
 

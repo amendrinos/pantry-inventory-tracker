@@ -138,7 +138,7 @@ No framework and no build step. Two libraries are bundled, and each loads only w
 npm ci --ignore-scripts             # install dev tools
 npx playwright install chromium     # once, for end-to-end tests
 npm run lint                        # ESLint (includes rules that ban innerHTML)
-npm test                            # 265 unit tests (Node's built-in runner)
+npm test                            # 268 unit tests (Node's built-in runner)
 npm run test:e2e                    # 40 browser tests in headless Chromium
 npm run check                       # all of the above
 npm run firebase                    # once, Google's emulators for the next two (they need Java 25)
@@ -191,6 +191,7 @@ vendor/           the two bundled libraries, their licenses and versions;  fonts
 scripts/firebase-setup.sh  publishes the site and sets up the Google project behind it
 scripts/reset-two-step.sh  lets someone back in who lost their authenticator app;  google.sh  what both share
 scripts/site.mjs  which files make up the site;  build-site.mjs, seal.mjs, serve.mjs and check-live.mjs use it
+scripts/scan-report.mjs  how much GitHub's code scanner found
 scripts/measure-forecast.js  the forecast measurements above
 tests/            unit tests;  e2e/  browser tests;  emulator/  sharing and attack tests
 tools/firebase/   Google's publishing tool and emulators, every part fixed by its fingerprint

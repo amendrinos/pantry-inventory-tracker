@@ -3,6 +3,10 @@ on: [push, pull_request]
 # Nothing here needs to change the repository, and there are no passwords or keys to steal.
 permissions:
   contents: read
+# A newer push makes the checks of the one before it pointless.
+concurrency:
+  group: ${{ github.workflow }} ${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 # Actions are pinned to exact versions, so a changed tag can't bring in other code. Dependabot keeps them current.
 jobs:
   test:
