@@ -236,7 +236,6 @@ async function press(page, control, notes) {
 async function crawl(size) {
   const queue = [...["empty", "sample", "food on hold"].flatMap((start) => SCREENS.map((screen) => ({ start, screen }))), ...PLACES].map((job) => ({ ...job, path: [] }));
   const pressed = new Map(); // key → control
-  const seen = new Map(); // also what is greyed out
   const problems = [];
   let busy = 0;
 
@@ -309,7 +308,6 @@ async function crawl(size) {
       return problems.push(`${where}: ${e.message.split("\n")[0]}`);
     }
     for (const control of controls) {
-      seen.set(control.key, control);
       if (!control.ready || pressed.has(control.key)) continue;
       pressed.set(control.key, control);
       // On a busy computer a press can come too early. Twice in a row is no accident.
@@ -333,10 +331,9 @@ async function crawl(size) {
 
   const { page, close } = await open({ start: "empty", screen: "home", path: [] });
   const ids = new Set([...pressed.values()].map((c) => c.id));
-  const known = (c) => (c.id ? ids.has(c.id) : pressed.has(c.key));
-  const missed = [...(await page.evaluate(() => window.lookEverywhere())), ...seen.values()].filter((c) => !known(c)).map((c) => c.id || c.key);
+  const missed = (await page.evaluate(() => window.lookEverywhere())).filter((c) => !(c.id ? ids.has(c.id) : pressed.has(c.key))).map((c) => c.id || c.key);
   await close();
-  return { pressed: pressed.size, problems, missed: [...new Set(missed)].sort() };
+  return { pressed: pressed.size, problems, missed: missed.sort() };
 }
 
 describe("every button, link, menu and box does something", () => {

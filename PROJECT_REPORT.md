@@ -86,17 +86,18 @@ Found by the two reviewers, and fixed: a removed person who got into a teammate'
 | Print views | Completed, not tested on paper | |
 | Real-pantry pilot | **Not started**: one pantry emailed 23 December 2026 | |
 
-## Testing results (30 December 2026)
+## Testing results (31 December 2026)
 
-All of these ran on the version described here, and none failed:
+All of these ran on version 4.1.1, and none failed:
 
 | What | Tests |
 | --- | --- |
 | Unit tests | 268 |
 | The app in a real browser (Chromium) | 40 |
+| Every button, link, menu and box that doesn't need an account, pressed on a small and on a large screen | 2, with almost 400 presses each |
 | Access rules and sign-in, attacked directly in Google's emulators | 54 |
-| Team sharing against the emulators, including a storage service that lies | 70 |
-| Sharing between real browsers | 20 |
+| Team sharing against the emulators, including a storage service that lies | 72 |
+| Sharing between real browsers | 25 |
 
 The code checker reports nothing. GitHub's CodeQL scanner raised nothing about the site itself, and one thing about a test script that is meant to be that way (docs/SECURITY_DESIGN.md). Only the repository's owner can open its findings, so each scan says in its public log how many there are, and fails if one is in the site. Five other scanners were run by hand for 4.1.0: njsscan and ESLint's security rules on the code, zizmor and actionlint on GitHub's own scripts, and shellcheck on the setup scripts. They found no security mistakes. `npm audit` knows of no weakness in the two libraries built into the site, or in the tools that test it. In Google's publishing tool it lists two packages with moderate ones, in parts that this project doesn't use to publish (DECISIONS.md D34).
 
