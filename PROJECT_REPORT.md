@@ -92,7 +92,7 @@ All of these ran on version 4.1.1, and none failed:
 
 | What | Tests |
 | --- | --- |
-| Unit tests | 268 |
+| Unit tests | 270 |
 | The app in a real browser (Chromium) | 40 |
 | Every button, link, menu and box that doesn't need an account, pressed on a small and on a large screen | 2, with almost 400 presses each |
 | Access rules and sign-in, attacked directly in Google's emulators | 54 |

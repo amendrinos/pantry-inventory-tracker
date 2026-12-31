@@ -1,11 +1,13 @@
 // The daily check of the live site, run against a pretend one, so that it is known to notice things.
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { spawnSync } = require("node:child_process");
+const { execFileSync, spawnSync } = require("node:child_process");
+const { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
+const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 
-/** A stand-in for the internet: the site as it should be, except for what `change` spoils. */
-function check(change = "") {
+/** A stand-in for the internet: the site as it should be, except for what `change` spoils. Checked with the code in `dir`. */
+function check(change = "", dir = join(__dirname, "..")) {
   const fake = `
     import { readFileSync } from "node:fs";
     import { join } from "node:path";
@@ -21,7 +23,7 @@ function check(change = "") {
         sent = { ...headersFor("/" + f), "strict-transport-security": "max-age=31556926" };
         if (FILES.includes(f)) body = readFileSync(join(ROOT, f));
         else status = 404;
-        ${change === "old" ? 'if (f === "index.html") body = Buffer.from(String(body).replace(/[?]v=[0-9.]+/g, "?v=1.0.0"));' : ""}
+        ${change === "old" ? 'if (f === "index.html") body = Buffer.from(String(body).replace(/[?]v=[0-9.]+/g, "?v=0.0.1"));' : ""}
         ${change === "file" ? 'if (f === "app.js") body = Buffer.concat([body, Buffer.from("//")]);' : ""}
         ${change === "front" ? 'if (url === site + "index.html") body = Buffer.from("something else");' : ""}
         ${change === "header" ? 'delete sent["content-security-policy"];' : ""}
@@ -38,7 +40,7 @@ function check(change = "") {
       else throw new Error("nobody should ask for " + url);
       return new Response(body, { status, headers: sent });
     };`;
-  const r = spawnSync(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(fake)}`, join(__dirname, "../scripts/check-live.mjs")], { encoding: "utf8", timeout: 30000 });
+  const r = spawnSync(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(fake)}`, join(dir, "scripts/check-live.mjs")], { encoding: "utf8", timeout: 30000 });
   return { status: r.status, out: r.stdout, failed: [...r.stdout.matchAll(/^FAIL (.*)$/gm)].map((m) => m[1]), err: r.stderr };
 }
 
@@ -57,7 +59,7 @@ test("a busy moment at GitHub isn't called a broken link", () => {
 
 test("the daily check notices anything that isn't as it should be", () => {
   for (const [change, what] of [
-    ["old", /^version 1\.0\.0 is live, and this code is version \d+\.\d+\.\d+/],
+    ["old", /^version 0\.0\.1 is live, and this code is version \d+\.\d+\.\d+/],
     ["file", /^app\.js differs/],
     ["front", /^index\.html differs/],
     ["silent", /^an unencrypted visit/],
@@ -74,5 +76,53 @@ test("the daily check notices anything that isn't as it should be", () => {
     const r = check(change);
     assert.equal(r.status, 1, change);
     assert.match(r.failed[0] || "", what, change + r.err);
+  }
+});
+
+/** Check the site when this version is live and newer ones were merged: [version, how many days ago]. */
+async function checkAfter(merged, change) {
+  const { FILES, ROOT } = await import("../scripts/site.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "pantry-"));
+  const file = join(dir, "package.json");
+  const merge = (days) => {
+    const when = new Date(Date.now() - days * 86400000).toISOString();
+    const git = (...args) => execFileSync("git", args, { cwd: dir, env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", GIT_AUTHOR_NAME: "A", GIT_AUTHOR_EMAIL: "a@example.org", GIT_COMMITTER_NAME: "A", GIT_COMMITTER_EMAIL: "a@example.org", GIT_COMMITTER_DATE: when } });
+    git("init", "-q");
+    git("add", "-A");
+    git("commit", "-qm", "A version");
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+  };
+  try {
+    for (const f of [...FILES, "package.json", "firebase.json", "scripts/site.mjs", "scripts/check-live.mjs"]) cpSync(join(ROOT, f), join(dir, f));
+    merge(30);
+    for (const [version, days] of merged) {
+      writeFileSync(file, readFileSync(file, "utf8").replace(/"version": "[^"]+"/, `"version": "${version}"`));
+      writeFileSync(join(dir, "app.js"), `// Version ${version}\n`, { flag: "a" });
+      merge(days);
+    }
+    return check(change, dir);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+}
+
+test("until a new version is published, the live site has to be exactly the one before it", async () => {
+  const { version } = require("../package.json");
+  const waiting = await checkAfter([["98.0.0", 2]]);
+  assert.deepEqual(waiting.failed, [], waiting.err);
+  assert.equal(waiting.status, 0, waiting.err);
+  assert.match(waiting.out, /^note version 98\.0\.0 waits to be published/m);
+  assert.match(waiting.out, new RegExp(`^ok   version ${version} is live`, "m"));
+  const spoiled = await checkAfter([["98.0.0", 2]], "file");
+  assert.equal(spoiled.status, 1);
+  assert.match(spoiled.failed[0], /^app\.js differs/);
+});
+
+test("a new version that nobody publishes sets off the alarm, and so does an old one that came back", async () => {
+  for (const merged of [[["98.0.0", 4]], [["98.0.0", 20], ["99.0.0", 1]]]) {
+    const r = await checkAfter(merged);
+    assert.equal(r.status, 1);
+    assert.equal(r.failed.length, 1, r.out);
+    assert.match(r.failed[0], /is live, and a newer one has been ready for (4|20) days/);
   }
 });

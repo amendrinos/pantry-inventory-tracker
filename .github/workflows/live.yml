@@ -1,5 +1,6 @@
 name: live site
 # Every day: is the live site exactly the code in this repository, with its protections on, and do strangers still get nothing?
+# While a new version waits to be published, the version before it is right too, for three days.
 # And has a weakness become known in one of the two libraries built into it?
 on:
   push:
@@ -18,6 +19,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0 # the version before is in the history
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
