@@ -2,6 +2,24 @@
 
 The version you are using is at the bottom of [the tracker's page](https://foodpantrytracker.web.app). The code on this branch, `main`, is the code behind that page. GitHub compares the two every day, file by file.
 
+## 4.1.1 (31 December 2026)
+
+Every button, link, menu and box was pressed, about 470 different ones, on a phone-sized and a laptop-sized screen. These are the ones that weren't right.
+
+**Fixed**
+
+- "Save bag" without a name, and "Ask" in Ask Claude without a question, did nothing. They now say what's missing.
+- Someone who was made a coordinator, or a volunteer again, saw it only after closing and opening the app. Now it shows within a minute.
+- "Not now", after opening an invite link, led to the wrong page.
+- Signing out cleared the inventory from the device a moment after the screen said so. Now it happens in the same moment.
+- "Rebuild draft" says that it's done.
+- A button that can't change anything is greyed out, such as "one fewer" at zero.
+- The box and buttons for naming a bag fit on a phone's screen.
+
+**For developers**
+
+- A test presses every button that doesn't need an account by itself, on both screen sizes, with every change. It finds new buttons without being told about them.
+
 ## 4.1.0 (30 December 2026)
 
 It answers a review of the live site by ChatGPT, an AI made by another company. Its 12 points were checked against the code first, and [the project report](PROJECT_REPORT.md) says what came of each one.

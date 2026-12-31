@@ -240,13 +240,13 @@ This is not a certification or an audit. It shows what was followed and where to
 
 ## How it was tested
 
-On December 30, 2026 these all passed on version 4.1:
+On December 31, 2026 these all passed on version 4.1.1:
 
 | What was tested | Tests |
 | --- | --- |
 | The access rules and Google's sign-in, attacked directly in Google's own emulators | 54 |
-| Keys, approvals, changing the lock and the history, against the same emulators, with a storage service that lies and apps that have been altered | 70 |
-| Sharing between real browsers | 20 |
+| Keys, approvals, changing the lock and the history, against the same emulators, with a storage service that lies and apps that have been altered | 72 |
+| Sharing between real browsers | 25 |
 | The rest of the app in a real browser, including its protections | 40 |
 | The parts on their own: encryption, password checks, locked backups, the offline copy, the setup line, the sums | 268 |
 

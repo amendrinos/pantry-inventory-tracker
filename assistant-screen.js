@@ -52,7 +52,7 @@
     }
     /** Run one request at a time. While it runs, its button stops it. */
     async function run(statusId, button, busy, job) {
-      if (working) return;
+      if (working) return status(statusId, "Claude does one thing at a time. Wait for the other answer, or stop it.", "error");
       working = new AbortController();
       const label = button.textContent;
       button.textContent = "Stop";
@@ -115,8 +115,11 @@
       );
     }
     function askNow(question) {
-      if (!question.trim()) return;
-      run("#ai-status", $("#ai-ask"), "Thinking…", async (signal) => {
+      if (!question.trim()) {
+        status("#ai-status", "Type a question first.", "error");
+        return $("#ai-question").focus();
+      }
+      return run("#ai-status", $("#ai-ask"), "Thinking…", async (signal) => {
         const r = await A.ask({ client, sdk, ctx, question, history: chat, signal, onStep: (s) => status("#ai-status", `${s}…`) });
         chat = [...chat, { question: question.trim(), answer: r.answer, steps: r.steps, cost: r.cost }];
         const box = $("#ai-question");
@@ -186,7 +189,7 @@
           const check = lost.length ? `Check it: ${lost.slice(0, 5).join(", ")} ${lost.length === 1 ? "is" : "are"} in your draft but not in this version.` : "Read it through before you send it.";
           return { text: r.text, note: `Rewritten, ${money(r.cost)}. ${check}` };
         } catch (e) {
-          throw new Error(A.explain(e, sdk));
+          throw new Error(A.explain(e, sdk), { cause: e });
         }
       },
     };

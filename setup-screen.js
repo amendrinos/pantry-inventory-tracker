@@ -106,25 +106,36 @@
   function drawFoods() {
     const have = new Set(ownItems().map((i) => Setup.key(i.name)));
     const list = el("div");
+    const usual = CATALOG.filter((f) => f.starter && !have.has(Setup.key(f.name))).map((f) => f.name);
+    const some = el("button", { type: "button", id: "setup-usual", text: "Tick the usual ones", onclick: () => tick([...new Set([...a.foods, ...usual])]) });
+    const none = el("button", { type: "button", text: "Untick all", onclick: () => tick([]) });
+    /** Switch off a button that would change nothing. */
+    const buttons = () => {
+      some.disabled = usual.every((n) => a.foods.includes(n));
+      none.disabled = !a.foods.length;
+    };
     const redraw = () => fill(list, ...foodTicks((f) => ({ checked: a.foods.includes(f.name) || have.has(Setup.key(f.name)), disabled: have.has(Setup.key(f.name)) })));
     list.addEventListener("change", (e) => {
       const { value, checked } = e.target;
       a.foods = checked ? [...a.foods, value] : a.foods.filter((n) => n !== value);
       save();
+      buttons();
     });
-    redraw();
     const tick = (names) => {
       a.foods = names;
       save();
       redraw();
+      buttons();
     };
+    redraw();
+    buttons();
     return [
       have.size ? el("p", { class: "setup-tip", text: `You already have ${plural(have.size, "item")} in the tracker. They stay as they are.` }) : null,
       el(
         "div",
         { class: "actions" },
-        el("button", { type: "button", id: "setup-usual", text: "Tick the usual ones", onclick: () => tick([...new Set([...a.foods, ...CATALOG.filter((f) => f.starter && !have.has(Setup.key(f.name))).map((f) => f.name)])]) }),
-        el("button", { type: "button", text: "Untick all", onclick: () => tick([]) })
+        some,
+        none
       ),
       list,
       el(

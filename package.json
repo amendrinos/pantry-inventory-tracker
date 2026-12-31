@@ -1,6 +1,6 @@
 {
   "name": "pantry-inventory-tracker",
-  "version": "4.1.0",
+  "version": "4.1.1",
   "description": "Free, private inventory tracker for small food pantries.",
   "private": true,
   "license": "MIT",
@@ -8,6 +8,7 @@
     "start": "node scripts/serve.mjs",
     "test": "node --test tests/*.test.js",
     "test:e2e": "node --test --test-concurrency=1 e2e/*.e2e.mjs",
+    "test:buttons": "node --test e2e/buttons.test.mjs",
     "lint": "eslint .",
     "seal": "node scripts/seal.mjs",
     "firebase": "npm ci --ignore-scripts --no-audit --no-fund --prefix tools/firebase",
@@ -16,7 +17,7 @@
     "test:mutations": "node tools/firebase/node_modules/firebase-tools/lib/bin/firebase.js emulators:exec --project demo-pantry --only auth,firestore \"node emulator/mutate-rules.mjs\"",
     "measure": "node scripts/measure-forecast.js",
     "pictures": "node tools/firebase/node_modules/firebase-tools/lib/bin/firebase.js emulators:exec --project demo-pantry --only auth,firestore \"node emulator/pictures.mjs\"",
-    "check": "npm run lint && npm test && npm run test:e2e"
+    "check": "npm run lint && npm test && npm run test:e2e && npm run test:buttons"
   },
   "engines": {
     "node": ">=22"

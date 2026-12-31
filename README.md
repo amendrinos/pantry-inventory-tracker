@@ -140,9 +140,10 @@ npx playwright install chromium     # once, for end-to-end tests
 npm run lint                        # ESLint (includes rules that ban innerHTML)
 npm test                            # 268 unit tests (Node's built-in runner)
 npm run test:e2e                    # 40 browser tests in headless Chromium
+npm run test:buttons                # press every button, link, menu and box, on a small and a large screen (about 6 minutes)
 npm run check                       # all of the above
 npm run firebase                    # once, Google's emulators for the next two (they need Java 25)
-npm run test:cloud                  # 144 sharing and attack tests in those emulators
+npm run test:cloud                  # 151 sharing and attack tests in those emulators
 npm run test:mutations              # take out each access condition and see that a test notices (about 6 minutes)
 npm run seal                        # after changing a file of the site: update its fingerprint in the offline copy
 npm run check:live                  # is the live site exactly this code, with its protections on?
@@ -245,7 +246,7 @@ Claude (Anthropic) wrote this tool from my briefs, and the tool itself uses AI o
 - For v2.2, I decided that a pantry shouldn't be tied to one device, and chose separate sign-ins plus locked data over a simple shared link. Claude proposed the options, then designed, built and tested the sharing.
 - For v3.0, I showed the tracker to a professor, who found it too basic, and asked for it to be much better. Claude decided what was missing: it recorded what happened but didn't help anyone decide what to do. It then designed, built and tested the forecasting, the plan, the bag builder, the nutrition ranks, the new look and the assistant. A separate Claude review of that work found ten problems, such as a pantry that never logs hand-outs losing its shortage list. Each was fixed, with a test that fails without the fix.
 - For v4.0, I asked for the tracker to be made as secure as possible, and to have its own web address. Claude listed twelve weaknesses in v3.0, then designed and built the fixes and wrote attacks to test them. Writing the threat model turned up two more, such as a leaked-password check that let a password through when the list couldn't be reached. Two fresh copies of Claude then attacked it and found five more, such as a removed volunteer getting back in through a teammate's email. Each one became a test that failed, and was then fixed. I set the goal, chose the address, own the Google project, and publish each version myself.
-- For v4.1, I had ChatGPT review the live site and passed its report on. Claude checked its 12 points against the code. Most were right, such as recalled food that anyone could still hand out and backup files that anyone could read. Claude designed, built and tested what changed: food on hold, two-step sign-in that coordinators can't skip, and locked backups. The testing for this version turned up more, such as reports that counted soap and diapers as meals. What only a person can settle, an independent security review and a real pantry's feedback, is still to come.
+- For v4.1, I had ChatGPT review the live site and passed its report on. Claude checked its 12 points against the code. Most were right, such as recalled food that anyone could still hand out and backup files that anyone could read. Claude designed, built and tested what changed: food on hold, two-step sign-in that coordinators can't skip, and locked backups. The testing for this version turned up more, such as reports that counted soap and diapers as meals. Then I asked whether every button had been checked. Claude pressed about 470 of them with a script, found five things that weren't right, fixed them in 4.1.1, and turned the script into a test that runs on every change. What only a person can settle, an independent security review and a real pantry's feedback, is still to come.
 - Claude also proposed treating use-by and best-by dates differently. Treating every passed date as "throw it out" would waste good food.
 
 **In the tool**

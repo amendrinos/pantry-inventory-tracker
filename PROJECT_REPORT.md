@@ -34,6 +34,8 @@ Alexandros had ChatGPT review version 4.0.1 on 30 December. It used the live sit
 
 Found in a last read-through, and fixed before release: someone on a team with an altered app could have stopped everyone's app from updating, with two changes that were each fine alone. A test now plays 1,500 runs of odd changes to look for more of these.
 
+**Version 4.1.1, the day after.** Alexandros asked whether every button had been checked. So a script pressed every button, link, menu and box, about 470 different ones, each from a fresh start, on a phone-sized and a laptop-sized screen. For the parts that need an account it played made-up people against Google's emulators. Five things weren't right, none of them a hole or lost food: two buttons that said nothing when a name or a question was missing, a "Not now" that led to the wrong page, a new coordinator who saw it only after opening the app again, an inventory that was cleared a moment after the screen said that the person was signed out, and a button that didn't say it was done. The script is now a test. It finds the buttons by itself, so new ones are pressed too.
+
 ## What v4.0 changed
 
 | In v3.0 | In v4.0 |
@@ -84,17 +86,18 @@ Found by the two reviewers, and fixed: a removed person who got into a teammate'
 | Print views | Completed, not tested on paper | |
 | Real-pantry pilot | **Not started**: one pantry emailed 23 December 2026 | |
 
-## Testing results (30 December 2026)
+## Testing results (31 December 2026)
 
-All of these ran on the version described here, and none failed:
+All of these ran on version 4.1.1, and none failed:
 
 | What | Tests |
 | --- | --- |
 | Unit tests | 268 |
 | The app in a real browser (Chromium) | 40 |
+| Every button, link, menu and box that doesn't need an account, pressed on a small and on a large screen | 2, with almost 400 presses each |
 | Access rules and sign-in, attacked directly in Google's emulators | 54 |
-| Team sharing against the emulators, including a storage service that lies | 70 |
-| Sharing between real browsers | 20 |
+| Team sharing against the emulators, including a storage service that lies | 72 |
+| Sharing between real browsers | 25 |
 
 The code checker reports nothing. GitHub's CodeQL scanner raised nothing about the site itself, and one thing about a test script that is meant to be that way (docs/SECURITY_DESIGN.md). Only the repository's owner can open its findings, so each scan says in its public log how many there are, and fails if one is in the site. Five other scanners were run by hand for 4.1.0: njsscan and ESLint's security rules on the code, zizmor and actionlint on GitHub's own scripts, and shellcheck on the setup scripts. They found no security mistakes. `npm audit` knows of no weakness in the two libraries built into the site, or in the tools that test it. In Google's publishing tool it lists two packages with moderate ones, in parts that this project doesn't use to publish (DECISIONS.md D34).
 
